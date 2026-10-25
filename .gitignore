@@ -1,0 +1,34 @@
+# Dependencias y builds
+node_modules/
+dist/
+build/
+coverage/
+.turbo/
+*.tsbuildinfo
+
+# Entorno y secretos (nunca al repo; ver SEC-14)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+
+# Backups y volcados de base
+*.dump
+*.sql.gz
+*.age
+backups/
+
+# Tests y reportes
+playwright-report/
+test-results/
+k6-results/
+
+# Editor y sistema
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.log

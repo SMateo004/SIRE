@@ -1,0 +1,110 @@
+# CLAUDE.md — Sistema para tienda de repuestos de autos
+
+> Lee este archivo completo al iniciar cada sesión. Es la fuente de verdad del contexto. Si algo aquí contradice una instrucción puntual del usuario, pregunta antes de actuar.
+
+## 1. Qué es este proyecto
+
+Software de gestión para una tienda de repuestos de autos en Bolivia (Santa Cruz de la Sierra), con varias sucursales. Objetivo: ser la mejor herramienta del rubro para **encontrar el repuesto correcto rápido, saber dónde está físicamente, vender con control de margen y mantener inventario confiable**.
+
+Plazo objetivo del MVP: **~1 mes** (según notas del dueño). Todo lo que no esté en el MVP va a backlog, pero la arquitectura no debe impedirlo.
+
+Documentos complementarios: `PLAN.md` (fases), `ESTADO.md` (estado actual), `FLUJOS.md` (flujos end-to-end, estados, seguridad y UX/UI; ante contradicción gana este archivo) y `PROMPT_IMPLEMENTACION.md` (prompt de auditoría e inventario de implementación).
+
+## 2. Notas originales del dueño (transcripción de libreta, lectura con incertidumbre)
+
+Página izquierda (estructura):
+- 2 perfiles: **ADMIN** y **Empleado** (el admin controla qué puede hacer el empleado).
+- **Multisucursales** → **CRM**.
+- **Facturación física** (no se factura desde el sistema).
+- Plazo: **1 mes**.
+
+Página derecha ("Sistema de Repuestos de Autos"):
+1. **Buscador multicódigo**: código interno, código OEM/original, código del proveedor, compatibilidad del vehículo (marca/modelo/año).
+2. **Ubicación física exacta**. Política: cada producto debe tener un campo de ubicación obligatorio; el sistema debe mostrar la ubicación exacta.
+3. **Equivalencias / intercambiabilidad**: caso frecuente: el cliente pide un repuesto y no lo tienes; el sistema debe poder indicar qué alternativas equivalentes sí hay en stock.
+4. **Costos**: sumar costos asociados al ingreso de mercadería (flete, aduana, etc.) y **calcular el costo real** por producto.
+5. **Venta rápida con alerta de margen**.
+
+> ⚠️ La letra es difícil de leer. Los puntos 4 y 5 y la parte de compatibilidad son los menos seguros. **Confirmar con el dueño antes de construir.**
+
+## 3. Reglas de negocio (invariantes: nunca romperlas)
+
+- **No hay facturación electrónica.** La factura es física/manual. El sistema registra la venta y puede imprimir/mostrar un comprobante interno, pero **no emite factura fiscal** ni se integra con el SIN en el MVP. Guardar un campo opcional `numero_factura_fisica` por venta para conciliación.
+- **Inventario principal (central) → inventarios de sucursal.** El stock se mueve solo mediante **transferencias registradas**. Nunca editar saldos directamente.
+- **Stock = suma de movimientos (kardex)**, no un número editable. Cada entrada, salida, transferencia, ajuste y venta es un movimiento inmutable con usuario, fecha y motivo.
+- **Ubicación física obligatoria** por producto y por sucursal (ej. estante/pasillo/nivel). No se puede dar de alta stock sin ubicación.
+- **Costo real** = costo de compra + costos de ingreso prorrateados (flete, aduana, otros). Se usa para calcular margen. Método de valoración: **costo promedio ponderado** (confirmar con el dueño).
+- **Alerta de margen:** al vender, si el precio deja un margen menor al mínimo configurado (por producto/categoría/global), mostrar alerta; vender por debajo requiere permiso (rol o PIN de admin) y queda registrado.
+- **Anulaciones y devoluciones:** una venta nunca se borra. Se anula o se devuelve con un movimiento inverso en el kardex, motivo obligatorio y permiso específico (`venta.anular`, `venta.devolver`). La devolución repone stock en la sucursal y ubicación indicadas.
+- **Admin configura, empleado opera.** El admin puede crear/quitar características (atributos) de productos y permisos de rol sin tocar código.
+- **Auditoría total:** quién hizo qué y cuándo (ventas, ajustes, cambios de precio, cambios de permisos).
+- Moneda principal: **Bolivianos (BOB)**. Soportar USD como referencia (tipo de cambio configurable) por si los costos de importación vienen en dólares.
+
+## 4. Roles y permisos
+
+- **Admin** (dueño/gerente): todo; configuración; ver costos y márgenes; usuarios; sucursales; reportes.
+- **Empleado** (vendedor/almacenista): según permisos que el admin asigne. Por defecto: buscar, vender, ver stock de su sucursal y de otras (solo cantidad), pedir transferencias. **No ve costos ni márgenes** por defecto.
+- Modelo: **RBAC con permisos granulares** (`producto.ver_costo`, `venta.descuento`, `stock.ajustar`, etc.), roles editables desde la UI. Usuario pertenece a una o más sucursales.
+
+## 5. Decisiones de arquitectura
+
+Principio rector: **monolito modular bien estructurado, no microservicios.** Escalar bien significa datos bien modelados, índices, caché y límites claros entre módulos, no distribuir el sistema desde el día 1.
+
+Stack propuesto (confirmar con el dueño antes de fijarlo):
+- **Backend:** TypeScript + NestJS (o Fastify) — API REST/JSON con OpenAPI.
+- **Base de datos:** PostgreSQL (extensiones `pg_trgm` y `unaccent` para búsqueda tolerante a errores).
+- **ORM/migraciones:** Prisma o Drizzle; toda estructura vía migraciones versionadas.
+- **Frontend:** React + Vite (o Next.js) con UI optimizada para mostrador: teclado, pocas pulsaciones, rápido. Mobile-first y PWA (ver `FLUJOS.md` §6).
+- **Búsqueda:** empezar con PostgreSQL (full-text + trigram + tabla de códigos normalizados). Pasar a Meilisearch/Typesense **solo si** las métricas lo piden.
+- **Caché/colas:** Redis solo cuando haga falta (no en el MVP).
+- **Despliegue:** Docker + un VPS o PaaS; backups diarios automáticos de la BD desde el día 1.
+- **Multi-tenant:** el diseño debe poder soportar varias tiendas (`organizacion_id` en tablas principales), pero el MVP opera con una sola.
+
+Extensibilidad sin código (clave para "el admin añade o quita características"):
+- Tabla de **atributos definidos por el admin** (nombre, tipo, obligatorio, filtrable, categoría a la que aplica) + valores por producto. **Preferir JSONB + catálogo de atributos validado** frente a EAV puro; documentar la decisión en un ADR.
+
+Módulos (carpetas independientes, comunicándose por servicios, no por tablas ajenas):
+`auth`, `usuarios-roles`, `sucursales`, `catalogo` (productos, categorías, marcas, atributos), `vehiculos` (marca/modelo/año/motor), `compatibilidad`, `equivalencias`, `inventario` (kardex, saldos, ubicaciones, transferencias), `compras` (ingresos + costos), `ventas`, `clientes` (CRM), `reportes`, `auditoria`, `configuracion`.
+
+## 6. Modelo de datos núcleo (resumen)
+
+- `organizacion`, `sucursal`, `usuario`, `rol`, `permiso`, `usuario_rol_sucursal`
+- `producto` (sku interno, nombre, marca, categoría, unidad, precio_base, margen_minimo, atributos JSONB)
+- `producto_codigo` (producto_id, tipo: INTERNO | OEM | PROVEEDOR | EAN | OTRO, codigo, codigo_normalizado, proveedor_id?) ← base del buscador multicódigo
+- `vehiculo` (marca, modelo, generación, año_desde, año_hasta, motor, combustible)
+- `producto_compatibilidad` (producto_id, vehiculo_id, notas)
+- `producto_equivalencia` (producto_id, equivalente_id, tipo: IDENTICO | ALTERNATIVO, notas) — **relación simétrica**, evitar duplicados A↔B
+- `ubicacion` (sucursal_id, codigo: pasillo/estante/nivel)
+- `stock_saldo` (producto_id, sucursal_id, ubicacion_id, cantidad) — derivado/cacheado del kardex
+- `movimiento_inventario` (tipo, producto_id, sucursal_id, cantidad, costo_unitario, referencia, usuario_id, fecha) — **inmutable**
+- `transferencia` + `transferencia_item` (estados: SOLICITADA → ENVIADA → RECIBIDA / CANCELADA)
+- `compra` + `compra_item` + `compra_costo_adicional` (flete, aduana, etc., con regla de prorrateo)
+- `venta` + `venta_item` (precio, costo_real_snapshot, margen, numero_factura_fisica, vendedor_id, cliente_id?)
+- `devolucion` + `devolucion_item` (venta_id, motivo, usuario_id, autorizado_por) y `venta.estado` (COMPLETADA | ANULADA)
+- `cliente`, `cliente_vehiculo`, `cliente_interaccion` (CRM)
+- `auditoria` (entidad, id, acción, antes/después, usuario, fecha)
+
+## 7. Buscador (el diferenciador del producto)
+
+Debe responder en **< 300 ms** con catálogo de decenas de miles de ítems. Requisitos:
+- Un solo cuadro de búsqueda que reconoce: código interno, OEM, código de proveedor, nombre/descripción, y vehículo ("corolla 2010 filtro aceite").
+- Normalización de códigos (quitar espacios, guiones, mayúsculas) y búsqueda tolerante a errores tipográficos y tildes.
+- Resultado muestra: nombre, marca, precio, **stock por sucursal**, **ubicación física**, y badge de compatibilidad.
+- Si el producto no tiene stock: **mostrar equivalentes con stock** (y en qué sucursal) con un clic.
+- Filtros por atributos configurables, marca, categoría, vehículo.
+
+## 8. Convenciones para Claude Code
+
+- Idioma: **código y nombres técnicos en inglés; UI, mensajes y documentación en español (Bolivia).**
+- Trabaja en **pasos pequeños y verificables**. Antes de cada fase: lee `PLAN.md`, propón el plan de la fase y espera confirmación si hay decisiones abiertas.
+- Cada cambio de esquema = migración. Nunca modificar la BD a mano.
+- Tests obligatorios para: kardex/saldos, transferencias, costo real, alerta de margen, permisos, búsqueda. Sin tests en estos módulos, la fase no está terminada.
+- Dinero: usar `numeric/decimal`, **nunca float**.
+- Datos de ejemplo (seed) realistas: ≥ 5.000 productos, 3 sucursales, para probar rendimiento de búsqueda.
+- Decisiones relevantes → `docs/adr/NNN-titulo.md` (una página).
+- No inventar reglas de negocio. Si falta información, añadirla a "Preguntas abiertas" en `PLAN.md` y preguntar.
+- Seguridad: contraseñas con argon2/bcrypt, JWT de vida corta + refresh, validación de entrada en todos los endpoints, rate limiting en login.
+
+## 9. Fuera de alcance del MVP (no construir aún)
+
+Facturación fiscal/SIN, e-commerce, app móvil nativa, integración con proveedores/APIs de catálogos OEM, contabilidad, multi-tenant real con varias tiendas, microservicios.
