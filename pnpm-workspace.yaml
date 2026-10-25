@@ -2,5 +2,12 @@ packages:
   - apps/*
   - packages/*
 allowBuilds:
+  cpu-features: false
   esbuild: true
+  protobufjs: false
+  ssh2: false
   unrs-resolver: true
+# Parches de seguridad sobre dependencias transitivas (ver osv-scanner.toml para lo que se acepta temporalmente).
+overrides:
+  # GHSA-8r5x-fm3f-whwj, GHSA-p8wg-vrv2-v86f, GHSA-xw65-4hp5-5hc7 (críticas); llega por eslint-plugin-boundaries.
+  handlebars: 4.7.10

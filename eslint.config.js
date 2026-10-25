@@ -21,7 +21,7 @@ export default defineConfig(
   },
   {
     // Archivos de configuración fuera de los tsconfig de cada app: lint sin información de tipos.
-    files: ['**/*.js', '**/vite.config.ts'],
+    files: ['**/*.js', '**/vite.config.ts', '**/vitest.config.ts'],
     extends: [tseslint.configs.disableTypeChecked],
   },
 

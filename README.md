@@ -28,7 +28,11 @@ pnpm build
 pnpm typecheck
 pnpm lint
 pnpm format:check
+pnpm test        # unitarios
+pnpm test:int    # integración con PostgreSQL real (requiere Docker)
 ```
+
+El CI (`.github/workflows/ci.yml`) corre lo mismo en cada PR, más gitleaks, `pnpm audit` y osv-scanner. Las vulnerabilidades aceptadas temporalmente están en `osv-scanner.toml`, con motivo y fecha de vencimiento.
 
 Web con recarga en caliente (la API tiene que estar corriendo en el puerto 3000):
 
