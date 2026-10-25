@@ -17,10 +17,23 @@ services:
     ports:
       - '127.0.0.1:${DB_PORT:-5432}:5432'
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      # Por TCP: durante la inicialización PostgreSQL solo escucha en el socket local, así que
+      # el chequeo no pasa hasta que terminaron los scripts de infra/postgres/init.
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
       interval: 5s
       timeout: 3s
       retries: 20
+
+  # Aplica las migraciones como app_owner y termina; la API arranca después.
+  migrate:
+    build:
+      context: .
+      dockerfile: packages/db/Dockerfile
+    environment:
+      MIGRATION_DATABASE_URL: postgres://app_owner:${APP_OWNER_PASSWORD:-dev_only_owner}@db:5432/${POSTGRES_DB:-sisrep}
+    depends_on:
+      db:
+        condition: service_healthy
 
   api:
     build:
@@ -33,6 +46,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     ports:
       - '127.0.0.1:${API_PORT:-3000}:3000'
     healthcheck:
