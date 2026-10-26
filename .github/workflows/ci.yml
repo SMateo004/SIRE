@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Corrida manual sobre cualquier rama (Actions → CI → Run workflow).
+  workflow_dispatch:
 
 permissions:
   contents: read

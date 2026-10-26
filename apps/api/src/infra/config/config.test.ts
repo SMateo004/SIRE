@@ -33,14 +33,15 @@ describe('loadConfig', () => {
   });
 
   it('nunca incluye el valor de una variable en el mensaje', () => {
-    const secret = 's3cr3t-no-debe-aparecer';
+    // Valor de prueba, no es una credencial.
+    const marker = 'valor-que-no-debe-aparecer';
     let message = '';
     try {
-      loadConfig({ DATABASE_URL: `mysql://app:${secret}@db/x` });
+      loadConfig({ DATABASE_URL: `mysql://app:${marker}@db/x` });
     } catch (error) {
       message = (error as ConfigError).message;
     }
     expect(message).toMatch(/^Configuración inválida/);
-    expect(message).not.toContain(secret);
+    expect(message).not.toContain(marker);
   });
 });

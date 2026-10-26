@@ -1,0 +1,6 @@
+# Falsos positivos de gitleaks revisados a mano. Una huella por línea: <commit>:<archivo>:<regla>:<línea>.
+# Agregar una huella solo después de confirmar que el valor no es una credencial real.
+
+# Valor de prueba de config.test.ts (verifica que los errores de configuración no muestran valores).
+# Corregido en el commit siguiente (la variable ya no se llama "secret").
+a306d29e797f2e1a942660984e136de38409c995:apps/api/src/infra/config/config.test.ts:generic-api-key:36
