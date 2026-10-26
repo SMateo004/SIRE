@@ -1,0 +1,68 @@
+import { NestFactory } from '@nestjs/core';
+import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import type { Logger } from 'pino';
+import { AppModule } from './app.module.js';
+import type { AppConfig } from './infra/config/index.js';
+import {
+  AllExceptionsFilter,
+  errorCodeFor,
+  errorMessageFor,
+  genRequestId,
+  REQUEST_ID_HEADER,
+} from './infra/http/index.js';
+import { createLogger, PinoNestLogger } from './infra/logging/index.js';
+import { GLOBAL_PREFIX, UNPREFIXED_ROUTES } from './infra/openapi/index.js';
+
+export function createAdapter(logger: Logger): FastifyAdapter {
+  return new FastifyAdapter({
+    loggerInstance: logger,
+    genReqId: genRequestId,
+    requestIdLogLabel: 'requestId',
+    // Límite global de cuerpo (SEC-09). El importador de Excel tendrá su propio límite.
+    bodyLimit: 1024 * 1024,
+  });
+}
+
+// Todo lo que se aplica sobre la aplicación ya creada. Los tests arman su propio módulo
+// (con controladores de prueba) y pasan por esta misma función: prueban la configuración real.
+export async function configureApp(
+  app: NestFastifyApplication,
+  logger: Logger,
+): Promise<NestFastifyApplication> {
+  app.setGlobalPrefix(GLOBAL_PREFIX, { exclude: UNPREFIXED_ROUTES });
+  app.useGlobalFilters(new AllExceptionsFilter(logger));
+  app.enableShutdownHooks();
+
+  const fastify = app.getHttpAdapter().getInstance();
+  fastify.addHook('onRequest', async (request, reply) => {
+    void reply.header(REQUEST_ID_HEADER, request.id);
+  });
+  // Errores que Fastify detecta antes de llegar a NestJS (JSON mal formado, cuerpo demasiado grande).
+  fastify.setErrorHandler((error: { statusCode?: number }, request, reply) => {
+    const status = error.statusCode && error.statusCode < 500 ? error.statusCode : 500;
+    if (status >= 500) request.log.error({ err: error }, 'Error no controlado en Fastify');
+    void reply.status(status).send({
+      error: {
+        code: errorCodeFor(status),
+        message: errorMessageFor(status),
+        requestId: request.id,
+      },
+    });
+  });
+
+  await app.init();
+  return app;
+}
+
+// La aplicación completa, tal como la arranca main.ts.
+export async function createApp(
+  config: AppConfig,
+  logger: Logger = createLogger(config),
+): Promise<NestFastifyApplication> {
+  const app = await NestFactory.create<NestFastifyApplication>(
+    AppModule.forRoot(config, logger),
+    createAdapter(logger),
+    { logger: new PinoNestLogger(logger) },
+  );
+  return configureApp(app, logger);
+}

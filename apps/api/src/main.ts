@@ -1,11 +1,17 @@
 import 'reflect-metadata';
-import { NestFactory } from '@nestjs/core';
-import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
-import { AppModule } from './app.module.js';
+import { createApp } from './app.js';
+import { ConfigError, loadConfig } from './infra/config/index.js';
 
-// Configuración validada, logs con redacción y prefijo /api/v1 llegan en 0A.4.
-const port = Number(process.env['PORT'] ?? 3000);
+let config;
+try {
+  config = loadConfig(process.env);
+} catch (error) {
+  if (error instanceof ConfigError) {
+    console.error(error.message);
+    process.exit(1);
+  }
+  throw error;
+}
 
-const app = await NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter());
-app.enableShutdownHooks();
-await app.listen({ port, host: '0.0.0.0' });
+const app = await createApp(config);
+await app.listen({ port: config.port, host: config.host });
