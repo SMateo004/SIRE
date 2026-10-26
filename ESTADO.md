@@ -1,19 +1,18 @@
 # Estado del proyecto: sistema para tienda de repuestos
 
-Actualizado: 2026-10-26. Versión con diagramas y casillas editables (desactualizada, del 2026-10-20): https://claude.ai/code/artifact/d1e281db-75d4-4253-9380-8643b9f93ace
+Actualizado: 2026-10-26 (HITO 0 cerrado). Versión con diagramas y casillas editables (desactualizada, del 2026-10-20): https://claude.ai/code/artifact/d1e281db-75d4-4253-9380-8643b9f93ace
 
 > **Precedencia entre documentos:** `CLAUDE.md` > `PLAN.md` > `FLUJOS.md` > `ESTADO.md` > `PLAN_DE_TRABAJO.md`. Si dos documentos se contradicen, vale el que está más a la izquierda y la contradicción se anota en "Preguntas abiertas" de `PLAN.md`.
 
 ## Resumen ejecutivo
 
-La Fase 0A llega hasta 0A.4, con commit y verificada en local. Ninguna función de la libreta del dueño existe todavía [seguro]. El trabajo sigue los hitos de `PLAN_DE_TRABAJO.md`: el HITO 0 está casi cerrado (falta el CI en GitHub) y el HITO 1 (documentos) está cerrado.
+La Fase 0A llega hasta 0A.4, verificada en local y con el CI en verde en GitHub (PR #4). Ninguna función de la libreta del dueño existe todavía [seguro]. El trabajo sigue los hitos de `PLAN_DE_TRABAJO.md`: los HITOS 0 y 1 están cerrados; el siguiente es el HITO 2 (Fase 0B), todavía sin iniciar.
 
 Lo que más bloquea:
 
 1. **La fórmula de margen depende del contador.** El 16 % de IVA + IT (D-04) puede ir sobre el precio de venta (lectura A) o sumado al costo (lectura B). Con costo de 100 Bs y margen del 20 %, A da 156,25 Bs y B 145,00 Bs. Se trabaja con A como [SUPUESTO]; bloquea el HITO 6.
 2. **Los datos de productos aún no existen** (D-01). El importador es el camino principal de carga, y la plantilla de Excel tiene que llegar al dueño en el HITO 4.
-3. **El CI nunca corrió en GitHub.** No hay remoto; la puerta del HITO 0 lo exige.
-4. **Cinco preguntas bloquean hitos** (`PLAN.md` §1): base de las cargas, venta sin factura, costos de importación, precio único o por sucursal, y crédito/cotizaciones/caja.
+3. **Cinco preguntas bloquean hitos** (`PLAN.md` §1): base de las cargas, venta sin factura, costos de importación, precio único o por sucursal, y crédito/cotizaciones/caja.
 
 El calendario va por escenarios hasta conocer el equipo (D-09): ≈ 95–160 días-persona; con una persona a tiempo completo, el piloto llegaría en ≈ 4,5–7,5 meses [especulando].
 
@@ -83,8 +82,8 @@ El stack (TypeScript, NestJS, PostgreSQL, React) es una propuesta técnica, no u
 | Decisiones | Costos de importación y su prorrateo; precio único o por sucursal; mayorista/minorista; crédito, cotizaciones y caja | Dueño |
 | Datos | Plantilla de Excel para el importador y primer lote de productos con costo | Claude Code (plantilla) y dueño (datos) |
 | Datos | Formato real de ubicación (tres ejemplos) y conteo físico inicial con costo unitario | Equipo de tienda y dueño |
-| Infraestructura | Repositorio en GitHub y primera corrida real del CI | Tú |
-| Seguridad | Aprobar o revertir las 2 vulnerabilidades aceptadas en `osv-scanner.toml` | Tú |
+| Infraestructura | Merge del PR #4 (`fase-0/0a` → `main`) y revisión de los PRs #1 y #2 de Dependabot | Tú |
+| Seguridad | Quitar las 2 excepciones de `osv-scanner.toml` antes de que venzan: fastify (10/11/2026, al pasar a NestJS 12.2.0 desde el 02/11) y esbuild (31/01/2027) | Claude Code |
 | Diseño | Pantallas del mostrador y formato del comprobante interno | Dueño y vendedores |
 | Diseño | Matriz concreta de permisos por rol | Dueño |
 | Diseño | ADR 003, 005, 006 y 008–013 (los 014–018 ya están aceptados) | Claude Code |
@@ -105,13 +104,13 @@ Siguen abiertas, sin bloquear un hito: cuántas sucursales hay y habrá; volumen
 
 ## Fase 0: estado real (2026-10-26)
 
-Rama `fase-0/0a`, sin remoto en GitHub: el CI nunca corrió en GitHub.
+Rama `fase-0/0a` en `SMateo004/SIRE` (privado). PR #4 hacia `main`: los 5 checks del CI en verde el 2026-10-26.
 
 | Paso | Estado | Verificación |
 |---|---|---|
 | 0A.0 Repo, documentos y ADR 001, 002, 004 y 007 | Commit `a1ad47b` | Revisión manual |
 | 0A.1 Monorepo, Docker Compose, lint de límites | Commit `d0d7cd0` | Build, lint, typecheck y `docker compose up` en local |
-| 0A.2 CI (GitHub Actions), Dependabot, primeros tests | Commit `2e578ec` | Pasos del workflow en local; **nunca en GitHub** |
+| 0A.2 CI (GitHub Actions), Dependabot, primeros tests | Commit `2e578ec` | Pasos del workflow en local; en GitHub, verde en el PR #4 (2026-10-26) |
 | 0A.3 Migraciones base (17 tablas), `db:migrate`, `db:reset` | Commit `7eb23a7` | 19 tests de integración + Compose desde cero |
 | 0A.4 Base de la API (config, logs, errores, `/health/ready`, OpenAPI) | Commits `96b41cc`, `985062d`, `a306d29`, `f3fe9df` | 26 unitarios y 21 de integración; cada commit en un worktree limpio; sin `DATABASE_URL` no arranca; Compose desde cero con `/health/ready` 200 por el proxy; `pnpm dev` recarga |
 | 0A.5 y 0B | No iniciados | — |
@@ -122,7 +121,7 @@ Conocido y no resuelto: los commits 0A.1–0A.3 no pasan lint en una copia limpi
 
 | Hito | Contenido | Puerta de salida | Estado |
 | --- | --- | --- | --- |
-| 0 | Cerrar la Fase 0A | CI verde en GitHub; vulnerabilidades aprobadas o revertidas | Falta el remoto y la aprobación |
+| 0 | Cerrar la Fase 0A | CI verde en GitHub; vulnerabilidades aprobadas o revertidas | Cerrado (2026-10-26): CI verde en el PR #4; las 2 vulnerabilidades aceptadas, aprobadas con sus vencimientos |
 | 1 | Documentos alineados con D-01…D-09 | Diff aprobado; commit solo con documentos | Cerrado (2026-10-26) |
 | 2 | Fase 0B: seguridad de base, estaciones y PIN | Sin costos para quien no tiene permiso; PIN bloquea tras 5 fallos; backup restaurado | No iniciado |
 | 3 | Sistema de diseño y cascarón de la web | Ninguna animación en el flujo de venta medido | No iniciado |
@@ -140,7 +139,6 @@ Conocido y no resuelto: los commits 0A.1–0A.3 no pasan lint en una copia limpi
 | Inventario inicial inexacto | Alta | Conteo físico con costo unitario por sucursal antes del piloto |
 | El alcance crece sin control | Alta | Puertas por hito; todo lo nuevo va al backlog salvo decisión del dueño |
 | Seguridad sofisticada + UI de lujo + plazo | Alta | Recortar acabado visual antes que reglas inviolables |
-| La Fase 0A "pasó" sin verificar en GitHub | Alta | La puerta del HITO 0 exige el CI real |
 | El PIN compartido debilita la seguridad | Media | Estaciones registradas, límite de intentos, auditoría y bloqueo remoto |
 | Una sola zona por producto no refleja la realidad | Media | Reubicación auditada; "zona de desborde" en backlog |
 | Los vendedores no registran movimientos | Media | Venta por teclado en menos de 30 s, auditoría y piloto acompañado |
@@ -148,8 +146,9 @@ Conocido y no resuelto: los commits 0A.1–0A.3 no pasan lint en una copia limpi
 ## Próximos pasos inmediatos
 
 - [x] Revisar y aprobar el diff del HITO 1 (documentos y ADR 014–018 aceptados)
-- [ ] Crear el remoto en GitHub, subir `fase-0/0a` y ver el CI en verde
-- [ ] Aprobar o revertir las 2 vulnerabilidades aceptadas
+- [x] Crear el remoto en GitHub, subir `fase-0/0a` y ver el CI en verde (PR #4)
+- [x] Aprobar las 2 vulnerabilidades aceptadas, con sus vencimientos (2026-10-26)
+- [ ] Merge del PR #4 y revisión de los PRs #1 y #2 de Dependabot
 - [ ] Llevar al contador la pregunta de la base del 16 %, con el ejemplo numérico
 - [ ] Responder las otras 4 preguntas bloqueantes con el dueño
 - [x] Crear el repositorio y copiar los documentos a la raíz (paso 0A.0)
