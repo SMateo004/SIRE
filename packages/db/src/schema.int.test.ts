@@ -1,5 +1,7 @@
+import { sql } from 'drizzle-orm';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createDatabase } from './index.js';
 import { resetDatabase, runMigrations } from './migrate.js';
 import { startTestDatabase, type TestDatabase } from './testing/postgres.js';
 
@@ -99,6 +101,19 @@ describe('esquema base (migraciones 0000–0002)', () => {
       return rows[0]!.v;
     });
     expect(value).toBe('Bujia Nandu');
+  });
+
+  // ADR-002/ADR-004: numeric nunca se convierte a number de JavaScript (no pierde precisión).
+  it('Drizzle devuelve numeric como string, con todos sus decimales', async () => {
+    const { db: drizzleDb, pool } = createDatabase(db.url('app_rw'));
+    try {
+      const result = await drizzleDb.execute<{ small: unknown; big: unknown }>(
+        sql`select 0.000001::numeric(18,6) as small, 99999999999.99::numeric(14,2) as big`,
+      );
+      expect(result.rows[0]).toEqual({ small: '0.000001', big: '99999999999.99' });
+    } finally {
+      await pool.end();
+    }
   });
 
   it('app_rw sigue sin poder crear objetos después de migrar', async () => {

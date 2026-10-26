@@ -7,6 +7,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./testing": {
+      "types": "./src/testing/postgres.ts",
+      "default": "./src/testing/postgres.ts"
     }
   },
   "scripts": {

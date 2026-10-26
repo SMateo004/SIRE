@@ -12,6 +12,8 @@ pnpm --filter @sisrep/db db:generate -- --custom --name=<nombre>   # migración 
 pnpm --filter @sisrep/db test:int   # tests contra PostgreSQL real (requiere Docker)
 ```
 
+`@sisrep/db/testing` exporta el helper de Testcontainers (`startTestDatabase`) **directamente desde el fuente TS**. Es solo para tests: Vitest lo transforma, `tsconfig.build.json` lo excluye y `pnpm verify:dist` falla si llega a `dist/`.
+
 Sin `MIGRATION_DATABASE_URL`, los scripts usan los valores de desarrollo de `docker-compose.yml`, con `DB_PORT` y `APP_OWNER_PASSWORD` tomados del entorno o de `.env`. En Docker Compose, el servicio `migrate` corre antes que la API.
 
 ## Convenciones
