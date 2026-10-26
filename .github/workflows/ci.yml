@@ -26,11 +26,15 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Lint con tipos, typecheck y tests importan los paquetes compilados (dist/).
+      - run: pnpm build:packages
       - run: pnpm format:check
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+      # Ningún build lleva helpers de test ni archivos *.test.js.
+      - run: pnpm verify:dist
 
   integration:
     name: Tests de integración (PostgreSQL real)
@@ -44,6 +48,7 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm build:packages
       # Testcontainers usa el Docker del runner (ADR-002).
       - run: pnpm test:int
 

@@ -21,11 +21,17 @@ export default defineConfig(
   },
   {
     // Archivos de configuración fuera de los tsconfig de cada app: lint sin información de tipos.
-    files: ['**/*.js', '**/vite.config.ts', '**/vitest.config.ts', '**/drizzle.config.ts'],
+    files: [
+      '**/*.js',
+      '**/*.mjs',
+      '**/vite.config.ts',
+      '**/vitest*.config.ts',
+      '**/drizzle.config.ts',
+    ],
     extends: [tseslint.configs.disableTypeChecked],
   },
 
-  // ADR-001: un módulo de la API solo se importa desde otro a través de su index.ts.
+  // ADR-001: un módulo (o pieza de infra) de la API solo se importa desde otro a través de su index.ts.
   {
     files: ['apps/api/src/**/*.ts'],
     plugins: { boundaries },
@@ -35,6 +41,7 @@ export default defineConfig(
       },
       'boundaries/elements': [
         { type: 'api-module', pattern: 'apps/api/src/modules/*', capture: ['name'] },
+        { type: 'api-infra', pattern: 'apps/api/src/infra/*', capture: ['name'] },
       ],
     },
     rules: {
@@ -46,6 +53,12 @@ export default defineConfig(
             {
               from: { element: { type: 'api-module' } },
               allow: { to: { element: { type: 'api-module', fileInternalPath: 'index.ts' } } },
+            },
+            // La infraestructura (config, logging, http, database, openapi) se usa por su index.ts
+            // y nunca depende de los módulos de negocio.
+            {
+              from: { element: { types: { anyOf: ['api-module', 'api-infra'] } } },
+              allow: { to: { element: { type: 'api-infra', fileInternalPath: 'index.ts' } } },
             },
           ],
         },
@@ -61,7 +74,12 @@ export default defineConfig(
         {
           patterns: [
             {
-              group: ['./modules/*/*', '!./modules/*/index.js'],
+              group: [
+                './modules/*/*',
+                '!./modules/*/index.js',
+                './infra/*/*',
+                '!./infra/*/index.js',
+              ],
               message: 'Importa el módulo solo a través de su index.ts (ADR-001).',
             },
           ],
