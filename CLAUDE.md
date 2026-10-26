@@ -2,7 +2,7 @@
 
 > Lee este archivo completo al iniciar cada sesión. Es la fuente de verdad del contexto. Si algo aquí contradice una instrucción puntual del usuario, pregunta antes de actuar.
 >
-> **Precedencia entre documentos:** `CLAUDE.md` > `PLAN.md` > `FLUJOS.md` > `ESTADO.md`. Si dos documentos se contradicen, vale el que está más a la izquierda y la contradicción se anota en "Preguntas abiertas" de `PLAN.md`.
+> **Precedencia entre documentos:** `CLAUDE.md` > `PLAN.md` > `FLUJOS.md` > `ESTADO.md` > `PLAN_DE_TRABAJO.md`. Si dos documentos se contradicen, vale el que está más a la izquierda y la contradicción se anota en "Preguntas abiertas" de `PLAN.md`.
 
 ## 1. Qué es este proyecto
 
@@ -10,7 +10,7 @@ Software de gestión para una tienda de repuestos de autos en Bolivia (Santa Cru
 
 Plazo objetivo del MVP: **~1 mes** (según notas del dueño). Todo lo que no esté en el MVP va a backlog, pero la arquitectura no debe impedirlo.
 
-Documentos complementarios: `PLAN.md` (fases), `ESTADO.md` (estado actual), `FLUJOS.md` (flujos end-to-end, estados, seguridad y UX/UI) y `docs/` (auditoría, inventario de implementación, alcance, arranque y ADR). La precedencia entre ellos está al inicio de este archivo.
+Documentos complementarios: `PLAN.md` (fases), `ESTADO.md` (estado actual), `FLUJOS.md` (flujos end-to-end, estados, seguridad y UX/UI), `PLAN_DE_TRABAJO.md` (hitos y decisiones del dueño D-01…D-09) y `docs/` (auditoría, inventario de implementación, alcance, arranque, equivalencias de nombres y ADR). La precedencia entre ellos está al inicio de este archivo.
 
 ## 2. Notas originales del dueño (transcripción de libreta, lectura con incertidumbre)
 
@@ -28,6 +28,8 @@ Página derecha ("Sistema de Repuestos de Autos"):
 5. **Venta rápida con alerta de margen**.
 
 > ⚠️ La letra es difícil de leer. Los puntos 4 y 5 y la parte de compatibilidad son los menos seguros. **Confirmar con el dueño antes de construir.**
+>
+> Actualización 2026-10-25 (D-08 [DUEÑO]): el dueño confirmó la lectura de los puntos 4 (costo real) y 5 (venta rápida con alerta de margen). La compatibilidad de vehículos sigue sin confirmar.
 
 ## 3. Reglas de negocio (invariantes: nunca romperlas)
 
@@ -35,10 +37,15 @@ Página derecha ("Sistema de Repuestos de Autos"):
 - **Inventario principal (central) → inventarios de sucursal.** El stock se mueve solo mediante **transferencias registradas**. Nunca editar saldos directamente.
 - **Stock = suma de movimientos (kardex)**, no un número editable. Cada entrada, salida, transferencia, ajuste y venta es un movimiento inmutable con usuario, fecha y motivo.
 - **Ubicación física obligatoria** por producto y por sucursal (ej. estante/pasillo/nivel). No se puede dar de alta stock sin ubicación.
+  - Cada producto tiene **una sola ubicación por sucursal** [DUEÑO, D-07]. Muchos productos pueden compartir una zona.
+  - Cambiar de zona es un movimiento `REUBICACION` con motivo y permiso `stock.reubicar`, auditado; nunca una edición de campo.
 - **Stock inicial con costo:** el conteo inicial y el importador exigen **costo unitario** por ítem. No se carga stock sin costo, porque el costo promedio y la alerta de margen dependen de él.
 - **Costo real** = costo de compra + costos de ingreso prorrateados (flete, aduana, otros). Se usa para calcular margen. Método de valoración: **costo promedio ponderado** (confirmar con el dueño).
 - **Alerta de margen:** al vender, si el precio deja un margen menor al mínimo configurado (por producto/categoría/global), mostrar alerta; vender por debajo requiere permiso (rol o PIN de admin) y queda registrado.
-  - **Margen = (precio sin IVA − costo real) / precio sin IVA** [SUPUESTO: confirmar con el dueño]. Es margen sobre el precio, no recargo sobre el costo. El costo real es el `costo_real_snapshot` de la línea de venta. Siguen abiertas dos preguntas: si los precios de mostrador incluyen IVA y qué tasa aplicar. La tasa se configura, no se escribe fija en el código.
+  - **Margen mínimo aplicable:** se resuelve por especificidad, **producto > categoría > global** [DUEÑO, D-05].
+  - **Cargas tributarias:** IVA + IT, 16 % en total [DUEÑO, D-04]. Se guardan como configuración versionada y auditada, nunca como constante en el código. Cada línea de venta congela su costo real, las cargas aplicadas y el margen resultante.
+  - **Margen = (precio × (1 − cargas) − costo real) / precio** [SUPUESTO: lectura A de D-04, la confirma el contador]. La lectura B (cargas sumadas al costo) da otro precio: con costo real de 100 Bs y margen del 20 %, A da 156,25 Bs y B da 145,00 Bs. La fórmula vive en un solo servicio de precios; el frontend no la recalcula.
+- **Precio aprobado para vender:** el dueño fija precio y margen **después** de conocer el costo de importación [DUEÑO, D-05] (flujo F13). Un producto con costo pero sin precio aprobado está en `PRECIO_PENDIENTE`: aparece en la búsqueda, pero no se puede vender.
 - **Anulaciones y devoluciones:** una venta nunca se borra. Se anula o se devuelve con un movimiento inverso en el kardex, motivo obligatorio y permiso específico (`venta.anular`, `venta.devolver`). La devolución repone stock en la sucursal y ubicación indicadas.
 - **Admin configura, empleado opera.** El admin puede crear/quitar características (atributos) de productos y permisos de rol sin tocar código.
 - **Auditoría total:** quién hizo qué y cuándo (ventas, ajustes, cambios de precio, cambios de permisos).
@@ -54,6 +61,11 @@ Página derecha ("Sistema de Repuestos de Autos"):
   - `compra.registrar_costo`: carga costos de compra y adicionales, y ve la vista previa del costo real de esa compra.
 
   Ninguno de los dos da acceso a costos o márgenes fuera de la compra.
+- Otros permisos con nombre fijo: `precio.editar` (precios y márgenes, con historial), `stock.reubicar` y `estacion.gestionar`.
+- **Estaciones compartidas** [DUEÑO, D-06]: varios vendedores pueden usar la misma PC.
+  - El admin registra cada estación. La sesión de la estación la abre un usuario con contraseña.
+  - Cada venta se confirma con el **PIN del vendedor** y queda a su nombre, nunca al de quien abrió la sesión.
+  - El PIN solo vale en estaciones registradas, con límite de intentos y auditoría de cada uso.
 
 ## 5. Decisiones de arquitectura
 
@@ -78,20 +90,27 @@ Módulos (carpetas independientes, comunicándose por servicios, no por tablas a
 ## 6. Modelo de datos núcleo (resumen)
 
 - `organizacion`, `sucursal`, `usuario`, `rol`, `permiso`, `usuario_rol_sucursal`
-- `producto` (sku interno, nombre, marca, categoría, unidad, precio_base, margen_minimo, atributos JSONB)
+- `producto` (sku interno, nombre, marca, categoría, unidad, precio_base, margen_minimo, atributos JSONB, estado_precio: PRECIO_PENDIENTE | VENDIBLE)
+- `producto_sucursal` (producto_id, sucursal_id, ubicacion_id NOT NULL; único por producto y sucursal): la zona única del producto en cada sucursal
+- `regla_tributaria` (nombre, tasa, base: VENTA | COSTO, vigente_desde, vigente_hasta, activa): versionada; un cambio crea una vigencia nueva, nunca sobrescribe
+- `politica_margen` (nivel: PRODUCTO | CATEGORIA | GLOBAL, referencia, margen_minimo, prioridad)
+- `precio_historial` (producto, precio, margen, aprobado_por, fecha) y `lote_precio` + `lote_precio_item` (F13: precios sugeridos y aprobación por lote)
+- `estacion` (sucursal_id, nombre, activa): PC registrada por el admin
 - `producto_codigo` (producto_id, tipo: INTERNO | OEM | PROVEEDOR | EAN | OTRO, codigo, codigo_normalizado, proveedor_id?) ← base del buscador multicódigo
 - `vehiculo` (marca, modelo, generación, año_desde, año_hasta, motor, combustible)
 - `producto_compatibilidad` (producto_id, vehiculo_id, notas)
 - `producto_equivalencia` (producto_id, equivalente_id, tipo: IDENTICO | ALTERNATIVO, notas) — **relación simétrica**, evitar duplicados A↔B
 - `ubicacion` (sucursal_id, codigo: pasillo/estante/nivel). Cada sucursal tiene además una ubicación virtual **EN_TRÁNSITO**, que crea el sistema y no admite ventas.
-- `stock_saldo` (producto_id, sucursal_id, ubicacion_id, cantidad): derivado/cacheado del kardex, igual a la suma de movimientos por (producto, sucursal, ubicación)
+- `stock_saldo` (producto_id, sucursal_id, ubicacion_id, cantidad): derivado/cacheado del kardex, igual a la suma de movimientos por (producto, sucursal, ubicación). Con la ubicación única, cada (producto, sucursal) tiene a lo sumo dos filas: su zona y EN_TRÁNSITO.
 - `movimiento_inventario` (tipo, producto_id, sucursal_id, **ubicacion_id**, cantidad, costo_unitario, motivo, referencia, usuario_id, fecha): **inmutable**; `ubicacion_id` y `motivo` obligatorios. La mercadería enviada y no recibida queda en EN_TRÁNSITO de la sucursal destino.
 - `transferencia` + `transferencia_item` (estados: SOLICITADA → ENVIADA → RECIBIDA | RECIBIDA_PARCIAL; CANCELADA solo antes de ENVIADA)
 - `compra` + `compra_item` + `compra_costo_adicional` (flete, aduana, etc., con regla de prorrateo)
-- `venta` + `venta_item` (precio, costo_real_snapshot, margen, numero_factura_fisica, vendedor_id, cliente_id?)
+- `venta` + `venta_item` (precio, costo_real_snapshot, cargas_snapshot, margen, numero_factura_fisica, vendedor_id, estacion_id, cliente_id?)
 - `devolucion` + `devolucion_item` (venta_id, motivo, usuario_id, autorizado_por) y `venta.estado` (COMPLETADA | ANULADA)
 - `cliente`, `cliente_vehiculo`, `cliente_interaccion` (CRM)
 - `auditoria` (entidad, id, acción, antes/después, usuario, fecha)
+
+Los nombres de esta sección son **conceptuales** (español). En la base y en el código van en inglés (§8); la correspondencia está en `docs/equivalencias-tablas.md` (ADR-014).
 
 ## 7. Buscador (el diferenciador del producto)
 
@@ -104,7 +123,7 @@ Debe responder en **< 300 ms** con catálogo de decenas de miles de ítems. Requ
 
 ## 8. Convenciones para Claude Code
 
-- Idioma: **código y nombres técnicos en inglés; UI, mensajes y documentación en español (Bolivia).**
+- Idioma: **código y nombres técnicos en inglés; UI, mensajes y documentación en español (Bolivia).** Incluye tablas y columnas de la base. Las claves de permisos se escriben tal como las define este archivo (`producto.ver_costo`, `compra.recepcionar`…).
 - Trabaja en **pasos pequeños y verificables**. Antes de cada fase: lee `PLAN.md`, propón el plan de la fase y espera confirmación si hay decisiones abiertas.
 - Cada cambio de esquema = migración. Nunca modificar la BD a mano.
 - Tests obligatorios para: kardex/saldos, transferencias, costo real, alerta de margen, permisos, búsqueda. Sin tests en estos módulos, la fase no está terminada.
