@@ -1,5 +1,12 @@
 # Auditoría de coherencia de flujos (F1–F12)
 
+> **Revisión 2026-10-25.** Cambios aplicados en `CLAUDE.md`, `PLAN.md`, `FLUJOS.md` y `ESTADO.md`, que mandan sobre este documento:
+> - El MVP es web para navegador de PC. PWA, Capacitor, escáner por cámara y layouts móviles quedan fuera del MVP; lo que este documento diga sobre eso pasa a "después del MVP".
+> - Resueltos: A-01 (precedencia), A-02/B-06 (una sola máquina de transferencia), A-05 (ubicación en el kardex), A-08 (`compra.recepcionar` / `compra.registrar_costo`) y C-01 (stock inicial con costo unitario).
+> - E-01/E-02: margen adoptado como [SUPUESTO]; falta confirmarlo con el dueño.
+>
+> El resto del documento no se reescribió.
+
 Fecha: 2026-10-25. Fuentes leídas, en este orden: `CLAUDE.md`, `PLAN.md`, `ESTADO.md` y `FLUJOS.md` (carpeta `D:\DOCUMENTOS USUARIO\Nueva carpeta (3)\`). `CLAUDE.md` §1 y `PLAN.md` §6 citan `PROMPT_IMPLEMENTACION.md`, pero ese archivo no existe en la carpeta.
 
 **Escala de severidad**

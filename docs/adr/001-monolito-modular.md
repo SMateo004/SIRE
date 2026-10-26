@@ -9,7 +9,7 @@ Es un sistema para una sola tienda con varias sucursales, construido por un equi
 
 ## Decisión
 
-1. **Un solo proceso de API** (`apps/api`) y **una sola base PostgreSQL**. El frontend es una SPA/PWA aparte (`apps/web`).
+1. **Un solo proceso de API** (`apps/api`) y **una sola base PostgreSQL**. El frontend es una SPA web aparte (`apps/web`); la versión móvil está fuera del MVP (revisión 2026-10-25).
 2. **Monorepo pnpm**:
    ```
    apps/api   apps/web   packages/shared   packages/db   infra/   docs/

@@ -1,6 +1,6 @@
 # ADR-004: Dinero, moneda y cantidades
 
-- **Estado**: Aceptado (2026-10-25). La **fórmula de margen** queda pendiente de E-01 y E-02; el **redondeo del cobro en efectivo**, de D-10.
+- **Estado**: Aceptado (2026-10-25). **Fórmula de margen** adoptada como [SUPUESTO], pendiente de confirmar E-01 y E-02 (revisión 2026-10-25); el **redondeo del cobro en efectivo** queda pendiente de D-10.
 - **Relacionado**: `CLAUDE.md` §3 y §8; `docs/auditoria-flujos.md` E-01, E-02, E-09, E-10, D-10, D-14
 
 ## Contexto
@@ -40,7 +40,11 @@
 
 ### Margen
 
-La fórmula **no se fija** hasta tener E-01 (sobre costo o sobre precio) y E-02 (impuestos). Se implementa la interfaz `MarginPolicy { compute(price, unitCost): Decimal }` con las dos variantes y sus tests. La configuración elige la variante y queda auditada. No se elige una por defecto en silencio: mientras la organización no tenga una variante configurada, la configuración de margen se muestra como incompleta y la Fase 4 no se da por terminada.
+Revisión 2026-10-25: se adopta **margen = (precio sin IVA − costo real) / precio sin IVA** como [SUPUESTO] (`CLAUDE.md` §3), es decir, margen sobre el precio. Hasta que el dueño confirme E-01 y E-02:
+
+- La fórmula vive en un solo lugar (`MarginPolicy`), con tests de tabla de casos, para que cambiarla sea un cambio acotado.
+- Cómo se obtiene el "precio sin IVA" depende de dos respuestas: si el precio de mostrador incluye IVA y qué tasa aplicar. La tasa es configuración auditada, no una constante en el código.
+- La Fase 4 no se da por terminada con el supuesto sin confirmar.
 
 ## Alternativas descartadas
 

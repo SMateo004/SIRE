@@ -27,7 +27,7 @@ Además, el dinero no puede pasar por `float` (ADR-004).
 | ORM y migraciones | **Drizzle ORM + drizzle-kit**, driver `pg` | SQL explícito y tipado; `numeric` llega como `string` (no se pierde precisión); las migraciones son SQL revisable y se editan a mano para triggers, `REVOKE` y funciones |
 | Decimales | `decimal.js` | ADR-004 |
 | Logs | pino (incluido con Fastify), con redacción | SEC-10 |
-| Web | **React + Vite**, TanStack Router, TanStack Query, primitivas Radix, `vite-plugin-pwa` | SPA rápida y PWA (ADR-009); el estilo y los tokens se deciden en ADR-010 |
+| Web | **React + Vite**, TanStack Router, TanStack Query, primitivas Radix | SPA rápida para navegador de PC; sin PWA en el MVP (revisión 2026-10-25). El estilo y los tokens se deciden en ADR-010 |
 | Tests | Vitest (unit e integración), **Testcontainers** con PostgreSQL real, Playwright (e2e + axe), fast-check (property-based), k6 (carga) | `CLAUDE.md` §8: tests de kardex, permisos y búsqueda contra una base real |
 | Calidad | ESLint (flat config) + `eslint-plugin-boundaries`, Prettier, TypeScript `strict` | ADR-001 |
 | Seguridad en CI | gitleaks, `pnpm audit` + osv-scanner, Trivy | SEC-14, SEC-15 |

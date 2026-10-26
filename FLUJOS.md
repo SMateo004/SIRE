@@ -1,12 +1,14 @@
 # FLUJOS.md — Flujos coherentes del sistema de repuestos
 
-> Complementa `CLAUDE.md` (reglas) y `PLAN.md` (fases). Si un flujo contradice una regla de `CLAUDE.md`, gana `CLAUDE.md` y se registra la contradicción en "Preguntas abiertas" de `PLAN.md`.
+> Complementa `CLAUDE.md` (reglas) y `PLAN.md` (fases).
+>
+> **Precedencia entre documentos:** `CLAUDE.md` > `PLAN.md` > `FLUJOS.md` > `ESTADO.md`. Si dos documentos se contradicen, vale el que está más a la izquierda y la contradicción se anota en "Preguntas abiertas" de `PLAN.md`.
 > Marcas: **[REGLA]** viene de CLAUDE.md/libreta. **[SUPUESTO]** lo propongo yo y debe confirmarlo el dueño. No convertir un [SUPUESTO] en código sin confirmación.
 
 ## 0. Principios transversales
 
 - Toda acción que cambia stock, precio, costo, permisos o dinero produce un registro en `auditoria` y, si afecta stock, un movimiento de kardex inmutable [REGLA].
-- Toda pantalla operativa funciona con teclado (mostrador) y con touch (celular/tablet) [SUPUESTO].
+- Toda pantalla operativa funciona con teclado y mouse en el navegador de la PC de mostrador. Celular y tablet quedan fuera del MVP (§6).
 - Toda mutación crítica es idempotente (clave de idempotencia): un doble clic o un reintento por mala red no duplica una venta [SUPUESTO, recomendado].
 - Estados siempre explícitos y con transiciones permitidas definidas (máquinas de estado abajo). Cualquier transición no listada se rechaza en el backend.
 - El frontend nunca decide permisos: solo los refleja. El backend valida siempre.
@@ -17,10 +19,16 @@
 |---|---|---|
 | Admin | Todo: configuración, usuarios, roles, costos, márgenes, auditoría, ajustes, anulaciones | — |
 | Empleado (vendedor) | Buscar, vender, ver stock (cantidad) de otras sucursales, solicitar transferencias | Ver costos/márgenes, ajustar stock, vender bajo margen, anular |
-| Empleado (almacenista) | Recibir/enviar transferencias, registrar ingresos, mover ubicación | Vender, ver costos |
+| Empleado (almacenista) | Recibir/enviar transferencias, recepcionar compras (cantidades y ubicación, `compra.recepcionar`), mover ubicación | Vender, ver costos, registrar costos de compra |
 | Cliente final | Nada en el sistema (no hay e-commerce en MVP) | — |
 
-Roles editables desde UI. Permisos granulares: `producto.ver_costo`, `venta.crear`, `venta.descuento`, `venta.bajo_margen`, `venta.anular`, `venta.devolver`, `stock.ajustar`, `transferencia.solicitar|enviar|recibir`, `compra.crear`, `atributo.gestionar`, `usuario.gestionar`, `auditoria.ver`, `reporte.ver`.
+Roles editables desde UI. Permisos granulares: `producto.ver_costo`, `venta.crear`, `venta.descuento`, `venta.bajo_margen`, `venta.anular`, `venta.devolver`, `stock.ajustar`, `transferencia.solicitar|enviar|recibir|cancelar`, `compra.crear`, `compra.recepcionar`, `compra.registrar_costo`, `atributo.gestionar`, `usuario.gestionar`, `auditoria.ver`, `reporte.ver`.
+
+Los permisos de compra no dependen de `producto.ver_costo`:
+- `compra.recepcionar`: registra cantidades recibidas y ubicación, sin ver costos.
+- `compra.registrar_costo`: carga costos de compra y adicionales, y ve la vista previa del costo real de esa compra.
+
+Ninguno de los dos da acceso a costos o márgenes fuera de la compra.
 
 ## 2. Flujos
 
@@ -41,6 +49,7 @@ Organización → sucursales (+ marcar la central) → ubicaciones por sucursal 
 3. Agrega compatibilidad (vehículo/rango de años) y equivalencias (simétricas; el sistema crea ambos sentidos).
 4. Estado del producto: ACTIVO / DESCONTINUADO (nunca se borra si tiene movimientos).
 - Importación masiva (Excel/CSV): subir → validar en seco → reporte de errores por fila → confirmar → aplicar en lote con rollback si falla. Reversible por lote.
+- Si la importación incluye stock, cada fila exige **costo unitario** y ubicación; una fila sin costo es un error de validación (regla de `CLAUDE.md` §3).
 
 ### F4. Buscar un repuesto (flujo estrella)
 1. Un cuadro de búsqueda; el sistema detecta si es código (normaliza) o texto/vehículo.
@@ -52,26 +61,39 @@ Organización → sucursales (+ marcar la central) → ubicaciones por sucursal 
 
 ### F5. Ingreso de mercadería (compra)
 Estados: BORRADOR → CONFIRMADA → (ANULADA con permiso).
-1. Crear compra: proveedor, moneda (BOB/USD), tipo de cambio del día, ítems con cantidad y costo.
-2. Agregar costos adicionales (flete, aduana, otros) y elegir prorrateo: por valor / por unidad / por peso [SUPUESTO: por valor por defecto].
-3. Vista previa del costo real por ítem antes de confirmar.
-4. Confirmar → genera movimientos de entrada en inventario **central** con ubicación obligatoria por ítem → recalcula costo promedio ponderado → guarda historial de costo.
+1. Crear compra (`compra.crear`): proveedor, moneda (BOB/USD), tipo de cambio del día, ítems con cantidad.
+2. Registrar costos (`compra.registrar_costo`): costo por ítem y costos adicionales (flete, aduana, otros), y elegir prorrateo: por valor / por unidad / por peso [SUPUESTO: por valor por defecto].
+3. Vista previa del costo real por ítem antes de confirmar (solo con `compra.registrar_costo`).
+4. Recepcionar (`compra.recepcionar`): cantidad real recibida y ubicación por ítem, sin ver costos.
+5. Confirmar → genera movimientos de entrada en inventario **central** con ubicación obligatoria por ítem → recalcula costo promedio ponderado → guarda historial de costo. No se confirma sin costos registrados ni sin recepción.
+
+- Quién hace cada paso y en qué orden (por ejemplo, si la recepción va antes que el registro de costos) sigue abierto (pregunta E-11 de `docs/auditoria-flujos.md`).
 5. Anular compra: solo si el stock ingresado sigue íntegro; genera movimiento inverso.
 - Una compra confirmada es inmutable; se corrige con anulación + nueva compra.
 
 ### F6. Transferencia entre sucursales
-Estados: SOLICITADA → APROBADA (opcional) → ENVIADA → RECIBIDA | RECIBIDA_PARCIAL | CANCELADA.
-1. Sucursal destino solicita (o central envía de oficio).
-2. Origen prepara y marca ENVIADA → descuenta del origen y pasa a "en tránsito" (no es stock vendible en ningún lado).
-3. Destino confirma recepción por ítem con cantidad real y ubicación destino (obligatoria) → ingresa stock.
-4. Diferencia (faltante/sobrante) → genera incidencia, queda auditada; el admin resuelve (ajuste o reclamo).
+Estados (máquina única): **SOLICITADA → ENVIADA → RECIBIDA | RECIBIDA_PARCIAL**. **CANCELADA solo desde SOLICITADA**, es decir, antes de ENVIADA. Cualquier otra transición se rechaza.
+
+| Desde | Hacia | Cuándo |
+|---|---|---|
+| — | SOLICITADA | La sucursal destino solicita (`transferencia.solicitar`) |
+| SOLICITADA | ENVIADA | El origen prepara y envía (`transferencia.enviar`) |
+| SOLICITADA | CANCELADA | Se cancela antes del envío (`transferencia.cancelar`) |
+| ENVIADA | RECIBIDA | Lo recibido coincide con lo enviado (`transferencia.recibir`) |
+| ENVIADA | RECIBIDA_PARCIAL | Lo recibido difiere de lo enviado (`transferencia.recibir`) |
+
+1. La sucursal destino solicita. Un envío de oficio de la central crea la transferencia y la envía en la misma operación (SOLICITADA → ENVIADA).
+2. El origen marca ENVIADA: descuenta del origen y la mercadería pasa a la ubicación EN_TRÁNSITO de la sucursal destino, donde no se puede vender.
+3. El destino confirma la recepción por ítem, con la cantidad real y la ubicación de destino (obligatoria), y el stock ingresa.
+4. Si hay diferencia (faltante o sobrante), el estado es RECIBIDA_PARCIAL y se genera una incidencia auditada; el admin la resuelve con un ajuste o un reclamo.
 - Cancelar después de ENVIADA no existe: se recibe y se devuelve con otra transferencia.
+- Quién puede cancelar y si el origen puede enviar menos de lo pedido siguen abiertos (pregunta E-19 de `docs/auditoria-flujos.md`).
 
 ### F7. Venta rápida
 Estados de venta: BORRADOR → COMPLETADA → ANULADA | (con devoluciones parciales).
 1. Buscar → agregar ítems (cantidad, precio sugerido editable según permiso).
 2. Cliente: opcional (CRM) — vender sin cliente debe ser posible [SUPUESTO].
-3. Alerta de margen en vivo por ítem y total (solo visible para quien tiene permiso de ver margen; los demás ven solo semáforo "OK / requiere autorización").
+3. Alerta de margen en vivo por ítem y total (solo visible para quien tiene permiso de ver margen; los demás ven solo semáforo "OK / requiere autorización"). Margen = (precio sin IVA − costo real) / precio sin IVA [SUPUESTO; definición en `CLAUDE.md` §3].
 4. Si margen < mínimo: bloqueo suave → pide autorización (rol con `venta.bajo_margen` o PIN de admin) → queda registrado quién, cuándo, motivo.
 5. Cobro: método (efectivo, QR, transferencia, tarjeta) [SUPUESTO: lista a confirmar]; opción crédito solo si el dueño lo confirma.
 6. Confirmar: descuenta stock de **mi sucursal** con control de concurrencia; congela `costo_real_snapshot`; asigna número interno.
@@ -88,7 +110,7 @@ Estados de venta: BORRADOR → COMPLETADA → ANULADA | (con devoluciones parcia
 1. Conteo: abrir sesión de conteo por sucursal/ubicación → ingresar cantidades contadas → sistema muestra diferencias.
 2. Aplicar ajuste: requiere `stock.ajustar` + motivo; genera movimientos, nunca edita el saldo.
 3. Ajustes sobre umbral de valor requieren segunda aprobación del admin [SUPUESTO].
-- El conteo inicial por sucursal es prerrequisito del arranque (PLAN.md, riesgos).
+- El conteo inicial por sucursal es prerrequisito del arranque (PLAN.md, riesgos) y exige **costo unitario** por ítem, además de cantidad y ubicación. Sin costo no se carga (regla de `CLAUDE.md` §3).
 
 ### F10. Clientes (CRM, v1.1 — definición pendiente)
 Cliente → vehículos del cliente → historial de compras → interacciones. Alcance real depende de la pregunta abierta "¿qué significa CRM?".
@@ -127,14 +149,13 @@ Límite honesto: "sofisticado" no es "infalible"; sin pentest externo no se pued
 - Estados vacíos, de carga (skeletons) y de error diseñados, no por defecto.
 - Atajos de teclado documentados en la propia UI (paleta de comandos).
 
-## 6. Web hoy, app móvil después
+## 6. Web primero; móvil fuera del MVP
 
-- Ruta recomendada: **PWA** (instalable, responsive, mobile-first) → si hace falta tienda de apps, envolver con **Capacitor** reutilizando el mismo frontend [probable].
-- Evitar desde el día 1 lo que rompe la migración: dependencias del DOM sin abstracción para cámara/escáner, almacenamiento solo en localStorage, layouts solo-escritorio.
-- Escáner de código de barras por cámara (celular) y por lector USB (mostrador) como dos entradas al mismo componente de búsqueda.
-- React Native/Flutter solo si el dueño exige rendimiento nativo; implica reescribir el frontend [seguro].
+- El MVP es una **aplicación web para el navegador de la PC de mostrador**. No incluye PWA, app móvil, empaquetado con Capacitor, escáner por cámara ni modo offline.
+- Lector de código de barras USB: entra como teclado al cuadro de búsqueda.
+- Cualquier versión móvil se decide después del MVP, con un ADR propio.
 - Offline real (cola de ventas locales + sincronización con resolución de conflictos de stock) es complejo y de alto riesgo; no mezclar con el MVP sin decisión explícita [probable].
 
 ## 7. Realidad Bolivia (contexto)
 
-Santa Cruz de la Sierra, varias sucursales, moneda BOB con USD de referencia, factura física, pagos frecuentes por QR/transferencia [SUPUESTO], conectividad variable, dispositivos mixtos (PC + celular). Todo lo marcado [SUPUESTO] debe pasar por la semana 0.
+Santa Cruz de la Sierra, varias sucursales, moneda BOB con USD de referencia, factura física, pagos frecuentes por QR/transferencia [SUPUESTO], conectividad variable, dispositivos mixtos (PC + celular); el MVP apunta a la PC de mostrador. Todo lo marcado [SUPUESTO] debe pasar por la semana 0.

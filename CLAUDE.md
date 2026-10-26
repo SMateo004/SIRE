@@ -1,6 +1,8 @@
 # CLAUDE.md — Sistema para tienda de repuestos de autos
 
 > Lee este archivo completo al iniciar cada sesión. Es la fuente de verdad del contexto. Si algo aquí contradice una instrucción puntual del usuario, pregunta antes de actuar.
+>
+> **Precedencia entre documentos:** `CLAUDE.md` > `PLAN.md` > `FLUJOS.md` > `ESTADO.md`. Si dos documentos se contradicen, vale el que está más a la izquierda y la contradicción se anota en "Preguntas abiertas" de `PLAN.md`.
 
 ## 1. Qué es este proyecto
 
@@ -8,7 +10,7 @@ Software de gestión para una tienda de repuestos de autos en Bolivia (Santa Cru
 
 Plazo objetivo del MVP: **~1 mes** (según notas del dueño). Todo lo que no esté en el MVP va a backlog, pero la arquitectura no debe impedirlo.
 
-Documentos complementarios: `PLAN.md` (fases), `ESTADO.md` (estado actual), `FLUJOS.md` (flujos end-to-end, estados, seguridad y UX/UI; ante contradicción gana este archivo) y `PROMPT_IMPLEMENTACION.md` (prompt de auditoría e inventario de implementación).
+Documentos complementarios: `PLAN.md` (fases), `ESTADO.md` (estado actual), `FLUJOS.md` (flujos end-to-end, estados, seguridad y UX/UI) y `docs/` (auditoría, inventario de implementación, alcance, arranque y ADR). La precedencia entre ellos está al inicio de este archivo.
 
 ## 2. Notas originales del dueño (transcripción de libreta, lectura con incertidumbre)
 
@@ -33,8 +35,10 @@ Página derecha ("Sistema de Repuestos de Autos"):
 - **Inventario principal (central) → inventarios de sucursal.** El stock se mueve solo mediante **transferencias registradas**. Nunca editar saldos directamente.
 - **Stock = suma de movimientos (kardex)**, no un número editable. Cada entrada, salida, transferencia, ajuste y venta es un movimiento inmutable con usuario, fecha y motivo.
 - **Ubicación física obligatoria** por producto y por sucursal (ej. estante/pasillo/nivel). No se puede dar de alta stock sin ubicación.
+- **Stock inicial con costo:** el conteo inicial y el importador exigen **costo unitario** por ítem. No se carga stock sin costo, porque el costo promedio y la alerta de margen dependen de él.
 - **Costo real** = costo de compra + costos de ingreso prorrateados (flete, aduana, otros). Se usa para calcular margen. Método de valoración: **costo promedio ponderado** (confirmar con el dueño).
 - **Alerta de margen:** al vender, si el precio deja un margen menor al mínimo configurado (por producto/categoría/global), mostrar alerta; vender por debajo requiere permiso (rol o PIN de admin) y queda registrado.
+  - **Margen = (precio sin IVA − costo real) / precio sin IVA** [SUPUESTO: confirmar con el dueño]. Es margen sobre el precio, no recargo sobre el costo. El costo real es el `costo_real_snapshot` de la línea de venta. Siguen abiertas dos preguntas: si los precios de mostrador incluyen IVA y qué tasa aplicar. La tasa se configura, no se escribe fija en el código.
 - **Anulaciones y devoluciones:** una venta nunca se borra. Se anula o se devuelve con un movimiento inverso en el kardex, motivo obligatorio y permiso específico (`venta.anular`, `venta.devolver`). La devolución repone stock en la sucursal y ubicación indicadas.
 - **Admin configura, empleado opera.** El admin puede crear/quitar características (atributos) de productos y permisos de rol sin tocar código.
 - **Auditoría total:** quién hizo qué y cuándo (ventas, ajustes, cambios de precio, cambios de permisos).
@@ -45,6 +49,11 @@ Página derecha ("Sistema de Repuestos de Autos"):
 - **Admin** (dueño/gerente): todo; configuración; ver costos y márgenes; usuarios; sucursales; reportes.
 - **Empleado** (vendedor/almacenista): según permisos que el admin asigne. Por defecto: buscar, vender, ver stock de su sucursal y de otras (solo cantidad), pedir transferencias. **No ve costos ni márgenes** por defecto.
 - Modelo: **RBAC con permisos granulares** (`producto.ver_costo`, `venta.descuento`, `stock.ajustar`, etc.), roles editables desde la UI. Usuario pertenece a una o más sucursales.
+- Compras usan dos permisos separados de `producto.ver_costo`:
+  - `compra.recepcionar`: registra cantidades recibidas y ubicación, **sin ver costos**.
+  - `compra.registrar_costo`: carga costos de compra y adicionales, y ve la vista previa del costo real de esa compra.
+
+  Ninguno de los dos da acceso a costos o márgenes fuera de la compra.
 
 ## 5. Decisiones de arquitectura
 
@@ -54,7 +63,7 @@ Stack propuesto (confirmar con el dueño antes de fijarlo):
 - **Backend:** TypeScript + NestJS (o Fastify) — API REST/JSON con OpenAPI.
 - **Base de datos:** PostgreSQL (extensiones `pg_trgm` y `unaccent` para búsqueda tolerante a errores).
 - **ORM/migraciones:** Prisma o Drizzle; toda estructura vía migraciones versionadas.
-- **Frontend:** React + Vite (o Next.js) con UI optimizada para mostrador: teclado, pocas pulsaciones, rápido. Mobile-first y PWA (ver `FLUJOS.md` §6).
+- **Frontend:** React + Vite (o Next.js) con UI optimizada para mostrador: teclado, pocas pulsaciones, rápido. **El MVP es web para navegador de PC**; móvil fuera del MVP (ver `FLUJOS.md` §6).
 - **Búsqueda:** empezar con PostgreSQL (full-text + trigram + tabla de códigos normalizados). Pasar a Meilisearch/Typesense **solo si** las métricas lo piden.
 - **Caché/colas:** Redis solo cuando haga falta (no en el MVP).
 - **Despliegue:** Docker + un VPS o PaaS; backups diarios automáticos de la BD desde el día 1.
@@ -74,10 +83,10 @@ Módulos (carpetas independientes, comunicándose por servicios, no por tablas a
 - `vehiculo` (marca, modelo, generación, año_desde, año_hasta, motor, combustible)
 - `producto_compatibilidad` (producto_id, vehiculo_id, notas)
 - `producto_equivalencia` (producto_id, equivalente_id, tipo: IDENTICO | ALTERNATIVO, notas) — **relación simétrica**, evitar duplicados A↔B
-- `ubicacion` (sucursal_id, codigo: pasillo/estante/nivel)
-- `stock_saldo` (producto_id, sucursal_id, ubicacion_id, cantidad) — derivado/cacheado del kardex
-- `movimiento_inventario` (tipo, producto_id, sucursal_id, cantidad, costo_unitario, referencia, usuario_id, fecha) — **inmutable**
-- `transferencia` + `transferencia_item` (estados: SOLICITADA → ENVIADA → RECIBIDA / CANCELADA)
+- `ubicacion` (sucursal_id, codigo: pasillo/estante/nivel). Cada sucursal tiene además una ubicación virtual **EN_TRÁNSITO**, que crea el sistema y no admite ventas.
+- `stock_saldo` (producto_id, sucursal_id, ubicacion_id, cantidad): derivado/cacheado del kardex, igual a la suma de movimientos por (producto, sucursal, ubicación)
+- `movimiento_inventario` (tipo, producto_id, sucursal_id, **ubicacion_id**, cantidad, costo_unitario, motivo, referencia, usuario_id, fecha): **inmutable**; `ubicacion_id` y `motivo` obligatorios. La mercadería enviada y no recibida queda en EN_TRÁNSITO de la sucursal destino.
+- `transferencia` + `transferencia_item` (estados: SOLICITADA → ENVIADA → RECIBIDA | RECIBIDA_PARCIAL; CANCELADA solo antes de ENVIADA)
 - `compra` + `compra_item` + `compra_costo_adicional` (flete, aduana, etc., con regla de prorrateo)
 - `venta` + `venta_item` (precio, costo_real_snapshot, margen, numero_factura_fisica, vendedor_id, cliente_id?)
 - `devolucion` + `devolucion_item` (venta_id, motivo, usuario_id, autorizado_por) y `venta.estado` (COMPLETADA | ANULADA)
@@ -107,4 +116,4 @@ Debe responder en **< 300 ms** con catálogo de decenas de miles de ítems. Requ
 
 ## 9. Fuera de alcance del MVP (no construir aún)
 
-Facturación fiscal/SIN, e-commerce, app móvil nativa, integración con proveedores/APIs de catálogos OEM, contabilidad, multi-tenant real con varias tiendas, microservicios.
+Facturación fiscal/SIN, e-commerce, app móvil (nativa, PWA o empaquetada con Capacitor), escáner por cámara, modo offline, integración con proveedores/APIs de catálogos OEM, contabilidad, multi-tenant real con varias tiendas, microservicios.
