@@ -15,8 +15,16 @@ docker compose up -d --build
 ```
 
 - Web: http://localhost:8080 (Caddy sirve la SPA y hace de proxy a la API)
-- API: http://localhost:3000/health/live
-- PostgreSQL: `127.0.0.1:5432`. Si el puerto está ocupado: `DB_PORT=5434 docker compose up -d`
+- API: http://localhost:3000. Rutas de negocio bajo `/api/v1`; fuera del prefijo, `/health/live`, `/health/ready` (verifica la base) y `/api/docs` (OpenAPI 3.1, solo fuera de producción)
+- PostgreSQL: `127.0.0.1:5432`. Si el puerto está ocupado: `DB_PORT=5434 docker compose up -d`. El servicio `migrate` aplica las migraciones antes de que arranque la API.
+
+La API valida su configuración al arrancar (`apps/api/src/infra/config`) y no levanta si falta una variable obligatoria, como `DATABASE_URL`. Todos los errores salen con este formato, sin trazas ni detalles internos:
+
+```json
+{ "error": { "code": "VALIDATION_ERROR", "message": "Datos inválidos", "requestId": "…", "issues": [] } }
+```
+
+Cada respuesta lleva `X-Request-Id`, el mismo que aparece en los logs (JSON, con credenciales redactadas).
 
 Los valores por defecto de `docker-compose.yml` son solo para desarrollo; para cambiarlos, copia `.env.example` a `.env`.
 
@@ -34,9 +42,11 @@ pnpm test:int    # integración con PostgreSQL real (requiere Docker)
 
 El CI (`.github/workflows/ci.yml`) corre lo mismo en cada PR, más gitleaks, `pnpm audit` y osv-scanner. Las vulnerabilidades aceptadas temporalmente están en `osv-scanner.toml`, con motivo y fecha de vencimiento.
 
-Web con recarga en caliente (la API tiene que estar corriendo en el puerto 3000):
+Con recarga automática, fuera de Docker (la base del compose tiene que estar arriba; `DATABASE_URL` va en `.env`):
 
 ```bash
+pnpm build:packages
+pnpm --filter @sisrep/api dev
 pnpm --filter @sisrep/web dev
 ```
 
