@@ -1,6 +1,6 @@
 # ADR-015: Cargas tributarias configurables y fórmula de margen
 
-- **Estado**: Aceptado (2026-10-26, HITO 1). **Reemplaza la sección "Margen" de ADR-004**; el resto de ADR-004 (tipos, monedas, redondeo, prorrateo) sigue vigente.
+- **Estado**: **Aceptado condicionado: fórmula de margen pendiente de contador** (2026-10-26). Rige el modelo (`tax_rule` versionada, snapshot por línea, cálculo en un solo servicio). La fórmula (lectura A) sigue como [SUPUESTO] hasta que el contador valide los casos numéricos (puerta del HITO 6). **Reemplaza la sección "Margen" de ADR-004**; el resto de ADR-004 (tipos, monedas, redondeo, prorrateo) sigue vigente.
 - **Relacionado**: `CLAUDE.md` §3; `PLAN_DE_TRABAJO.md` D-04, D-05, §2 y §3.1; ADR-004; ADR-017
 
 ## Contexto

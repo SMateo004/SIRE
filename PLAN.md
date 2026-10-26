@@ -103,7 +103,7 @@ Criterios de aceptación:
 ### Fase 2 — Inventario multisucursal (días 11–17)
 Entregables:
 - Ubicaciones físicas por sucursal (obligatorias) y `producto_sucursal`: una sola zona por producto y sucursal (D-07).
-- Kardex inmutable con ubicación en cada movimiento; saldos derivados por (producto, sucursal, ubicación), a lo sumo la zona y EN_TRÁNSITO; ajustes con motivo y permiso.
+- Kardex inmutable con ubicación en cada movimiento; saldos derivados por (producto, sucursal, ubicación): a lo sumo una fila real con cantidad distinta de cero, más EN_TRÁNSITO; ajustes con motivo y permiso.
 - Reubicación como movimiento `REUBICACION` con motivo y permiso `stock.reubicar`.
 - Carga del conteo inicial con cantidad, ubicación y costo unitario por ítem.
 - Inventario central → sucursales vía transferencias: SOLICITADA → ENVIADA → RECIBIDA | RECIBIDA_PARCIAL; CANCELADA solo antes de ENVIADA.

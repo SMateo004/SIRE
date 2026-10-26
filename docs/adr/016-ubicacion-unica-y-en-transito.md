@@ -11,7 +11,7 @@ El dueño decidió que cada producto tiene **una sola zona** de estante por sucu
 
 1. **`product_branch`** (conceptual `producto_sucursal`): `product_id`, `branch_id`, `location_id` NOT NULL, con `UNIQUE (product_id, branch_id)`. Muchos productos pueden compartir una `location`; un producto tiene una sola por sucursal.
 2. **El movimiento conserva `location_id`** (NOT NULL), por trazabilidad: dice dónde estaba la mercadería en ese momento.
-3. **Saldo operativo:** `stock_balance` sigue siendo por (producto, sucursal, ubicación) y derivado del kardex. La única ubicación válida en una sucursal es la zona de `product_branch` o la `IN_TRANSIT` de esa sucursal. Por eso cada (producto, sucursal) tiene a lo sumo dos filas.
+3. **Saldo operativo:** `stock_balance` sigue siendo por (producto, sucursal, ubicación) y derivado del kardex. La única ubicación válida en una sucursal es la zona de `product_branch` o la `IN_TRANSIT` de esa sucursal. Por eso cada (producto, sucursal) tiene **a lo sumo una fila real con cantidad distinta de cero, más EN_TRÁNSITO**. Tras una reubicación puede quedar la fila de la zona vieja con cantidad 0, como historia; nunca con stock.
 4. **La regla se cumple en un solo lugar:** `StockService` rechaza un movimiento a otra ubicación de la sucursal. Una restricción en la base (trigger o FK compuesta) se evalúa al escribir ADR-003.
 5. **Reubicación = movimiento `RELOCATION`:** salida de la zona vieja más entrada en la nueva, y actualización de `product_branch`, todo en una transacción. Requiere `stock.reubicar` y motivo, queda auditada y no cambia el total de la sucursal. Nunca es la edición de un campo.
 6. **Sin zona no hay stock:** no se carga stock (importación, compra, transferencia recibida) de un producto que no tiene fila en `product_branch` para esa sucursal. La recepción puede crear la fila pidiendo la zona.
@@ -31,4 +31,4 @@ El dueño decidió que cada producto tiene **una sola zona** de estante por sucu
 
 - Integración: un segundo `product_branch` para el mismo (producto, sucursal) falla por unicidad.
 - Integración: un movimiento a una ubicación que no es la zona ni IN_TRANSIT es rechazado.
-- Property-based: tras secuencias aleatorias de entradas, salidas, transferencias y reubicaciones, saldo = suma de movimientos y como máximo dos filas por (producto, sucursal).
+- Property-based: tras secuencias aleatorias de entradas, salidas, transferencias y reubicaciones, saldo = suma de movimientos y, por (producto, sucursal), a lo sumo una fila real con cantidad distinta de cero más EN_TRÁNSITO.

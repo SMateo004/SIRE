@@ -101,7 +101,7 @@ Módulos (carpetas independientes, comunicándose por servicios, no por tablas a
 - `producto_compatibilidad` (producto_id, vehiculo_id, notas)
 - `producto_equivalencia` (producto_id, equivalente_id, tipo: IDENTICO | ALTERNATIVO, notas) — **relación simétrica**, evitar duplicados A↔B
 - `ubicacion` (sucursal_id, codigo: pasillo/estante/nivel). Cada sucursal tiene además una ubicación virtual **EN_TRÁNSITO**, que crea el sistema y no admite ventas.
-- `stock_saldo` (producto_id, sucursal_id, ubicacion_id, cantidad): derivado/cacheado del kardex, igual a la suma de movimientos por (producto, sucursal, ubicación). Con la ubicación única, cada (producto, sucursal) tiene a lo sumo dos filas: su zona y EN_TRÁNSITO.
+- `stock_saldo` (producto_id, sucursal_id, ubicacion_id, cantidad): derivado/cacheado del kardex, igual a la suma de movimientos por (producto, sucursal, ubicación). Con la ubicación única, cada (producto, sucursal) tiene a lo sumo una fila real con cantidad distinta de cero (su zona), más EN_TRÁNSITO (ADR-016).
 - `movimiento_inventario` (tipo, producto_id, sucursal_id, **ubicacion_id**, cantidad, costo_unitario, motivo, referencia, usuario_id, fecha): **inmutable**; `ubicacion_id` y `motivo` obligatorios. La mercadería enviada y no recibida queda en EN_TRÁNSITO de la sucursal destino.
 - `transferencia` + `transferencia_item` (estados: SOLICITADA → ENVIADA → RECIBIDA | RECIBIDA_PARCIAL; CANCELADA solo antes de ENVIADA)
 - `compra` + `compra_item` + `compra_costo_adicional` (flete, aduana, etc., con regla de prorrateo)

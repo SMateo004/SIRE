@@ -18,7 +18,7 @@ Cada ADR ocupa una página y sigue esta estructura: **Contexto → Decisión →
 | 012 | Búsqueda en PostgreSQL | Pendiente (antes de la Fase 1) |
 | 013 | Despliegue, entornos y backups | Pendiente |
 | 014 | [Nombres conceptuales (español) y físicos (inglés)](014-nombres-conceptuales-y-fisicos.md) | Aceptado (HITO 1) |
-| 015 | [Cargas tributarias configurables y fórmula de margen](015-cargas-tributarias-y-margen.md) | Aceptado (HITO 1) |
+| 015 | [Cargas tributarias configurables y fórmula de margen](015-cargas-tributarias-y-margen.md) | Aceptado condicionado: fórmula de margen pendiente de contador |
 | 016 | [Ubicación única por producto y sucursal, y EN_TRÁNSITO](016-ubicacion-unica-y-en-transito.md) | Aceptado (HITO 1) |
 | 017 | [Política de margen mínimo y aprobación de precios (F13)](017-politica-de-margen-y-precio.md) | Aceptado (HITO 1) |
 | 018 | [Estaciones compartidas y PIN por vendedor](018-estaciones-y-pin.md) | Aceptado (HITO 1) |
