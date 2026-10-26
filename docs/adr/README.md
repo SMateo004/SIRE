@@ -6,14 +6,19 @@ Cada ADR ocupa una página y sigue esta estructura: **Contexto → Decisión →
 |---|---|---|
 | 001 | [Monolito modular y límites entre módulos](001-monolito-modular.md) | Aceptado |
 | 002 | [Stack y herramientas](002-stack.md) | Aceptado |
-| 003 | Stock por kardex | Pendiente (0B.6) |
-| 004 | [Dinero, moneda y cantidades](004-dinero-y-moneda.md) | Aceptado (margen pendiente de E-01/E-02) |
-| 005 | Autenticación y sesiones | Pendiente (antes de 0B.1) |
+| 003 | Stock por kardex | Pendiente (0B.6); debe respetar ADR-016 |
+| 004 | [Dinero, moneda y cantidades](004-dinero-y-moneda.md) | Aceptado; su sección "Margen" está reemplazada por ADR-015 |
+| 005 | Autenticación y sesiones | Pendiente (antes de 0B.1); debe incorporar ADR-018 |
 | 006 | Autorización | Pendiente (antes de 0B.2) |
 | 007 | [Auditoría inmutable](007-auditoria-inmutable.md) | Aceptado |
 | 008 | Idempotencia e identificadores | Pendiente (antes de 0B.4) |
-| 009 | Estrategia PWA/offline | Pendiente (provisional en 0B; definitivo con E-25) |
+| 009 | Estrategia offline (móvil fuera del MVP) | Pendiente; D-02 deja el offline fuera del MVP |
 | 010 | Sistema de diseño y presupuesto de rendimiento | Pendiente (antes de 0B.5) |
 | 011 | Atributos configurables en JSONB | Pendiente (antes de la Fase 1) |
 | 012 | Búsqueda en PostgreSQL | Pendiente (antes de la Fase 1) |
 | 013 | Despliegue, entornos y backups | Pendiente |
+| 014 | [Nombres conceptuales (español) y físicos (inglés)](014-nombres-conceptuales-y-fisicos.md) | Aceptado (HITO 1) |
+| 015 | [Cargas tributarias configurables y fórmula de margen](015-cargas-tributarias-y-margen.md) | Aceptado condicionado: fórmula de margen pendiente de contador |
+| 016 | [Ubicación única por producto y sucursal, y EN_TRÁNSITO](016-ubicacion-unica-y-en-transito.md) | Aceptado (HITO 1) |
+| 017 | [Política de margen mínimo y aprobación de precios (F13)](017-politica-de-margen-y-precio.md) | Aceptado (HITO 1) |
+| 018 | [Estaciones compartidas y PIN por vendedor](018-estaciones-y-pin.md) | Aceptado (HITO 1) |

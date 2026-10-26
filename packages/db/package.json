@@ -1,0 +1,37 @@
+{
+  "name": "@sisrep/db",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./testing": {
+      "types": "./src/testing/postgres.ts",
+      "default": "./src/testing/postgres.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test:int": "vitest run",
+    "migrate": "node --env-file-if-exists=../../.env dist/cli/migrate.js",
+    "db:reset": "node --env-file-if-exists=../../.env dist/cli/reset.js",
+    "db:generate": "drizzle-kit generate"
+  },
+  "dependencies": {
+    "drizzle-orm": "0.45.4",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "@types/pg": "8.23.1",
+    "drizzle-kit": "0.31.11",
+    "typescript": "6.0.3",
+    "@testcontainers/postgresql": "12.2.0",
+    "testcontainers": "12.2.0",
+    "vitest": "5.0.3"
+  }
+}

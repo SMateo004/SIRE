@@ -1,0 +1,15 @@
+# Vulnerabilidades aceptadas temporalmente. Cada entrada lleva motivo y fecha de vencimiento:
+# al vencer, el CI vuelve a fallar y hay que corregir o justificar de nuevo.
+
+[[IgnoredVulns]]
+id = "GHSA-389g-gv7q-r4x8"
+ignoreUntil = 2026-11-10T00:00:00Z
+reason = """fastify 5.12.5 (fijado por @nestjs/platform-fastify). Solo afecta a esquemas de \
+cabeceras de Fastify con propertyNames; la API valida con zod y no usa esos esquemas. \
+El parche 5.12.6 tiene menos de 14 días; actualizar al cumplirlos."""
+
+[[IgnoredVulns]]
+id = "GHSA-67mh-4wv8-2f99"
+ignoreUntil = 2027-01-31T00:00:00Z
+reason = """esbuild 0.18.20 llega por drizzle-kit (@esbuild-kit). Afecta solo al servidor \
+de desarrollo de esbuild (serve), que este proyecto no usa. Revisar cuando drizzle-kit lo quite."""

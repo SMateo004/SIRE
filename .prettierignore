@@ -1,0 +1,6 @@
+node_modules
+dist
+coverage
+pnpm-lock.yaml
+# Documentos de contexto y decisiones: se editan a mano, sin reformateo automático.
+*.md

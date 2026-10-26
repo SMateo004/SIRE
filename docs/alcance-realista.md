@@ -1,5 +1,14 @@
 # Realismo de alcance
 
+> **Revisión 2026-10-25.** Cambios aplicados en `CLAUDE.md`, `PLAN.md`, `FLUJOS.md` y `ESTADO.md`, que mandan sobre este documento:
+> - El MVP es web para navegador de PC. PWA, Capacitor, escáner por cámara y layouts móviles quedan fuera del MVP; lo que este documento diga sobre eso pasa a "después del MVP".
+> - Resueltos: A-01 (precedencia), A-02/B-06 (una sola máquina de transferencia), A-05 (ubicación en el kardex), A-08 (`compra.recepcionar` / `compra.registrar_costo`) y C-01 (stock inicial con costo unitario).
+> - E-01/E-02: margen adoptado como [SUPUESTO]; falta confirmarlo con el dueño.
+>
+> Efecto en la estimación: salen del MVP los ítems 52 (PWA) y 53 (responsive móvil), unos 2 a 3,5 días-persona menos en el alcance recortado. El lector USB (54) se mantiene. La conclusión de §1 no cambia.
+>
+> El resto del documento no se reescribió.
+
 Fecha: 2026-10-25. Usa los IDs de `docs/inventario-implementacion.md` y de `docs/auditoria-flujos.md`.
 
 ## 1. Respuesta corta

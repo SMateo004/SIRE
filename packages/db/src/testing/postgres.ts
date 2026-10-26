@@ -1,0 +1,43 @@
+import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import { fileURLToPath } from 'node:url';
+import pg from 'pg';
+
+// PostgreSQL real con el mismo script de roles que docker-compose (infra/postgres/init).
+const initScript = fileURLToPath(
+  new URL('../../../../infra/postgres/init/10-roles.sh', import.meta.url),
+);
+
+export const TEST_PASSWORDS = { app_owner: 'test_owner', app_rw: 'test_rw' } as const;
+export type TestRole = keyof typeof TEST_PASSWORDS;
+
+export interface TestDatabase {
+  container: StartedPostgreSqlContainer;
+  url(role: TestRole): string;
+  connect(role: TestRole): Promise<pg.Client>;
+}
+
+export async function startTestDatabase(): Promise<TestDatabase> {
+  const container = await new PostgreSqlContainer('postgres:17-alpine')
+    .withDatabase('sisrep')
+    .withEnvironment({
+      APP_OWNER_PASSWORD: TEST_PASSWORDS.app_owner,
+      APP_RW_PASSWORD: TEST_PASSWORDS.app_rw,
+    })
+    .withCopyFilesToContainer([
+      { source: initScript, target: '/docker-entrypoint-initdb.d/10-roles.sh', mode: 0o755 },
+    ])
+    .start();
+
+  const url = (role: TestRole) =>
+    `postgres://${role}:${TEST_PASSWORDS[role]}@${container.getHost()}:${container.getPort()}/${container.getDatabase()}`;
+
+  return {
+    container,
+    url,
+    async connect(role) {
+      const client = new pg.Client({ connectionString: url(role) });
+      await client.connect();
+      return client;
+    },
+  };
+}

@@ -1,0 +1,16 @@
+# Desarrollo local. Las cabeceras de seguridad (CSP, HSTS) llegan en 0B.4 (SEC-08).
+:80 {
+	encode zstd gzip
+
+	handle /api/* {
+		reverse_proxy api:3000
+	}
+	handle /health/* {
+		reverse_proxy api:3000
+	}
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}

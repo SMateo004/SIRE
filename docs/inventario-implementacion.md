@@ -1,5 +1,14 @@
 # Inventario de implementación
 
+> **Revisión 2026-10-25.** Cambios aplicados en `CLAUDE.md`, `PLAN.md`, `FLUJOS.md` y `ESTADO.md`, que mandan sobre este documento:
+> - El MVP es web para navegador de PC. PWA, Capacitor, escáner por cámara y layouts móviles quedan fuera del MVP; lo que este documento diga sobre eso pasa a "después del MVP".
+> - Resueltos: A-01 (precedencia), A-02/B-06 (una sola máquina de transferencia), A-05 (ubicación en el kardex), A-08 (`compra.recepcionar` / `compra.registrar_costo`) y C-01 (stock inicial con costo unitario).
+> - E-01/E-02: margen adoptado como [SUPUESTO]; falta confirmarlo con el dueño.
+>
+> En §10 (Móvil), solo MOB-03 en su variante de lector USB (`KeyboardWedgeScanner`) sigue en el MVP; MOB-01, MOB-02, la variante de cámara, MOB-04 para uso offline y la lista de Capacitor pasan a después del MVP. SEC-19 (service worker) deja de aplicar.
+>
+> El resto del documento no se reescribió.
+
 Fecha: 2026-10-25. Base: `CLAUDE.md` §5 (módulos), `FLUJOS.md` (F1–F12), `PLAN.md` (fases F0–F5) y `docs/auditoria-flujos.md` (hallazgos A-, B-, C-, D- y preguntas E-).
 
 **Cómo leerlo**

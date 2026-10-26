@@ -1,131 +1,155 @@
 # Estado del proyecto: sistema para tienda de repuestos
 
-Actualizado: 2026-10-25. Versión con diagramas y casillas editables: https://claude.ai/code/artifact/d1e281db-75d4-4253-9380-8643b9f93ace
+Actualizado: 2026-10-26 (HITO 0 cerrado). Versión con diagramas y casillas editables (desactualizada, del 2026-10-20): https://claude.ai/code/artifact/d1e281db-75d4-4253-9380-8643b9f93ace
+
+> **Precedencia entre documentos:** `CLAUDE.md` > `PLAN.md` > `FLUJOS.md` > `ESTADO.md` > `PLAN_DE_TRABAJO.md`. Si dos documentos se contradicen, vale el que está más a la izquierda y la contradicción se anota en "Preguntas abiertas" de `PLAN.md`.
 
 ## Resumen ejecutivo
 
-Hoy el proyecto tiene solo planificación: documentos de contexto y cero líneas de código. Ninguna función de la libreta del dueño existe todavía [seguro].
+La Fase 0A llega hasta 0A.4, verificada en local y con el CI en verde en GitHub (PR #4). Ninguna función de la libreta del dueño existe todavía [seguro]. El trabajo sigue los hitos de `PLAN_DE_TRABAJO.md`: los HITOS 0 y 1 están cerrados; el siguiente es el HITO 2 (Fase 0B), todavía sin iniciar.
 
-Lo que más bloquea el arranque:
+Lo que más bloquea:
 
-1. **Las notas manuscritas no están confirmadas.** CRM, costo real y venta rápida con margen se leyeron con incertidumbre [probable].
-2. **No hay datos.** Sin catálogo con códigos OEM, equivalencias, compatibilidades y ubicaciones, el buscador no tiene qué buscar [seguro].
-3. **Hay 17 preguntas abiertas para el dueño** (13 de `PLAN.md` y 4 nuevas). Las fases 1 a 4 dependen de ellas.
+1. **La fórmula de margen depende del contador.** El 16 % de IVA + IT (D-04) puede ir sobre el precio de venta (lectura A) o sumado al costo (lectura B). Con costo de 100 Bs y margen del 20 %, A da 156,25 Bs y B 145,00 Bs. Se trabaja con A como [SUPUESTO]; bloquea el HITO 6.
+2. **Los datos de productos aún no existen** (D-01). El importador es el camino principal de carga, y la plantilla de Excel tiene que llegar al dueño en el HITO 4.
+3. **Cinco preguntas bloquean hitos** (`PLAN.md` §1): base de las cargas, venta sin factura, costos de importación, precio único o por sucursal, y crédito/cotizaciones/caja.
 
-El plazo de 1 mes cubre solo el MVP. El CRM completo, los reportes y el modo offline quedan para después [probable]. Con seguridad sofisticada, UI de lujo y PWA, el mes es muy improbable sin recorte [probable].
+El calendario va por escenarios hasta conocer el equipo (D-09): ≈ 95–160 días-persona; con una persona a tiempo completo, el piloto llegaría en ≈ 4,5–7,5 meses [especulando].
 
 ## Qué tenemos hoy
 
 | Activo | Qué contiene | Estado |
 | --- | --- | --- |
-| `CLAUDE.md` | Contexto de negocio, reglas inviolables, roles, arquitectura, modelo de datos, buscador y convenciones | Listo; falta confirmarlo con el dueño |
-| `PLAN.md` | Plan de 6 fases (30 días), criterios de aceptación, riesgos y preguntas abiertas | Listo; preguntas sin responder |
-| `FLUJOS.md` | 12 flujos end-to-end con estados, huecos detectados, seguridad, UX/UI de lujo y ruta web → móvil | Nuevo; contiene [SUPUESTO] por confirmar |
-| `PROMPT_IMPLEMENTACION.md` | Prompt para Claude Code: auditoría de flujos, inventario de implementación y realismo de alcance | Nuevo; listo para usar |
-| `ESTADO.md` | Este documento | Listo |
-| Transcripción de la libreta | 5 requisitos funcionales y 4 de estructura (dentro de `CLAUDE.md`) | Lectura incierta en 3 puntos |
+| `CLAUDE.md` | Contexto de negocio, reglas inviolables, roles, arquitectura, modelo de datos, buscador y convenciones | Incluye D-01…D-09 (HITO 1) |
+| `PLAN.md` | Fases, correspondencia con los hitos, criterios de aceptación, riesgos y preguntas abiertas | Preguntas actualizadas con D-01…D-09 |
+| `FLUJOS.md` | 13 flujos end-to-end (F13: fijar precio tras la importación), estados, seguridad y UX/UI; web primero, móvil fuera del MVP | Contiene [SUPUESTO] por confirmar |
+| `PLAN_DE_TRABAJO.md` | Decisiones del dueño D-01…D-09, hitos 0–7 con puerta de salida, riesgos y escenarios de calendario | Del 2026-10-25 |
+| `docs/` | Auditoría de flujos, inventario, alcance realista, arranque, equivalencias de nombres y ADR | Las secciones de PWA y móvil están superadas (nota al inicio de cada documento) |
+| Código (`fase-0/0a`) | Monorepo, CI, Docker Compose, migraciones base (17 tablas), base de la API | Ver "Fase 0: estado real" |
+| Transcripción de la libreta | 5 requisitos funcionales y 4 de estructura (en `CLAUDE.md`) | Puntos 4 y 5 confirmados (D-08); la compatibilidad, sin confirmar |
 
-Decisiones ya tomadas en los documentos:
+## Decisiones
+
+Del dueño, el 2026-10-25 (`PLAN_DE_TRABAJO.md` §1):
+
+- **D-01** Los datos de productos aún no existen; llegan por importación.
+- **D-02** Con internet está bien: offline fuera del MVP.
+- **D-03** Hay almacén central y sucursales.
+- **D-04** IVA + IT, 16 % en total. Falta confirmar la base de cálculo.
+- **D-05** El dueño fija precio y margen después de conocer el costo de importación. Margen mínimo global, por tipo de producto o por producto (producto > categoría > global).
+- **D-06** Varios vendedores pueden compartir una PC: estaciones con PIN por vendedor.
+- **D-07** Una sola zona de estante por producto y sucursal, salvo reubicación.
+- **D-08** Se confirma la lectura de costo real y de venta con alerta de margen.
+- **D-09** "Haz el trabajo bien, no importa quién": el calendario va por escenarios.
+
+Técnicas, ya tomadas en los documentos:
 
 - Monolito modular, sin microservicios en el MVP.
-- Stock calculado desde un kardex inmutable, nunca editado a mano.
+- Stock calculado desde un kardex inmutable, nunca editado a mano; ubicación en cada movimiento.
 - Atributos configurables por el admin con JSONB y un catálogo validado.
-- Permisos granulares (RBAC) editables desde la interfaz.
+- Permisos granulares (RBAC) editables desde la interfaz, incluidos `compra.recepcionar`, `compra.registrar_costo`, `precio.editar`, `stock.reubicar` y `estacion.gestionar`.
 - Sin facturación fiscal; solo un campo `numero_factura_fisica` por venta.
 - Búsqueda inicial en PostgreSQL; motor dedicado solo si las métricas lo piden.
-- Anulaciones y devoluciones de venta entran al MVP (recomendación pendiente de confirmar con el dueño).
-- Web como PWA mobile-first; app móvil después con Capacitor (propuesta, por confirmar) [probable].
+- MVP web para navegador de PC; móvil (PWA, app o Capacitor) fuera del MVP.
+- Una sola máquina de estados de transferencia: SOLICITADA → ENVIADA → RECIBIDA | RECIBIDA_PARCIAL; CANCELADA solo antes de ENVIADA.
+- El conteo inicial y el importador exigen costo unitario.
+- Cargas tributarias versionadas; margen = (precio × (1 − cargas) − costo real) / precio [SUPUESTO: lectura A].
+- Productos en `PRECIO_PENDIENTE` hasta que el dueño apruebe su precio (F13).
+- Tablas en inglés en el código; nombres conceptuales en español en `CLAUDE.md` §6, con tabla de equivalencias (ADR-014).
 
-El stack (TypeScript, NestJS, PostgreSQL, React) es una propuesta mía, no una decisión del dueño [especulando].
+El stack (TypeScript, NestJS, PostgreSQL, React) es una propuesta técnica, no una decisión del dueño.
 
 ## Cobertura de las notas del dueño
 
-| Requisito de la libreta | Fase | Diseño | Código | Lectura de la nota |
+| Requisito de la libreta | Hito | Diseño | Código | Lectura de la nota |
 | --- | --- | --- | --- | --- |
-| 2 perfiles: Admin y Empleado | 0 | Hecho | Pendiente | Segura |
-| Multisucursales con inventario central que deriva a sucursales | 2 | Hecho | Pendiente | Probable |
+| 2 perfiles: Admin y Empleado | 2 | Hecho | Tablas base | Segura |
+| Multisucursales con inventario central que deriva a sucursales | 5 | Hecho | Tabla `branch` | Segura (D-03) |
 | CRM | v1.1 | Parcial (solo tablas) | Pendiente | Incierta: falta definir qué significa |
-| Facturación física | 4 | Hecho | Pendiente | Segura |
-| Plazo de 1 mes | Todas | Hecho (30 días) | No iniciado | Segura |
-| Buscador multicódigo (interno, OEM, proveedor, compatibilidad) | 1 | Hecho | Pendiente | Probable |
-| Ubicación física exacta obligatoria | 2 | Hecho | Pendiente | Probable |
-| Equivalencias e intercambiabilidad | 1 | Hecho | Pendiente | Probable |
-| Costo real con costos de ingreso | 3 | Hecho | Pendiente | Incierta |
-| Venta rápida con alerta de margen | 4 | Hecho | Pendiente | Incierta |
-
-Pedidos adicionales hechos en el chat: control del admin para añadir o quitar características (Fase 1), vendedores con funciones propias (Fases 0 y 4), escalabilidad (decisión de arquitectura, sin fase propia), seguridad sofisticada, UX/UI de lujo con animaciones y web lista para móvil (ver `FLUJOS.md` §4–§6).
+| Facturación física | 6 | Hecho | Pendiente | Segura |
+| Plazo de 1 mes | Todos | Escenarios (D-09) | En curso | Segura; no cabe (`docs/alcance-realista.md`) |
+| Buscador multicódigo (interno, OEM, proveedor, compatibilidad) | 4 | Hecho | Pendiente | Probable (compatibilidad sin confirmar) |
+| Ubicación física exacta obligatoria | 5 | Hecho (una zona por sucursal) | Pendiente | Segura (D-07) |
+| Equivalencias e intercambiabilidad | 4 | Hecho | Pendiente | Probable |
+| Costo real con costos de ingreso | 5 | Hecho | Pendiente | Confirmada (D-08) |
+| Venta rápida con alerta de margen | 6 | Hecho; fórmula [SUPUESTO] | Pendiente | Confirmada (D-08) |
 
 ## Qué falta
 
 | Área | Qué falta | Lo desbloquea |
 | --- | --- | --- |
-| Decisiones | Confirmar la lectura de la libreta, el stack, el método de costeo y el margen mínimo | Dueño |
-| Datos | Catálogo, códigos OEM y de proveedor, compatibilidades, equivalencias, ubicaciones, proveedores y clientes | Dueño y equipo de tienda |
-| Datos | Conteo físico inicial de stock por sucursal | Equipo de tienda |
-| Diseño | Pantallas del mostrador (búsqueda y venta) y formato del comprobante interno | Dueño y vendedores |
-| Diseño | Sistema de diseño de lujo (tokens, componentes, animaciones con presupuesto de rendimiento) | Claude Code |
-| Diseño | Definición de CRM y lista de reportes que quiere ver el dueño | Dueño |
-| Diseño | Matriz concreta de permisos por rol (hoy solo hay ejemplos) | Dueño |
-| Diseño | Los ADR prometidos (monolito, atributos JSONB, kardex) más autenticación, PWA/offline y sistema de diseño | Claude Code, Fase 0 |
-| Seguridad | Modelo de amenazas, 2FA admin, PIN de autorización, idempotencia; pentest externo antes de producción | Claude Code y tercero |
-| Hueco del plan | Cierre de caja diario, ventas a crédito y cotizaciones; no sé si la tienda los usa | Dueño [especulando] |
-| Hueco del plan | Listas de precio (mayorista y minorista) | Dueño [especulando] |
-| Hueco del plan | Quién programa, quién prueba y cuánto presupuesto hay; el plan asume una persona con Claude Code | Tú |
-| Código | Las 6 fases completas: repo, base de datos, API, interfaz, pruebas y despliegue | Claude Code |
+| Decisiones | Base de cálculo del 16 % y venta sin factura | Contador |
+| Decisiones | Costos de importación y su prorrateo; precio único o por sucursal; mayorista/minorista; crédito, cotizaciones y caja | Dueño |
+| Datos | Plantilla de Excel para el importador y primer lote de productos con costo | Claude Code (plantilla) y dueño (datos) |
+| Datos | Formato real de ubicación (tres ejemplos) y conteo físico inicial con costo unitario | Equipo de tienda y dueño |
+| Infraestructura | Merge del PR #4 (`fase-0/0a` → `main`) y revisión de los PRs #1 y #2 de Dependabot | Tú |
+| Seguridad | Quitar las 2 excepciones de `osv-scanner.toml` antes de que venzan: fastify (10/11/2026, al pasar a NestJS 12.2.0 desde el 02/11) y esbuild (31/01/2027) | Claude Code |
+| Diseño | Pantallas del mostrador y formato del comprobante interno | Dueño y vendedores |
+| Diseño | Matriz concreta de permisos por rol | Dueño |
+| Diseño | ADR 003, 005, 006 y 008–013 (los 014–018 ya están aceptados) | Claude Code |
+| Documentos | Reemplazar la tabla de `packages/db/README.md` por un enlace a `docs/equivalencias-tablas.md` (ADR-014) | Claude Code |
+| Código | 0A.5 (seeds) y los HITOS 2 a 7 | Claude Code |
 
-## Preguntas abiertas para el dueño (17)
+## Preguntas abiertas
 
-- [ ] Confirmar la lectura de las notas de la libreta, en especial costo real y venta con margen (todas las fases)
-- [ ] ¿Cuántas sucursales hay hoy y cuántas habrá en 12 meses? ¿Hay un almacén central físico? (Fase 2)
-- [ ] ¿Cuántos productos existen y dónde están registrados hoy? (Fase 1)
-- [ ] ¿Tienen códigos OEM, de proveedor, compatibilidades y equivalencias registrados? (Fase 1)
-- [ ] Método de costeo: promedio ponderado o último costo (Fase 3)
-- [ ] ¿Qué costos de ingreso se prorratean y por qué criterio: valor, peso o unidad? (Fase 3)
-- [ ] Margen mínimo: global, por categoría o por producto (Fase 4)
-- [ ] ¿Quién puede vender bajo el margen mínimo? (Fase 4)
-- [ ] Formato real de ubicación y si un producto puede estar en varias (Fase 2)
-- [ ] Comprobante interno: ¿se imprime? ¿en qué formato? (Fase 4)
-- [ ] ¿Hay internet estable en todas las sucursales? Define si se necesita modo offline (Fase 0)
-- [ ] ¿Qué significa "CRM" para el dueño? (v1.1)
-- [ ] ¿Qué dispositivos hay en el mostrador y hay lector de código de barras? (Fase 4)
-- [ ] Nueva: ¿cómo se manejan anulaciones y devoluciones hoy? (Fase 4)
-- [ ] Nueva: ¿se vende a crédito, se hacen cotizaciones o cierre de caja diario? (Fase 4)
-- [ ] Nueva: ¿existen precios mayorista y minorista? (Fase 4)
-- [ ] Nueva: ¿quién programa, quién prueba y cuál es el presupuesto? (Fase 0)
+Bloquean un hito (detalle en `PLAN.md` §1):
 
-## Fases del MVP (todas sin iniciar)
+- [ ] Contador: ¿el 16 % va sobre el precio de venta o sumado al costo? ¿Todas las ventas llevan factura? ¿El IVA de compras es crédito fiscal? (HITO 6)
+- [ ] Venta sin factura: ¿se aplican igual IVA e IT en el margen? (HITO 6)
+- [ ] ¿Qué costos de importación hay y cómo se reparten? (HITOS 4 y 5)
+- [ ] ¿Precio único para todas las sucursales? ¿Mayorista y minorista? (HITO 6)
+- [ ] ¿Crédito, cotizaciones o cierre de caja diario? (HITO 6)
 
-| Fase | Días | Entrega principal | Puerta de salida |
+Siguen abiertas, sin bloquear un hito: cuántas sucursales hay y habrá; volumen de SKU; códigos OEM y compatibilidades existentes; método de costeo; quién vende bajo margen; formato de ubicación; comprobante; qué es "CRM"; lector de código de barras; anulaciones y devoluciones hoy; quién recepciona y quién registra costos; umbral de alerta de costo en F13; equipo y presupuesto.
+
+## Fase 0: estado real (2026-10-26)
+
+Rama `fase-0/0a` en `SMateo004/SIRE` (privado). PR #4 hacia `main`: los 5 checks del CI en verde el 2026-10-26.
+
+| Paso | Estado | Verificación |
+|---|---|---|
+| 0A.0 Repo, documentos y ADR 001, 002, 004 y 007 | Commit `a1ad47b` | Revisión manual |
+| 0A.1 Monorepo, Docker Compose, lint de límites | Commit `d0d7cd0` | Build, lint, typecheck y `docker compose up` en local |
+| 0A.2 CI (GitHub Actions), Dependabot, primeros tests | Commit `2e578ec` | Pasos del workflow en local; en GitHub, verde en el PR #4 (2026-10-26) |
+| 0A.3 Migraciones base (17 tablas), `db:migrate`, `db:reset` | Commit `7eb23a7` | 19 tests de integración + Compose desde cero |
+| 0A.4 Base de la API (config, logs, errores, `/health/ready`, OpenAPI) | Commits `96b41cc`, `985062d`, `a306d29`, `f3fe9df` | 26 unitarios y 21 de integración; cada commit en un worktree limpio; sin `DATABASE_URL` no arranca; Compose desde cero con `/health/ready` 200 por el proxy; `pnpm dev` recarga |
+| 0A.5 y 0B | No iniciados | — |
+
+Conocido y no resuelto: los commits 0A.1–0A.3 no pasan lint en una copia limpia (falta `dist/`), y las imágenes Docker instalan dependencias de desarrollo.
+
+## Hitos (`PLAN_DE_TRABAJO.md` §4)
+
+| Hito | Contenido | Puerta de salida | Estado |
 | --- | --- | --- | --- |
-| Semana 0 | Antes de programar | Respuestas del dueño y primer lote de datos | 17 preguntas respondidas y datos mínimos cargados |
-| 0 | 1 a 3 | Repo, base de datos y login con roles y permisos finos | Todo arranca desde cero con un solo comando; el empleado no ve costos |
-| 1 | 4 a 10 | Catálogo, atributos y buscador multicódigo con equivalencias | Búsqueda p95 menor a 300 ms con 50.000 productos; atributo nuevo sin deploy |
-| 2 | 11 a 17 | Ubicaciones, kardex y transferencias entre sucursales | Dos ventas del último ítem: una falla limpio; saldo igual a los movimientos |
-| 3 | 18 a 21 | Ingreso de mercadería con costos extra y costo real | Flete y aduana prorrateados coinciden al centavo en las pruebas |
-| 4 | 22 a 26 | Venta rápida por teclado, alerta de margen, anulaciones y devoluciones | Venta de 3 ítems en menos de 30 s; bajo margen exige permiso; devolución repone stock |
-| 5 | 27 a 30 | Respaldos, capacitación y piloto en una sola sucursal | Backup restaurado y una semana de piloto sin discrepancias de stock |
-
-La semana 0 es la única etapa que no necesita código. Sin ella, las fases 1, 3 y 4 arrancan sobre supuestos míos [probable].
+| 0 | Cerrar la Fase 0A | CI verde en GitHub; vulnerabilidades aprobadas o revertidas | Cerrado (2026-10-26): CI verde en el PR #4; las 2 vulnerabilidades aceptadas, aprobadas con sus vencimientos |
+| 1 | Documentos alineados con D-01…D-09 | Diff aprobado; commit solo con documentos | Cerrado (2026-10-26) |
+| 2 | Fase 0B: seguridad de base, estaciones y PIN | Sin costos para quien no tiene permiso; PIN bloquea tras 5 fallos; backup restaurado | No iniciado |
+| 3 | Sistema de diseño y cascarón de la web | Ninguna animación en el flujo de venta medido | No iniciado |
+| 4 | Catálogo, importador y buscador | p95 < 300 ms con 50.000 productos | No iniciado |
+| 5 | Inventario, compras y costo real | Saldo = movimientos; prorrateo al centavo | No iniciado |
+| 6 | Precios (F13), margen y venta rápida | Venta de 3 ítems < 30 s; fórmula validada por el contador | No iniciado |
+| 7 | Puesta en marcha y piloto | Backup restaurado; una semana sin discrepancias | No iniciado |
 
 ## Riesgos y mitigaciones
 
 | Riesgo | Probabilidad | Mitigación |
 | --- | --- | --- |
-| Catálogo sucio o incompleto | Alta | Importador con validación; empezar por los productos de mayor rotación |
-| Inventario inicial inexacto | Alta | Conteo físico por sucursal antes del arranque |
-| El alcance crece sin control | Alta | Todo lo nuevo va al backlog salvo decisión explícita del dueño |
-| Sin devoluciones, el stock se descuadra | Alta [probable] | Anulación y devolución incluidas en el MVP (Fase 4) |
-| Seguridad sofisticada + UI de lujo + PWA no caben en 30 días | Alta [probable] | Estimar esfuerzo y recortar con `PROMPT_IMPLEMENTACION.md` |
+| Fórmula de margen mal definida (lectura A o B) | Alta | El contador valida casos numéricos antes del HITO 6; cargas configurables y versionadas |
+| Los datos todavía no existen | Alta | Importador sólido y plantilla de Excel en el HITO 4 |
+| Inventario inicial inexacto | Alta | Conteo físico con costo unitario por sucursal antes del piloto |
+| El alcance crece sin control | Alta | Puertas por hito; todo lo nuevo va al backlog salvo decisión del dueño |
+| Seguridad sofisticada + UI de lujo + plazo | Alta | Recortar acabado visual antes que reglas inviolables |
+| El PIN compartido debilita la seguridad | Media | Estaciones registradas, límite de intentos, auditoría y bloqueo remoto |
+| Una sola zona por producto no refleja la realidad | Media | Reubicación auditada; "zona de desborde" en backlog |
 | Los vendedores no registran movimientos | Media | Venta por teclado en menos de 30 s, auditoría y piloto acompañado |
-| Internet inestable en alguna sucursal | Media | Decidir en la semana 0; modo offline solo si hace falta |
-| El plan depende de una sola persona | Media | ADR, `CLAUDE.md` y respaldos documentados |
 
 ## Próximos pasos inmediatos
 
-- [ ] Revisar la libreta con el dueño y confirmar los tres puntos inciertos (CRM, costo real y venta con margen)
-- [ ] Responder las 17 preguntas abiertas
-- [ ] Conseguir el Excel o registro actual de productos y organizar el conteo físico por sucursal
-- [ ] Decidir si anulaciones y devoluciones entran al MVP (recomiendo que sí)
-- [ ] Revisar los [SUPUESTO] de `FLUJOS.md` con el dueño
-- [ ] Actualizar `CLAUDE.md` y `PLAN.md` con las respuestas
-- [ ] Crear un repositorio vacío, copiar los 5 archivos a la raíz y ejecutar `PROMPT_IMPLEMENTACION.md` en Claude Code antes de lanzar la Fase 0
+- [x] Revisar y aprobar el diff del HITO 1 (documentos y ADR 014–018 aceptados)
+- [x] Crear el remoto en GitHub, subir `fase-0/0a` y ver el CI en verde (PR #4)
+- [x] Aprobar las 2 vulnerabilidades aceptadas, con sus vencimientos (2026-10-26)
+- [ ] Merge del PR #4 y revisión de los PRs #1 y #2 de Dependabot
+- [ ] Llevar al contador la pregunta de la base del 16 %, con el ejemplo numérico
+- [ ] Responder las otras 4 preguntas bloqueantes con el dueño
+- [x] Crear el repositorio y copiar los documentos a la raíz (paso 0A.0)
+- [x] Verificar 0A.4 y dividirlo en commits (2026-10-26)
