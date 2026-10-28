@@ -22,3 +22,4 @@ Cada ADR ocupa una página y sigue esta estructura: **Contexto → Decisión →
 | 016 | [Ubicación única por producto y sucursal, y EN_TRÁNSITO](016-ubicacion-unica-y-en-transito.md) | Aceptado (HITO 1) |
 | 017 | [Política de margen mínimo y aprobación de precios (F13)](017-politica-de-margen-y-precio.md) | Aceptado (HITO 1) |
 | 018 | [Estaciones compartidas y PIN por vendedor](018-estaciones-y-pin.md) | Aceptado (HITO 1) |
+| 019 | [Hash de contraseñas y PIN con argon2id](019-hash-de-credenciales.md) | Aceptado (0A.5) |

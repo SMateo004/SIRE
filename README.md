@@ -50,6 +50,24 @@ pnpm --filter @sisrep/api dev
 pnpm --filter @sisrep/web dev
 ```
 
+## Datos iniciales
+
+**Desarrollo:** `pnpm db:seed` (requiere `DATABASE_URL` en `.env`, conectado como `app_rw`).
+- Carga "Repuestos Demo" con el almacén central y 3 sucursales, los roles Admin, Vendedor y Almacenista, y un usuario por rol: `admin`, `vendedor1` y `almacen1`.
+- La contraseña sale de `SEED_DEV_PASSWORD`; si no está, se genera una y se muestra una sola vez.
+- Es idempotente.
+- Se niega a correr con `NODE_ENV=production` o si la base tiene otra organización.
+
+**Producción (primera vez):** crea el primer administrador.
+
+```bash
+pnpm create-admin -- --org "Nombre de la tienda" --username dueno --full-name "Nombre Apellido"
+```
+
+- Muestra una contraseña temporal una sola vez y obliga a cambiarla en el primer ingreso.
+- Se niega a correr si ya hay un admin activo.
+- Dentro de Docker: `docker compose run --rm api node dist/cli/create-admin.js --org …`
+
 ## Estructura
 
 ```

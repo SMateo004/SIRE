@@ -88,7 +88,7 @@ El stack (TypeScript, NestJS, PostgreSQL, React) es una propuesta técnica, no u
 | Diseño | Matriz concreta de permisos por rol | Dueño |
 | Diseño | ADR 003, 005, 006 y 008–013 (los 014–018 ya están aceptados) | Claude Code |
 | Documentos | Reemplazar la tabla de `packages/db/README.md` por un enlace a `docs/equivalencias-tablas.md` (ADR-014) | Claude Code |
-| Código | 0A.5 (seeds) y los HITOS 2 a 7 | Claude Code |
+| Código | Los HITOS 2 a 7 (0A.5 en revisión) | Claude Code |
 
 ## Preguntas abiertas
 
@@ -113,7 +113,8 @@ Rama `fase-0/0a` en `SMateo004/SIRE` (privado). PR #4 hacia `main`: los 5 checks
 | 0A.2 CI (GitHub Actions), Dependabot, primeros tests | Commit `2e578ec` | Pasos del workflow en local; en GitHub, verde en el PR #4 (2026-10-26) |
 | 0A.3 Migraciones base (17 tablas), `db:migrate`, `db:reset` | Commit `7eb23a7` | 19 tests de integración + Compose desde cero |
 | 0A.4 Base de la API (config, logs, errores, `/health/ready`, OpenAPI) | Commits `96b41cc`, `985062d`, `a306d29`, `f3fe9df` | 26 unitarios y 21 de integración; cada commit en un worktree limpio; sin `DATABASE_URL` no arranca; Compose desde cero con `/health/ready` 200 por el proxy; `pnpm dev` recarga |
-| 0A.5 y 0B | No iniciados | — |
+| 0A.5 Seed de desarrollo, `create-admin` y hash argon2id (ADR-019) | **Sin commit** (en revisión) | 32 unitarios y 33 de integración en local; los 8 escenarios de `db:seed` y `create-admin` probados contra la base de Compose |
+| 0B | No iniciado | — |
 
 Conocido y no resuelto: los commits 0A.1–0A.3 no pasan lint en una copia limpia (falta `dist/`), y las imágenes Docker instalan dependencias de desarrollo.
 
