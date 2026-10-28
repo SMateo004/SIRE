@@ -17,7 +17,9 @@
     "test": "pnpm -r run test",
     "test:int": "pnpm -r --workspace-concurrency=1 run test:int",
     "db:migrate": "pnpm --filter @sisrep/db... build && pnpm --filter @sisrep/db migrate",
-    "db:reset": "pnpm --filter @sisrep/db... build && pnpm --filter @sisrep/db db:reset"
+    "db:reset": "pnpm --filter @sisrep/db... build && pnpm --filter @sisrep/db db:reset",
+    "db:seed": "pnpm --filter @sisrep/api... build && pnpm --filter @sisrep/api seed:dev",
+    "create-admin": "pnpm --filter @sisrep/api... build && pnpm --filter @sisrep/api create-admin"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

@@ -1,6 +1,7 @@
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
+import { resetDatabase, runMigrations } from '../migrate.js';
 
 // PostgreSQL real con el mismo script de roles que docker-compose (infra/postgres/init).
 const initScript = fileURLToPath(
@@ -14,6 +15,9 @@ export interface TestDatabase {
   container: StartedPostgreSqlContainer;
   url(role: TestRole): string;
   connect(role: TestRole): Promise<pg.Client>;
+  // Aplican las migraciones reales como app_owner, igual que `pnpm db:migrate` / `db:reset`.
+  migrate(): Promise<void>;
+  reset(): Promise<void>;
 }
 
 export async function startTestDatabase(): Promise<TestDatabase> {
@@ -39,5 +43,7 @@ export async function startTestDatabase(): Promise<TestDatabase> {
       await client.connect();
       return client;
     },
+    migrate: () => runMigrations(url('app_owner')),
+    reset: () => resetDatabase(url('app_owner')),
   };
 }
