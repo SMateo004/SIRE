@@ -44,12 +44,21 @@ describe('seed de desarrollo y create-admin', () => {
     });
 
     it('se niega a correr con NODE_ENV=production y no escribe nada', async () => {
-      await expect(seedDev(conn.db, { nodeEnv: 'production' })).rejects.toThrow(SeedRefusedError);
+      await expect(seedDev(conn.db, { nodeEnv: 'production', allow: true })).rejects.toThrow(
+        SeedRefusedError,
+      );
+      expect(await count('select count(*) as n from organization')).toBe(0);
+    });
+
+    it('sin la confirmación explícita tampoco escribe nada, aunque NODE_ENV sea development', async () => {
+      await expect(seedDev(conn.db, { nodeEnv: 'development', allow: false })).rejects.toThrow(
+        /--yes-dev-seed/,
+      );
       expect(await count('select count(*) as n from organization')).toBe(0);
     });
 
     it('crea central + 3 sucursales, 3 roles sin permisos, 3 usuarios y los ajustes técnicos', async () => {
-      const result = await seedDev(conn.db, { nodeEnv: 'test' }, hasher);
+      const result = await seedDev(conn.db, { nodeEnv: 'test', allow: true }, hasher);
       expect(result.createdUsers).toEqual(['admin', 'vendedor1', 'almacen1']);
       expect(result.generatedPassword).toHaveLength(20);
       expect(await snapshot()).toEqual({
@@ -74,7 +83,11 @@ describe('seed de desarrollo y create-admin', () => {
     it('es idempotente: la segunda corrida no cambia nada ni toca contraseñas', async () => {
       const before = await snapshot();
       const hashBefore = await conn.pool.query('select username, password_hash from app_user');
-      const result = await seedDev(conn.db, { nodeEnv: 'test', password: 'otra-cosa' }, hasher);
+      const result = await seedDev(
+        conn.db,
+        { nodeEnv: 'test', allow: true, password: 'otra-cosa' },
+        hasher,
+      );
       expect(result).toEqual({ createdUsers: [] });
       expect(await snapshot()).toEqual(before);
       const hashAfter = await conn.pool.query('select username, password_hash from app_user');
@@ -83,7 +96,11 @@ describe('seed de desarrollo y create-admin', () => {
 
     it('usa SEED_DEV_PASSWORD cuando viene, y entonces no muestra ninguna', async () => {
       await tdb.reset();
-      const result = await seedDev(conn.db, { nodeEnv: 'test', password: 'clave-dev-123' }, hasher);
+      const result = await seedDev(
+        conn.db,
+        { nodeEnv: 'test', allow: true, password: 'clave-dev-123' },
+        hasher,
+      );
       expect(result.generatedPassword).toBeUndefined();
       const { rows } = await conn.pool.query<{ password_hash: string }>(
         "select password_hash from app_user where username = 'admin'",
@@ -182,7 +199,7 @@ describe('seed de desarrollo y create-admin', () => {
         { organizationName: 'Repuestos SC', username: 'dueno', fullName: 'Dueño' },
         hasher,
       );
-      await expect(seedDev(conn.db, { nodeEnv: 'test' }, hasher)).rejects.toThrow(
+      await expect(seedDev(conn.db, { nodeEnv: 'test', allow: true }, hasher)).rejects.toThrow(
         /no es la del seed/,
       );
     });

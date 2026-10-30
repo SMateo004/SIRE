@@ -52,11 +52,11 @@ pnpm --filter @sisrep/web dev
 
 ## Datos iniciales
 
-**Desarrollo:** `pnpm db:seed` (requiere `DATABASE_URL` en `.env`, conectado como `app_rw`).
+**Desarrollo:** `pnpm db:seed -- --yes-dev-seed` (requiere `DATABASE_URL` en `.env`, conectado como `app_rw`, y `NODE_ENV=development`).
 - Carga "Repuestos Demo" con el almacén central y 3 sucursales, los roles Admin, Vendedor y Almacenista, y un usuario por rol: `admin`, `vendedor1` y `almacen1`.
 - La contraseña sale de `SEED_DEV_PASSWORD`; si no está, se genera una y se muestra una sola vez.
 - Es idempotente.
-- Se niega a correr con `NODE_ENV=production` o si la base tiene otra organización.
+- Se niega a correr si `NODE_ENV` no es `development` o `test`, si falta la confirmación explícita (`--yes-dev-seed` o `ALLOW_DEV_SEED=true`) o si la base tiene otra organización.
 
 **Producción (primera vez):** crea el primer administrador.
 

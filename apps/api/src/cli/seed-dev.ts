@@ -106,14 +106,37 @@ export interface SeedDevResult {
   generatedPassword?: string;
 }
 
+export const DEV_SEED_FLAG = '--yes-dev-seed';
+export const DEV_SEED_ENV = 'ALLOW_DEV_SEED';
+
+export interface SeedDevOptions {
+  nodeEnv: string | undefined;
+  // Confirmación explícita (DEV_SEED_FLAG o DEV_SEED_ENV=true): además de NODE_ENV.
+  allow: boolean;
+  password?: string | undefined;
+}
+
+// Guardia: las dos condiciones a la vez. Un NODE_ENV vacío no alcanza, y el flag evita
+// sembrar por error una base que se dejó con NODE_ENV=development.
+export function assertDevSeedAllowed(options: Pick<SeedDevOptions, 'nodeEnv' | 'allow'>): void {
+  if (options.nodeEnv !== 'development' && options.nodeEnv !== 'test') {
+    throw new SeedRefusedError(
+      `El seed de desarrollo solo corre con NODE_ENV=development o test (actual: ${options.nodeEnv || 'vacío'}).`,
+    );
+  }
+  if (!options.allow) {
+    throw new SeedRefusedError(
+      `Este comando crea usuarios con contraseña conocida. Repítelo con ${DEV_SEED_FLAG} (o ${DEV_SEED_ENV}=true) si es una base de desarrollo.`,
+    );
+  }
+}
+
 export async function seedDev(
   db: Database,
-  options: { nodeEnv: string | undefined; password?: string | undefined },
+  options: SeedDevOptions,
   hasher = new PasswordHasher(),
 ): Promise<SeedDevResult> {
-  if (options.nodeEnv === 'production') {
-    throw new SeedRefusedError('El seed de desarrollo está prohibido con NODE_ENV=production.');
-  }
+  assertDevSeedAllowed(options);
   const orgId = DEV_SEED.organization.id;
 
   return db.transaction(async (tx) => {
