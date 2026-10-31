@@ -8,10 +8,10 @@ Cada ADR ocupa una página y sigue esta estructura: **Contexto → Decisión →
 | 002 | [Stack y herramientas](002-stack.md) | Aceptado |
 | 003 | Stock por kardex | Pendiente (0B.6); debe respetar ADR-016 |
 | 004 | [Dinero, moneda y cantidades](004-dinero-y-moneda.md) | Aceptado; su sección "Margen" está reemplazada por ADR-015 |
-| 005 | Autenticación y sesiones | Pendiente (antes de 0B.1); debe incorporar ADR-018 |
-| 006 | Autorización | Pendiente (antes de 0B.2) |
+| 005 | [Autenticación y sesiones](005-autenticacion-y-sesiones.md) | Aceptado (0B.0) |
+| 006 | [Autorización (RBAC que deniega por defecto)](006-autorizacion.md) | Aceptado (0B.0) |
 | 007 | [Auditoría inmutable](007-auditoria-inmutable.md) | Aceptado |
-| 008 | Idempotencia e identificadores | Pendiente (antes de 0B.4) |
+| 008 | Idempotencia e identificadores | Pendiente (HITO 5/6; fuera de 0B) |
 | 009 | Estrategia offline (móvil fuera del MVP) | Pendiente; D-02 deja el offline fuera del MVP |
 | 010 | Sistema de diseño y presupuesto de rendimiento | Pendiente (antes de 0B.5) |
 | 011 | Atributos configurables en JSONB | Pendiente (antes de la Fase 1) |
@@ -23,3 +23,5 @@ Cada ADR ocupa una página y sigue esta estructura: **Contexto → Decisión →
 | 017 | [Política de margen mínimo y aprobación de precios (F13)](017-politica-de-margen-y-precio.md) | Aceptado (HITO 1) |
 | 018 | [Estaciones compartidas y PIN por vendedor](018-estaciones-y-pin.md) | Aceptado (HITO 1) |
 | 019 | [Hash de contraseñas y PIN con argon2id](019-hash-de-credenciales.md) | Aceptado (0A.5) |
+| 020 | [Segundo factor TOTP para administradores](020-2fa-totp-admin.md) | Aceptado (0B.0) |
+| 021 | [Eventos de auditoría y lista permitida de campos](021-eventos-de-auditoria.md) | Aceptado (0B.0); complementa ADR-007 |
