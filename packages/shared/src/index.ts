@@ -9,3 +9,10 @@ export {
   type PermissionDefinition,
   type PermissionKey,
 } from './permissions.js';
+export {
+  AUDIT_ACTIONS,
+  AUDIT_CATEGORIES,
+  auditCategoryOf,
+  type AuditAction,
+  type AuditCategory,
+} from './audit-actions.js';

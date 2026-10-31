@@ -219,6 +219,22 @@ describe('seed de desarrollo y create-admin', () => {
       expect(rows[0]!.category).toBe('security');
       expect(rows[0]!.event).not.toContain(result.temporaryPassword);
       expect(rows[0]!.event).not.toContain('argon2');
+
+      // Pasa por recordAuditEvent con el contexto de un comando de servidor (ADR-021).
+      const { rows: ctx } = await conn.pool.query(
+        "select actor_user_id, request_id, ip, after from audit_event where action = 'user.bootstrap_admin'",
+      );
+      expect(ctx[0]).toEqual({
+        actor_user_id: null,
+        request_id: 'cli:create-admin',
+        ip: null,
+        after: {
+          username: 'dueno',
+          fullName: 'Dueño',
+          status: 'PENDING_PASSWORD_CHANGE',
+          roles: [{ name: 'Admin', scope: 'ORGANIZATION' }],
+        },
+      });
     });
 
     it('la segunda corrida se niega; con el admin desactivado vuelve a permitirse', async () => {

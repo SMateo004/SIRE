@@ -1,5 +1,6 @@
 import { type DynamicModule, Module } from '@nestjs/common';
 import type { Logger } from 'pino';
+import { AuditModule } from './infra/audit/index.js';
 import { type AppConfig, ConfigModule } from './infra/config/index.js';
 import { DatabaseModule } from './infra/database/index.js';
 import { LoggingModule } from './infra/logging/index.js';
@@ -15,6 +16,7 @@ export class AppModule {
         ConfigModule.forRoot(config),
         LoggingModule.forRoot(logger),
         DatabaseModule,
+        AuditModule,
         OpenApiModule.forRoot({ expose: !config.isProduction }),
         HealthModule,
       ],

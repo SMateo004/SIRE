@@ -1,6 +1,5 @@
 import {
   appUser,
-  auditEvent,
   branch,
   type Database,
   organization,
@@ -12,6 +11,7 @@ import {
 import { ADMIN_ROLE_KEY } from '@sisrep/shared';
 import { and, eq, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { recordAuditEvent, systemAuditContext } from '../infra/audit/index.js';
 import { generateTemporaryPassword, PasswordHasher } from '../infra/crypto/index.js';
 
 // USR-02: crea el primer administrador de una instalación nueva. Es el único camino para dar
@@ -173,21 +173,22 @@ export async function bootstrapAdmin(
     )
       .map((b) => b.code)
       .sort();
-    await tx.insert(auditEvent).values({
-      organizationId,
-      category: 'security',
-      action: 'user.bootstrap_admin',
-      entityType: 'app_user',
-      entityId: userId,
-      after: {
-        username: input.username,
-        fullName: input.fullName,
-        status: 'PENDING_PASSWORD_CHANGE',
-        role: 'Admin',
-        roleScope: 'ORGANIZATION',
+    await recordAuditEvent(
+      tx,
+      {
+        action: 'user.bootstrap_admin',
+        entityType: 'app_user',
+        entityId: userId,
+        after: {
+          username: input.username,
+          fullName: input.fullName,
+          status: 'PENDING_PASSWORD_CHANGE',
+          roles: [{ name: 'Admin', scope: 'ORGANIZATION' }],
+        },
+        reason: 'Primer administrador (create-admin)',
       },
-      reason: 'Primer administrador (create-admin)',
-    });
+      systemAuditContext(organizationId, 'create-admin'),
+    );
 
     return { organizationId, userId, temporaryPassword, branchCodes };
   });
