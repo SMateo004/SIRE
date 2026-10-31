@@ -13,3 +13,18 @@ id = "GHSA-67mh-4wv8-2f99"
 ignoreUntil = 2027-01-31T00:00:00Z
 reason = """esbuild 0.18.20 llega por drizzle-kit (@esbuild-kit). Afecta solo al servidor \
 de desarrollo de esbuild (serve), que este proyecto no usa. Revisar cuando drizzle-kit lo quite."""
+
+[[IgnoredVulns]]
+id = "GHSA-3g3m-2fjr-6pw4"
+ignoreUntil = 2026-11-30T00:00:00Z
+reason = """glob 10.5.0 llega solo por testcontainers (archiver → archiver-utils), en tests y CI; \
+no está en producción. La corrección es glob 14.0.2 (major del 27/10/2026, menos de 14 días) \
+y archiver-utils exige glob ^10. Actualizar cuando archiver publique una versión compatible."""
+
+[[IgnoredVulns]]
+id = "GHSA-g3hv-75wg-m249"
+ignoreUntil = 2026-11-30T00:00:00Z
+reason = """minimatch 5.1.9, 9.0.9 y 10.2.6 llegan solo por testcontainers (archiver, glob) y por \
+eslint/typescript-eslint, en desarrollo y CI; no está en producción, y los patrones son nuestros, \
+no de usuarios. La corrección es minimatch 11.0.1 (major del 27/10/2026, menos de 14 días) y eslint \
+exige minimatch ^10. Actualizar cuando eslint, typescript-eslint y archiver la adopten."""
