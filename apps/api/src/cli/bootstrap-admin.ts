@@ -4,9 +4,12 @@ import {
   branch,
   type Database,
   organization,
+  permission,
   role,
-  userBranchRole,
+  rolePermission,
+  userRoleAssignment,
 } from '@sisrep/db';
+import { ADMIN_ROLE_KEY } from '@sisrep/shared';
 import { and, eq, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { generateTemporaryPassword, PasswordHasher } from '../infra/crypto/index.js';
@@ -68,16 +71,16 @@ export async function bootstrapAdmin(
       organizationId = created!.id;
     }
 
-    // El rol del sistema (is_system) es el de administrador (seed de roles, 0A.5).
+    // El administrador es el rol con system_key ADMIN (ADR-006 §2).
     const existingAdmin = await tx
       .select({ id: appUser.id })
       .from(appUser)
-      .innerJoin(userBranchRole, eq(userBranchRole.userId, appUser.id))
-      .innerJoin(role, eq(role.id, userBranchRole.roleId))
+      .innerJoin(userRoleAssignment, eq(userRoleAssignment.userId, appUser.id))
+      .innerJoin(role, eq(role.id, userRoleAssignment.roleId))
       .where(
         and(
           eq(role.organizationId, organizationId),
-          eq(role.isSystem, true),
+          eq(role.systemKey, ADMIN_ROLE_KEY),
           ne(appUser.status, 'DISABLED'),
         ),
       )
@@ -119,7 +122,7 @@ export async function bootstrapAdmin(
       await tx
         .select({ id: role.id })
         .from(role)
-        .where(and(eq(role.organizationId, organizationId), eq(role.isSystem, true)))
+        .where(and(eq(role.organizationId, organizationId), eq(role.systemKey, ADMIN_ROLE_KEY)))
     )[0]?.id;
     if (!adminRoleId) {
       const [created] = await tx
@@ -128,11 +131,24 @@ export async function bootstrapAdmin(
           organizationId,
           name: 'Admin',
           description: 'Administrador: rol del sistema.',
-          isSystem: true,
+          scope: 'ORGANIZATION',
+          systemKey: ADMIN_ROLE_KEY,
         })
         .returning({ id: role.id });
       adminRoleId = created!.id;
     }
+    // ADR-006 §3: ADMIN tiene filas explícitas con todo el catálogo (lo siembra la migración 0003).
+    await tx
+      .insert(rolePermission)
+      .select(
+        tx
+          .select({
+            roleId: sql<string>`${adminRoleId}::uuid`.as('role_id'),
+            permissionKey: permission.key,
+          })
+          .from(permission),
+      )
+      .onConflictDoNothing();
 
     const [user] = await tx
       .insert(appUser)
@@ -146,16 +162,17 @@ export async function bootstrapAdmin(
       .returning({ id: appUser.id });
     const userId = user!.id;
 
-    // Los permisos por sucursal se fijan en ADR-006 (0B.2); por ahora el admin queda en todas.
-    const branches = await tx
-      .select({ id: branch.id, code: branch.code })
-      .from(branch)
-      .where(eq(branch.organizationId, organizationId));
-    await tx
-      .insert(userBranchRole)
-      .values(branches.map((b) => ({ userId, branchId: b.id, roleId: adminRoleId })));
+    // ADMIN es de organización: una sola asignación sin sucursal, que vale también para las futuras.
+    await tx.insert(userRoleAssignment).values({ userId, roleId: adminRoleId, branchId: null });
 
-    const branchCodes = branches.map((b) => b.code).sort();
+    const branchCodes = (
+      await tx
+        .select({ code: branch.code })
+        .from(branch)
+        .where(eq(branch.organizationId, organizationId))
+    )
+      .map((b) => b.code)
+      .sort();
     await tx.insert(auditEvent).values({
       organizationId,
       category: 'security',
@@ -167,7 +184,7 @@ export async function bootstrapAdmin(
         fullName: input.fullName,
         status: 'PENDING_PASSWORD_CHANGE',
         role: 'Admin',
-        branches: branchCodes,
+        roleScope: 'ORGANIZATION',
       },
       reason: 'Primer administrador (create-admin)',
     });

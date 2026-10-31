@@ -1,8 +1,12 @@
 import { sql } from 'drizzle-orm';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase } from './index.js';
-import { resetDatabase, runMigrations } from './migrate.js';
+import { migrationsFolder, resetDatabase, runMigrations } from './migrate.js';
 import { startTestDatabase, type TestDatabase } from './testing/postgres.js';
 
 const EXPECTED_TABLES = [
@@ -19,10 +23,12 @@ const EXPECTED_TABLES = [
   'refresh_token',
   'role',
   'role_permission',
-  'user_branch_role',
   'user_mfa',
   'user_mfa_recovery_code',
   'user_pin',
+  'user_role_assignment',
+  'workstation',
+  'workstation_user',
 ];
 
 async function withClient<T>(
@@ -54,7 +60,46 @@ async function insertAuditEvent(c: pg.Client, organizationId: string): Promise<v
   );
 }
 
-describe('esquema base (migraciones 0000–0002)', () => {
+interface RbacFixture {
+  orgId: string;
+  otherOrgId: string;
+  branchId: string;
+  otherBranchId: string;
+  userId: string;
+  otherUserId: string;
+  orgRoleId: string;
+  branchRoleId: string;
+  adminRoleId: string;
+}
+
+async function insertRbacFixture(c: pg.Client): Promise<RbacFixture> {
+  const one = async (text: string, values: unknown[]) =>
+    (await c.query<{ id: string }>(text, values)).rows[0]!.id;
+  const orgId = await insertOrganization(c, 'Org RBAC');
+  const otherOrgId = await insertOrganization(c, 'Otra org');
+  const branchSql =
+    "insert into branch (organization_id, code, name) values ($1, $2, 'Sucursal') returning id";
+  const userSql =
+    "insert into app_user (organization_id, username, full_name, password_hash) values ($1, $2, 'X', 'h') returning id";
+  const roleSql =
+    'insert into role (organization_id, name, scope, system_key) values ($1, $2, $3, $4) returning id';
+  return {
+    orgId,
+    otherOrgId,
+    branchId: await one(branchSql, [orgId, 'R1']),
+    otherBranchId: await one(branchSql, [otherOrgId, 'R1']),
+    userId: await one(userSql, [orgId, 'rbac']),
+    otherUserId: await one(userSql, [otherOrgId, 'rbac']),
+    orgRoleId: await one(roleSql, [orgId, 'Supervisor', 'ORGANIZATION', null]),
+    branchRoleId: await one(roleSql, [orgId, 'Cajero', 'BRANCH', null]),
+    adminRoleId: await one(roleSql, [orgId, 'Admin', 'ORGANIZATION', 'ADMIN']),
+  };
+}
+
+const assignSql =
+  'insert into user_role_assignment (user_id, role_id, branch_id) values ($1, $2, $3)';
+
+describe('esquema base (migraciones 0000–0003)', () => {
   let db: TestDatabase;
 
   beforeAll(async () => {
@@ -66,7 +111,7 @@ describe('esquema base (migraciones 0000–0002)', () => {
     await db?.container.stop();
   });
 
-  it('crea todas las tablas de la Fase 0A', async () => {
+  it('crea todas las tablas de 0A y de 0B.1', async () => {
     const tables = await withClient(db, 'app_owner', async (c) => {
       const { rows } = await c.query<{ tablename: string }>(
         "select tablename from pg_tables where schemaname = 'public' order by 1",
@@ -213,6 +258,178 @@ describe('esquema base (migraciones 0000–0002)', () => {
       });
       expect(n).toBe('1');
     });
+  });
+
+  describe('RBAC por alcance y estaciones (0003, ADR-006 y ADR-018)', () => {
+    let f: RbacFixture;
+
+    beforeAll(async () => {
+      f = await withClient(db, 'app_rw', insertRbacFixture);
+    });
+
+    it('siembra los 49 permisos con su alcance', async () => {
+      const rows = await withClient(db, 'app_rw', async (c) => {
+        const r = await c.query<{ scope: string; n: string }>(
+          'select scope, count(*) as n from permission group by scope order by scope',
+        );
+        return r.rows;
+      });
+      expect(rows).toEqual([
+        { scope: 'ORGANIZATION', n: '30' },
+        { scope: 'BRANCH', n: '19' },
+      ]);
+    });
+
+    it('un rol ORGANIZATION se asigna sin sucursal y uno BRANCH con sucursal', async () => {
+      await withClient(db, 'app_rw', async (c) => {
+        await expect(c.query(assignSql, [f.userId, f.orgRoleId, f.branchId])).rejects.toThrow(
+          /sin sucursal/,
+        );
+        await expect(c.query(assignSql, [f.userId, f.branchRoleId, null])).rejects.toThrow(
+          /con sucursal/,
+        );
+        await c.query(assignSql, [f.userId, f.orgRoleId, null]);
+        await c.query(assignSql, [f.userId, f.branchRoleId, f.branchId]);
+      });
+    });
+
+    it('no admite asignaciones duplicadas, tampoco con la sucursal nula', async () => {
+      await withClient(db, 'app_rw', async (c) => {
+        await expect(c.query(assignSql, [f.userId, f.orgRoleId, null])).rejects.toMatchObject({
+          code: '23505',
+        });
+        await expect(
+          c.query(assignSql, [f.userId, f.branchRoleId, f.branchId]),
+        ).rejects.toMatchObject({ code: '23505' });
+      });
+    });
+
+    it('no admite asignaciones que crucen organizaciones', async () => {
+      await withClient(db, 'app_rw', async (c) => {
+        await expect(c.query(assignSql, [f.otherUserId, f.orgRoleId, null])).rejects.toThrow(
+          /organizaciones distintas/,
+        );
+        await expect(
+          c.query(assignSql, [f.userId, f.branchRoleId, f.otherBranchId]),
+        ).rejects.toThrow(/otra organización/);
+      });
+    });
+
+    it('un rol con asignaciones no cambia de alcance', async () => {
+      await withClient(db, 'app_rw', async (c) => {
+        await expect(
+          c.query("update role set scope = 'BRANCH' where id = $1", [f.orgRoleId]),
+        ).rejects.toThrow(/con asignaciones/);
+      });
+    });
+
+    it('ADMIN no se borra ni cambia de clave o de alcance, y es único por organización', async () => {
+      await withClient(db, 'app_rw', async (c) => {
+        await expect(c.query('delete from role where id = $1', [f.adminRoleId])).rejects.toThrow(
+          /no se puede borrar/,
+        );
+        await expect(
+          c.query('update role set system_key = null where id = $1', [f.adminRoleId]),
+        ).rejects.toThrow(/clave de sistema/);
+        await expect(
+          c.query("update role set scope = 'BRANCH' where id = $1", [f.adminRoleId]),
+        ).rejects.toMatchObject({ code: '23514' });
+        await expect(
+          c.query(
+            "insert into role (organization_id, name, scope, system_key) values ($1, 'Admin 2', 'ORGANIZATION', 'ADMIN')",
+            [f.orgId],
+          ),
+        ).rejects.toMatchObject({ code: '23505' });
+        await expect(
+          c.query(
+            "insert into role (organization_id, name, scope, system_key) values ($1, 'Admin S', 'BRANCH', 'ADMIN')",
+            [f.otherOrgId],
+          ),
+        ).rejects.toMatchObject({ code: '23514' });
+        await expect(
+          c.query(
+            "insert into role (organization_id, name, scope, system_key) values ($1, 'Otro', 'ORGANIZATION', 'OTRO')",
+            [f.orgId],
+          ),
+        ).rejects.toMatchObject({ code: '23514' });
+        // El nombre sí se puede editar.
+        await c.query("update role set name = 'Administración' where id = $1", [f.adminRoleId]);
+      });
+    });
+
+    it('workstation: nombre único por sucursal, token único y todo de la misma organización', async () => {
+      await withClient(db, 'app_rw', async (c) => {
+        const insert = (orgId: string, branchId: string, name: string, token: Buffer | null) =>
+          c.query<{ id: string }>(
+            `insert into workstation (organization_id, branch_id, name, token_hash, registered_by)
+             values ($1, $2, $3, $4, $5) returning id`,
+            [orgId, branchId, name, token, f.userId],
+          );
+        const token = Buffer.alloc(32, 1);
+        const { rows } = await insert(f.orgId, f.branchId, 'Caja 1', token);
+        await expect(insert(f.orgId, f.branchId, 'CAJA 1', null)).rejects.toMatchObject({
+          code: '23505',
+        });
+        await expect(insert(f.orgId, f.branchId, 'Caja 2', token)).rejects.toMatchObject({
+          code: '23505',
+        });
+        await expect(insert(f.orgId, f.otherBranchId, 'Caja 3', null)).rejects.toThrow(
+          /misma organización/,
+        );
+
+        const allow = 'insert into workstation_user (workstation_id, user_id) values ($1, $2)';
+        await c.query(allow, [rows[0]!.id, f.userId]);
+        await expect(c.query(allow, [rows[0]!.id, f.otherUserId])).rejects.toThrow(
+          /otra organización/,
+        );
+      });
+    });
+  });
+
+  // Una base de desarrollo con el seed de 0A.5 (roles con is_system) migra a 0003 sin error.
+  // Borra todo lo anterior, igual que el test siguiente.
+  it('0003 rellena scope y system_key de los roles existentes desde is_system', async () => {
+    const partial = mkdtempSync(join(tmpdir(), 'sisrep-mig-'));
+    try {
+      cpSync(migrationsFolder, partial, { recursive: true });
+      const journalPath = join(partial, 'meta', '_journal.json');
+      const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as { entries: unknown[] };
+      journal.entries = journal.entries.slice(0, 3);
+      writeFileSync(journalPath, JSON.stringify(journal));
+
+      await withClient(db, 'app_owner', (c) =>
+        c.query('DROP SCHEMA drizzle CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public;'),
+      );
+      const { db: ownerDb, pool } = createDatabase(db.url('app_owner'));
+      try {
+        await migrate(ownerDb, { migrationsFolder: partial });
+      } finally {
+        await pool.end();
+      }
+      await withClient(db, 'app_owner', async (c) => {
+        const orgId = await insertOrganization(c, 'Org 0A.5');
+        await c.query(
+          "insert into role (organization_id, name, is_system) values ($1, 'Admin', true), ($1, 'Vendedor', false)",
+          [orgId],
+        );
+      });
+
+      await runMigrations(db.url('app_owner'));
+      const roles = await withClient(db, 'app_rw', async (c) => {
+        const r = await c.query<Record<string, unknown>>(
+          `select r.name, r.scope, r.system_key,
+                  (select count(*) from role_permission rp where rp.role_id = r.id)::int as permissions
+           from role r order by r.name`,
+        );
+        return r.rows;
+      });
+      expect(roles).toEqual([
+        { name: 'Admin', scope: 'ORGANIZATION', system_key: 'ADMIN', permissions: 49 },
+        { name: 'Vendedor', scope: 'BRANCH', system_key: null, permissions: 0 },
+      ]);
+    } finally {
+      rmSync(partial, { recursive: true, force: true });
+    }
   });
 
   // Va al final: borra todo lo anterior.

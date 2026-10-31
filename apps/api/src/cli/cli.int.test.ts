@@ -1,11 +1,12 @@
 import { createDatabase, type DatabaseConnection } from '@sisrep/db';
 import { startTestDatabase, type TestDatabase } from '@sisrep/db/testing';
+import { DEFAULT_ROLE_PERMISSIONS, PERMISSION_KEYS } from '@sisrep/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { PasswordHasher } from '../infra/crypto/index.js';
 import { BootstrapAdminError, bootstrapAdmin } from './bootstrap-admin.js';
-import { SeedRefusedError, seedDev } from './seed-dev.js';
+import { DEV_SEED, SeedRefusedError, seedDev } from './seed-dev.js';
 
-// 0A.5 contra PostgreSQL real, conectados como app_rw (como en producción).
+// 0A.5 y 0B.1 contra PostgreSQL real, conectados como app_rw (como en producción).
 describe('seed de desarrollo y create-admin', () => {
   let tdb: TestDatabase;
   let conn: DatabaseConnection;
@@ -15,14 +16,22 @@ describe('seed de desarrollo y create-admin', () => {
     const { rows } = await conn.pool.query<{ n: string }>(sqlText);
     return Number(rows[0]!.n);
   };
+  const permissionsOf = async (roleId: string): Promise<string[]> => {
+    const { rows } = await conn.pool.query<{ permission_key: string }>(
+      'select permission_key from role_permission where role_id = $1 order by 1',
+      [roleId],
+    );
+    return rows.map((r) => r.permission_key);
+  };
+  const sorted = (keys: readonly string[]) => [...keys].sort();
   const snapshot = async () => ({
     organizations: await count('select count(*) as n from organization'),
     branches: await count('select count(*) as n from branch'),
     centrals: await count('select count(*) as n from branch where is_central'),
     roles: await count('select count(*) as n from role'),
-    systemRoles: await count('select count(*) as n from role where is_system'),
+    systemRoles: await count("select count(*) as n from role where system_key = 'ADMIN'"),
     users: await count('select count(*) as n from app_user'),
-    assignments: await count('select count(*) as n from user_branch_role'),
+    assignments: await count('select count(*) as n from user_role_assignment'),
     settings: await count('select count(*) as n from organization_setting'),
     rolePermissions: await count('select count(*) as n from role_permission'),
   });
@@ -36,6 +45,13 @@ describe('seed de desarrollo y create-admin', () => {
   afterAll(async () => {
     await conn?.pool.end();
     await tdb?.container.stop();
+  });
+
+  // ADR-006 §5: la fuente de verdad es PERMISSIONS de @sisrep/shared; la migración 0003 la siembra.
+  it('la base tiene exactamente el catálogo de permisos de @sisrep/shared', async () => {
+    const { rows } = await conn.pool.query<{ key: string }>('select key from permission');
+    expect(sorted(rows.map((r) => r.key))).toEqual(sorted(PERMISSION_KEYS));
+    expect(PERMISSION_KEYS).toHaveLength(49);
   });
 
   describe('seedDev', () => {
@@ -57,7 +73,7 @@ describe('seed de desarrollo y create-admin', () => {
       expect(await count('select count(*) as n from organization')).toBe(0);
     });
 
-    it('crea central + 3 sucursales, 3 roles sin permisos, 3 usuarios y los ajustes técnicos', async () => {
+    it('crea central + 3 sucursales, 3 roles con sus permisos, 3 usuarios y los ajustes técnicos', async () => {
       const result = await seedDev(conn.db, { nodeEnv: 'test', allow: true }, hasher);
       expect(result.createdUsers).toEqual(['admin', 'vendedor1', 'almacen1']);
       expect(result.generatedPassword).toHaveLength(20);
@@ -68,9 +84,11 @@ describe('seed de desarrollo y create-admin', () => {
         roles: 3,
         systemRoles: 1,
         users: 3,
-        assignments: 6,
+        // admin: una sin sucursal (ORGANIZATION); vendedor1 y almacen1: una en su sucursal.
+        assignments: 3,
         settings: 3,
-        rolePermissions: 0,
+        rolePermissions:
+          49 + DEFAULT_ROLE_PERMISSIONS.seller.length + DEFAULT_ROLE_PERMISSIONS.warehouse.length,
       });
       const { rows } = await conn.pool.query<{ password_hash: string }>(
         "select password_hash from app_user where username = 'vendedor1'",
@@ -78,6 +96,34 @@ describe('seed de desarrollo y create-admin', () => {
       await expect(hasher.verify(rows[0]!.password_hash, result.generatedPassword!)).resolves.toBe(
         true,
       );
+    });
+
+    it('Admin es ORGANIZATION con todo el catálogo; Vendedor y Almacenista, BRANCH con los permisos por defecto', async () => {
+      const [admin, seller, warehouse] = DEV_SEED.roles;
+      expect(await permissionsOf(admin.id)).toEqual(sorted(PERMISSION_KEYS));
+      expect(await permissionsOf(seller.id)).toEqual(sorted(DEFAULT_ROLE_PERMISSIONS.seller));
+      expect(await permissionsOf(warehouse.id)).toEqual(sorted(DEFAULT_ROLE_PERMISSIONS.warehouse));
+
+      const { rows } = await conn.pool.query(
+        `select u.username, r.scope, b.code as branch
+         from user_role_assignment a
+         join app_user u on u.id = a.user_id
+         join role r on r.id = a.role_id
+         left join branch b on b.id = a.branch_id
+         order by u.username`,
+      );
+      expect(rows).toEqual([
+        { username: 'admin', scope: 'ORGANIZATION', branch: null },
+        { username: 'almacen1', scope: 'BRANCH', branch: 'CEN' },
+        { username: 'vendedor1', scope: 'BRANCH', branch: 'SC1' },
+      ]);
+    });
+
+    it('un empleado por defecto no tiene producto.ver_costo, margen.ver ni venta.factura_fisica.editar', () => {
+      const restricted = ['producto.ver_costo', 'margen.ver', 'venta.factura_fisica.editar'];
+      for (const keys of Object.values(DEFAULT_ROLE_PERMISSIONS)) {
+        expect(keys.filter((k) => restricted.includes(k))).toEqual([]);
+      }
     });
 
     it('es idempotente: la segunda corrida no cambia nada ni toca contraseñas', async () => {
@@ -145,8 +191,19 @@ describe('seed de desarrollo y create-admin', () => {
         true,
       );
       expect(await count('select count(*) as n from branch where is_central')).toBe(1);
-      expect(await count('select count(*) as n from role where is_system')).toBe(1);
-      expect(await count('select count(*) as n from user_branch_role')).toBe(1);
+      expect(await count("select count(*) as n from role where system_key = 'ADMIN'")).toBe(1);
+
+      // ADR-006: una sola asignación, sin sucursal, a un rol ORGANIZATION con todo el catálogo.
+      const { rows: assignments } = await conn.pool.query<{
+        role_id: string;
+        branch_id: string | null;
+        scope: string;
+      }>(
+        'select a.role_id, a.branch_id, r.scope from user_role_assignment a join role r on r.id = a.role_id',
+      );
+      expect(assignments).toHaveLength(1);
+      expect(assignments[0]).toMatchObject({ branch_id: null, scope: 'ORGANIZATION' });
+      expect(await permissionsOf(assignments[0]!.role_id)).toEqual(sorted(PERMISSION_KEYS));
     });
 
     it('deja un evento de auditoría de seguridad sin la contraseña ni el hash', async () => {

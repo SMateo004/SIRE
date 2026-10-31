@@ -1,1 +1,11 @@
 export { BASE_CURRENCY, DEFAULT_LOCALE, DEFAULT_TIME_ZONE } from './locale.js';
+export {
+  ACCESS_SCOPES,
+  ADMIN_ROLE_KEY,
+  DEFAULT_ROLE_PERMISSIONS,
+  PERMISSION_KEYS,
+  PERMISSIONS,
+  type AccessScope,
+  type PermissionDefinition,
+  type PermissionKey,
+} from './permissions.js';

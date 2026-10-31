@@ -5,9 +5,17 @@ import {
   organization,
   organizationSetting,
   role,
-  userBranchRole,
+  rolePermission,
+  userRoleAssignment,
 } from '@sisrep/db';
-import { BASE_CURRENCY, DEFAULT_LOCALE, DEFAULT_TIME_ZONE } from '@sisrep/shared';
+import {
+  ADMIN_ROLE_KEY,
+  BASE_CURRENCY,
+  DEFAULT_LOCALE,
+  DEFAULT_ROLE_PERMISSIONS,
+  DEFAULT_TIME_ZONE,
+  PERMISSION_KEYS,
+} from '@sisrep/shared';
 import { inArray, ne } from 'drizzle-orm';
 import { generateTemporaryPassword, PasswordHasher } from '../infra/crypto/index.js';
 
@@ -44,25 +52,31 @@ export const DEV_SEED = {
       isCentral: false,
     },
   ],
-  // Provisionales hasta E-28. Sin permisos: el catálogo y su asignación llegan con ADR-006 (0B.2).
+  // ADR-006 §5. Vendedor y Almacenista son provisionales hasta E-28.
   roles: [
     {
       id: '019a2b00-0000-7000-8000-000000000201',
       name: 'Admin',
       description: 'Administrador: rol del sistema.',
-      isSystem: true,
+      scope: 'ORGANIZATION',
+      systemKey: ADMIN_ROLE_KEY,
+      permissions: PERMISSION_KEYS,
     },
     {
       id: '019a2b00-0000-7000-8000-000000000202',
       name: 'Vendedor',
       description: 'Provisional hasta confirmar E-28.',
-      isSystem: false,
+      scope: 'BRANCH',
+      systemKey: null,
+      permissions: DEFAULT_ROLE_PERMISSIONS.seller,
     },
     {
       id: '019a2b00-0000-7000-8000-000000000203',
       name: 'Almacenista',
       description: 'Provisional hasta confirmar E-28.',
-      isSystem: false,
+      scope: 'BRANCH',
+      systemKey: null,
+      permissions: DEFAULT_ROLE_PERMISSIONS.warehouse,
     },
   ],
   users: [
@@ -71,7 +85,8 @@ export const DEV_SEED = {
       username: 'admin',
       fullName: 'Admin de desarrollo',
       roleId: '019a2b00-0000-7000-8000-000000000201',
-      branches: ['CEN', 'SC1', 'SC2', 'SC3'],
+      // Rol de organización: sin sucursal.
+      branches: [],
     },
     {
       id: '019a2b00-0000-7000-8000-000000000302',
@@ -158,7 +173,25 @@ export async function seedDev(
       .onConflictDoNothing();
     await tx
       .insert(role)
-      .values(DEV_SEED.roles.map((r) => ({ ...r, organizationId: orgId })))
+      .values(
+        DEV_SEED.roles.map((r) => ({
+          id: r.id,
+          organizationId: orgId,
+          name: r.name,
+          description: r.description,
+          scope: r.scope,
+          systemKey: r.systemKey,
+        })),
+      )
+      .onConflictDoNothing();
+    // Solo agrega: un permiso que el admin quitó a mano en desarrollo vuelve en la siguiente corrida.
+    await tx
+      .insert(rolePermission)
+      .values(
+        DEV_SEED.roles.flatMap((r) =>
+          r.permissions.map((permissionKey) => ({ roleId: r.id, permissionKey })),
+        ),
+      )
       .onConflictDoNothing();
     await tx
       .insert(organizationSetting)
@@ -196,16 +229,20 @@ export async function seedDev(
       );
     }
 
+    // Rol ORGANIZATION → una asignación sin sucursal; rol BRANCH → una por sucursal (ADR-006 §1).
     const branchIdByCode = new Map(DEV_SEED.branches.map((b) => [b.code, b.id] as const));
     await tx
-      .insert(userBranchRole)
+      .insert(userRoleAssignment)
       .values(
-        DEV_SEED.users.flatMap((u) =>
-          u.branches.map((code) => ({
-            userId: u.id,
-            branchId: branchIdByCode.get(code)!,
-            roleId: u.roleId,
-          })),
+        DEV_SEED.users.flatMap(
+          (u): { userId: string; roleId: string; branchId: string | null }[] =>
+            u.branches.length === 0
+              ? [{ userId: u.id, roleId: u.roleId, branchId: null }]
+              : u.branches.map((code) => ({
+                  userId: u.id,
+                  roleId: u.roleId,
+                  branchId: branchIdByCode.get(code)!,
+                })),
         ),
       )
       .onConflictDoNothing();

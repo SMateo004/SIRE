@@ -2,7 +2,7 @@
 
 Propuesta del HITO 1 (ADR-014). `CLAUDE.md` §6 describe el **modelo conceptual** en español; la base y el código usan los **nombres físicos** en inglés y `snake_case` (`CLAUDE.md` §8). Esta tabla es la única fuente de la correspondencia: toda tabla nueva entra aquí en el mismo PR que su migración.
 
-Estado: **creada** = existe en las migraciones 0000–0002; **planificada** = nombre reservado, la tabla llega en el hito indicado.
+Estado: **creada** = existe en las migraciones 0000–0003; **planificada** = nombre reservado, la tabla llega en el hito indicado.
 
 ## Tablas
 
@@ -17,11 +17,12 @@ Estado: **creada** = existe en las migraciones 0000–0002; **planificada** = no
 | sesión / refresh token | `auth_session`, `refresh_token` | creadas | 0 |
 | intento de login | `login_attempt` | creada | 0 |
 | permiso / rol / rol_permiso | `permission`, `role`, `role_permission` | creadas | 0 |
-| usuario_rol_sucursal | `user_branch_role` | creada | 0 |
+| usuario_rol_sucursal | `user_role_assignment` (reemplaza a `user_branch_role`; rol de organización sin sucursal, ADR-006) | creada | 2 |
 | auditoria | `audit_event` | creada | 0 |
 | clave de idempotencia | `idempotency_key` | creada | 0 |
 | notificacion | `notification` | creada | 0 |
-| estacion | `workstation` | planificada | 2 |
+| estacion | `workstation` | creada | 2 |
+| usuarios permitidos por estación | `workstation_user` (ADR-018 §5) | creada | 2 |
 | producto | `product` | planificada | 4 |
 | producto_codigo | `product_code` | planificada | 4 |
 | categoria / marca / unidad | `category`, `brand`, `unit` | planificadas | 4 |
