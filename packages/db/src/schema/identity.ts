@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import {
   bigint,
   boolean,
+  check,
   index,
   inet,
   integer,
@@ -10,6 +11,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
@@ -19,6 +21,9 @@ import { branch, organization } from './tenancy.js';
 // Los detalles de comportamiento (parámetros de argon2id, vida de tokens, bloqueos) los fija ADR-005.
 
 export const userStatus = pgEnum('user_status', ['PENDING_PASSWORD_CHANGE', 'ACTIVE', 'DISABLED']);
+
+// ADR-006 §1 y §4: alcance de un rol y de un permiso. Mismos valores que ACCESS_SCOPES de @sisrep/shared.
+export const accessScope = pgEnum('access_scope', ['ORGANIZATION', 'BRANCH']);
 
 // Conceptual: usuario. "user" es palabra reservada en PostgreSQL.
 export const appUser = pgTable(
@@ -91,6 +96,8 @@ export const authSession = pgTable(
       .notNull()
       .references(() => appUser.id),
     activeBranchId: uuid().references(() => branch.id),
+    // Sesión abierta en una estación registrada (ADR-018 §2): fija la sucursal, no firma ventas.
+    workstationId: uuid().references(() => workstation.id),
     ip: inet(),
     userAgent: text(),
     createdAt: createdAt(),
@@ -141,10 +148,12 @@ export const loginAttempt = pgTable(
   ],
 );
 
-// Catálogo de permisos (RBAC-01). Las claves y su seed se fijan con ADR-006 en 0B.2.
+// Catálogo de permisos (RBAC-01, ADR-006 §5). Lo siembra la migración 0003 desde PERMISSIONS de
+// @sisrep/shared; un test compara las dos listas.
 export const permission = pgTable('permission', {
   key: text().primaryKey(),
   module: text().notNull(),
+  scope: accessScope().notNull(),
   description: text().notNull(),
 });
 
@@ -157,12 +166,20 @@ export const role = pgTable(
       .references(() => organization.id),
     name: text().notNull(),
     description: text(),
-    // Roles del seed: se pueden editar, pero el sistema los reconoce (ej. el rol admin).
-    isSystem: boolean().notNull().default(false),
+    // ORGANIZATION: vale en todas las sucursales. BRANCH: se asigna por sucursal (ADR-006 §1).
+    scope: accessScope().notNull(),
+    // Clave estable de los roles del sistema ('ADMIN'). El nombre se puede editar; la clave no (ADR-006 §2).
+    systemKey: text(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [uniqueIndex('role_org_name_uq').on(t.organizationId, sql`lower(${t.name})`)],
+  (t) => [
+    uniqueIndex('role_org_name_uq').on(t.organizationId, sql`lower(${t.name})`),
+    uniqueIndex('role_org_system_key_uq').on(t.organizationId, t.systemKey),
+    // Por ahora el único rol del sistema es ADMIN, y siempre es de organización (ADR-006 §2).
+    check('role_system_key_check', sql`${t.systemKey} is null or ${t.systemKey} = 'ADMIN'`),
+    check('role_admin_scope_check', sql`${t.systemKey} is null or ${t.scope} = 'ORGANIZATION'`),
+  ],
 );
 
 export const rolePermission = pgTable(
@@ -178,23 +195,72 @@ export const rolePermission = pgTable(
   (t) => [primaryKey({ columns: [t.roleId, t.permissionKey] })],
 );
 
-// Conceptual: usuario_rol_sucursal. Los permisos se evalúan por sucursal (RBAC-04).
-export const userBranchRole = pgTable(
-  'user_branch_role',
+// Conceptual: usuario_rol_sucursal (ADR-006 §1). Rol ORGANIZATION → branch_id nulo; rol BRANCH →
+// branch_id obligatorio. Lo garantiza el trigger user_role_assignment_check (migración 0003).
+export const userRoleAssignment = pgTable(
+  'user_role_assignment',
   {
+    id: id(),
     userId: uuid()
       .notNull()
       .references(() => appUser.id),
-    branchId: uuid()
-      .notNull()
-      .references(() => branch.id),
     roleId: uuid()
       .notNull()
       .references(() => role.id),
+    branchId: uuid().references(() => branch.id),
     createdAt: createdAt(),
   },
   (t) => [
-    primaryKey({ columns: [t.userId, t.branchId, t.roleId] }),
-    index('user_branch_role_branch_idx').on(t.branchId),
+    unique('user_role_assignment_uq').on(t.userId, t.roleId, t.branchId).nullsNotDistinct(),
+    index('user_role_assignment_user_idx').on(t.userId),
+    index('user_role_assignment_branch_idx').on(t.branchId),
+  ],
+);
+
+// Conceptual: estacion (ADR-018 §1). PC registrada por el admin; su token viaja en una cookie y
+// aquí se guarda solo el hash. Volver a registrarla reemplaza el hash.
+export const workstation = pgTable(
+  'workstation',
+  {
+    id: id(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organization.id),
+    branchId: uuid()
+      .notNull()
+      .references(() => branch.id),
+    name: text().notNull(),
+    active: boolean().notNull().default(true),
+    tokenHash: bytea(),
+    registeredBy: uuid()
+      .notNull()
+      .references(() => appUser.id),
+    registeredAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    revokedAt: timestamp({ withTimezone: true }),
+    lastSeenAt: timestamp({ withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex('workstation_branch_name_uq').on(t.branchId, sql`lower(${t.name})`),
+    uniqueIndex('workstation_token_hash_uq').on(t.tokenHash),
+  ],
+);
+
+// Usuarios que pueden confirmar con PIN en cada estación (ADR-018 §5).
+export const workstationUser = pgTable(
+  'workstation_user',
+  {
+    workstationId: uuid()
+      .notNull()
+      .references(() => workstation.id, { onDelete: 'cascade' }),
+    userId: uuid()
+      .notNull()
+      .references(() => appUser.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workstationId, t.userId] }),
+    index('workstation_user_user_idx').on(t.userId),
   ],
 );

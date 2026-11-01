@@ -4,6 +4,13 @@ import { defineConfig } from 'eslint/config';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
+// ADR-021 §1: audit_event se escribe solo desde apps/api/src/infra/audit.
+const AUDIT_EVENT_IMPORT = {
+  name: '@sisrep/db',
+  importNames: ['auditEvent'],
+  message: 'audit_event se escribe solo desde infra/audit (ADR-021).',
+};
+
 export default defineConfig(
   { ignores: ['**/dist/**', '**/node_modules/**', '**/coverage/**'] },
 
@@ -65,6 +72,20 @@ export default defineConfig(
       ],
     },
   },
+  // ADR-021 §1: solo infra/audit escribe en audit_event. El resto pasa por recordAuditEvent o AuditService.
+  // El bloque de la raíz de la API redefine no-restricted-imports; por eso repite AUDIT_EVENT_IMPORT.
+  {
+    files: ['apps/api/src/**/*.ts'],
+    ignores: ['apps/api/src/infra/audit/**'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [AUDIT_EVENT_IMPORT],
+        },
+      ],
+    },
+  },
   // Los archivos de la raíz de la API (main.ts, app.module.ts) no son módulos: misma regla con imports restringidos.
   {
     files: ['apps/api/src/*.ts'],
@@ -83,6 +104,7 @@ export default defineConfig(
               message: 'Importa el módulo solo a través de su index.ts (ADR-001).',
             },
           ],
+          paths: [AUDIT_EVENT_IMPORT],
         },
       ],
     },

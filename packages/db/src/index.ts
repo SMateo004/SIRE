@@ -17,3 +17,7 @@ export function createDatabase(
   const pool = new pg.Pool({ ...poolConfig, connectionString });
   return { db: drizzle(pool, { casing: 'snake_case' }), pool };
 }
+
+// La transacción que recibe db.transaction(...). AuditService la exige: un evento nunca se escribe fuera
+// de la transacción de su mutación (ADR-021 §1).
+export type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];

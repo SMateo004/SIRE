@@ -10,3 +10,4 @@ export {
 export { AllExceptionsFilter } from './exception.filter.js';
 export { genRequestId, REQUEST_ID_HEADER } from './request-id.js';
 export { ZodPipe } from './zod.pipe.js';
+export { requestContext, type RequestContextStore } from './request-context.js';

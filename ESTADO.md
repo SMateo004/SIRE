@@ -6,7 +6,7 @@ Actualizado: 2026-10-26 (HITO 0 cerrado). Versión con diagramas y casillas edit
 
 ## Resumen ejecutivo
 
-La Fase 0A llega hasta 0A.4, verificada en local y con el CI en verde en GitHub (PR #4). Ninguna función de la libreta del dueño existe todavía [seguro]. El trabajo sigue los hitos de `PLAN_DE_TRABAJO.md`: los HITOS 0 y 1 están cerrados; el siguiente es el HITO 2 (Fase 0B), todavía sin iniciar.
+La Fase 0A está completa y fusionada en `main` (PR #4 y PR #6, CI en verde). Ninguna función de la libreta del dueño existe todavía [seguro]. El trabajo sigue los hitos de `PLAN_DE_TRABAJO.md`: los HITOS 0 y 1 están cerrados y el HITO 2 (Fase 0B) está en curso en la rama `fase-0/0b`.
 
 Lo que más bloquea:
 
@@ -82,13 +82,12 @@ El stack (TypeScript, NestJS, PostgreSQL, React) es una propuesta técnica, no u
 | Decisiones | Costos de importación y su prorrateo; precio único o por sucursal; mayorista/minorista; crédito, cotizaciones y caja | Dueño |
 | Datos | Plantilla de Excel para el importador y primer lote de productos con costo | Claude Code (plantilla) y dueño (datos) |
 | Datos | Formato real de ubicación (tres ejemplos) y conteo físico inicial con costo unitario | Equipo de tienda y dueño |
-| Infraestructura | Merge del PR #4 (`fase-0/0a` → `main`) y revisión de los PRs #1 y #2 de Dependabot | Tú |
+| Infraestructura | Revisión de los PRs #1 y #5 de Dependabot | Tú |
 | Seguridad | Quitar las 2 excepciones de `osv-scanner.toml` antes de que venzan: fastify (10/11/2026, al pasar a NestJS 12.2.0 desde el 02/11) y esbuild (31/01/2027) | Claude Code |
 | Diseño | Pantallas del mostrador y formato del comprobante interno | Dueño y vendedores |
 | Diseño | Matriz concreta de permisos por rol | Dueño |
-| Diseño | ADR 003, 005, 006 y 008–013 (los 014–018 ya están aceptados) | Claude Code |
-| Documentos | Reemplazar la tabla de `packages/db/README.md` por un enlace a `docs/equivalencias-tablas.md` (ADR-014) | Claude Code |
-| Código | Los HITOS 2 a 7 (0A.5 en revisión) | Claude Code |
+| Diseño | ADR 003 y 008–013 (005, 006 y 014–021 ya están aceptados) | Claude Code |
+| Código | Los HITOS 2 a 7 (HITO 2 en curso: 0B.1 en revisión) | Claude Code |
 
 ## Preguntas abiertas
 
@@ -102,9 +101,9 @@ Bloquean un hito (detalle en `PLAN.md` §1):
 
 Siguen abiertas, sin bloquear un hito: cuántas sucursales hay y habrá; volumen de SKU; códigos OEM y compatibilidades existentes; método de costeo; quién vende bajo margen; formato de ubicación; comprobante; qué es "CRM"; lector de código de barras; anulaciones y devoluciones hoy; quién recepciona y quién registra costos; umbral de alerta de costo en F13; equipo y presupuesto.
 
-## Fase 0: estado real (2026-10-26)
+## Fase 0: estado real (2026-10-31)
 
-Rama `fase-0/0a` en `SMateo004/SIRE` (privado). PR #4 hacia `main`: los 5 checks del CI en verde el 2026-10-26.
+Repositorio `SMateo004/SIRE` (privado). 0A fusionada en `main` (PR #4 y PR #6). 0B en la rama `fase-0/0b`.
 
 | Paso | Estado | Verificación |
 |---|---|---|
@@ -113,8 +112,10 @@ Rama `fase-0/0a` en `SMateo004/SIRE` (privado). PR #4 hacia `main`: los 5 checks
 | 0A.2 CI (GitHub Actions), Dependabot, primeros tests | Commit `2e578ec` | Pasos del workflow en local; en GitHub, verde en el PR #4 (2026-10-26) |
 | 0A.3 Migraciones base (17 tablas), `db:migrate`, `db:reset` | Commit `7eb23a7` | 19 tests de integración + Compose desde cero |
 | 0A.4 Base de la API (config, logs, errores, `/health/ready`, OpenAPI) | Commits `96b41cc`, `985062d`, `a306d29`, `f3fe9df` | 26 unitarios y 21 de integración; cada commit en un worktree limpio; sin `DATABASE_URL` no arranca; Compose desde cero con `/health/ready` 200 por el proxy; `pnpm dev` recarga |
-| 0A.5 Seed de desarrollo, `create-admin` y hash argon2id (ADR-019) | **Sin commit** (en revisión) | 32 unitarios y 33 de integración en local; los 8 escenarios de `db:seed` y `create-admin` probados contra la base de Compose |
-| 0B | No iniciado | — |
+| 0A.5 Seed de desarrollo, `create-admin` y hash argon2id (ADR-019) | Fusionado en `main` (PR #6, `faaa178`) | 32 unitarios y 33 de integración en local; los 8 escenarios de `db:seed` y `create-admin` probados contra la base de Compose; CI verde |
+| 0B.0 ADR 005, 006, 020 y 021 | Commit `ca4cb49` en `fase-0/0b` | Revisión manual; aceptados |
+| 0B.1 Migración 0003 (roles por alcance, `user_role_assignment`, `workstation`, 49 permisos), `create-admin` y seed | **Sin commit** (en revisión) | 42 unitarios y 45 de integración en local (28 de `db`, 17 de `api`) |
+| 0B.2–0B.11 | No iniciado | — |
 
 Conocido y no resuelto: los commits 0A.1–0A.3 no pasan lint en una copia limpia (falta `dist/`), y las imágenes Docker instalan dependencias de desarrollo.
 
@@ -124,7 +125,7 @@ Conocido y no resuelto: los commits 0A.1–0A.3 no pasan lint en una copia limpi
 | --- | --- | --- | --- |
 | 0 | Cerrar la Fase 0A | CI verde en GitHub; vulnerabilidades aprobadas o revertidas | Cerrado (2026-10-26): CI verde en el PR #4; las 2 vulnerabilidades aceptadas, aprobadas con sus vencimientos |
 | 1 | Documentos alineados con D-01…D-09 | Diff aprobado; commit solo con documentos | Cerrado (2026-10-26) |
-| 2 | Fase 0B: seguridad de base, estaciones y PIN | Sin costos para quien no tiene permiso; PIN bloquea tras 5 fallos; backup restaurado | No iniciado |
+| 2 | Fase 0B: seguridad de base, estaciones y PIN | Sin costos para quien no tiene permiso; PIN bloquea tras 5 fallos; backup restaurado | En curso (0B.0 hecho; 0B.1 en revisión) |
 | 3 | Sistema de diseño y cascarón de la web | Ninguna animación en el flujo de venta medido | No iniciado |
 | 4 | Catálogo, importador y buscador | p95 < 300 ms con 50.000 productos | No iniciado |
 | 5 | Inventario, compras y costo real | Saldo = movimientos; prorrateo al centavo | No iniciado |

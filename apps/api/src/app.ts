@@ -9,6 +9,7 @@ import {
   errorMessageFor,
   genRequestId,
   REQUEST_ID_HEADER,
+  requestContext,
 } from './infra/http/index.js';
 import { createLogger, PinoNestLogger } from './infra/logging/index.js';
 import { GLOBAL_PREFIX, UNPREFIXED_ROUTES } from './infra/openapi/index.js';
@@ -36,6 +37,15 @@ export async function configureApp(
   const fastify = app.getHttpAdapter().getInstance();
   fastify.addHook('onRequest', async (request, reply) => {
     void reply.header(REQUEST_ID_HEADER, request.id);
+  });
+  // Contexto de la petición para la auditoría (ADR-021 §3). Con callback, no async: el resto del
+  // manejo corre dentro de run() y hereda el contexto.
+  fastify.addHook('onRequest', (request, _reply, done) => {
+    const userAgent = request.headers['user-agent'];
+    requestContext.run(
+      { requestId: request.id, ip: request.ip || null, userAgent: userAgent ?? null },
+      done,
+    );
   });
   // Errores que Fastify detecta antes de llegar a NestJS (JSON mal formado, cuerpo demasiado grande).
   fastify.setErrorHandler((error: { statusCode?: number }, request, reply) => {

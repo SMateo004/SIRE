@@ -31,22 +31,12 @@ Sin `MIGRATION_DATABASE_URL`, los scripts usan los valores de desarrollo de `doc
 | `0000_foundation.sql` | Extensiones `pg_trgm`, `unaccent`, `pgcrypto`; `immutable_unaccent`, `uuid_generate_v7`, `forbid_mutation`, `set_updated_at`; privilegios por defecto para `app_rw` |
 | `0001_tenancy_identity_platform.sql` | Tablas de la Fase 0A (generadas desde `src/schema`) |
 | `0002_guards.sql` | Inmutabilidad de `audit_event` (REVOKE + triggers) y triggers de `updated_at` |
+| `0003_rbac_workstation.sql` | Roles por alcance (`scope`, `system_key`), `user_role_assignment` en lugar de `user_branch_role`, `workstation` y `workstation_user`, sus triggers de consistencia y el catálogo de 49 permisos (ADR-006, ADR-018) |
 
-El inventario (`docs/inventario-implementacion.md` §3) numeraba esto como 0001–0007. Quedó agrupado en tres archivos con el mismo contenido. El seed del catálogo de permisos llega con ADR-006 (0B.2).
+El inventario (`docs/inventario-implementacion.md` §3) numeraba esto como 0001–0007. Quedó agrupado en tres archivos con el mismo contenido. El catálogo de permisos se siembra en 0003 desde `PERMISSIONS` de `@sisrep/shared`.
+
+0003 se generó con `drizzle-kit generate` en dos pasadas (primero las bajas y después las altas), porque drizzle-kit pide confirmar de forma interactiva si una tabla nueva es un renombre. Los triggers y la siembra se agregaron a mano.
 
 ## Correspondencia conceptual → física
 
-| Conceptual (CLAUDE.md §6 e inventario) | Tabla |
-|---|---|
-| organizacion | `organization` |
-| sucursal | `branch` |
-| configuracion (ajustes por organización) | `organization_setting` |
-| usuario | `app_user` |
-| 2FA / códigos de recuperación / PIN | `user_mfa`, `user_mfa_recovery_code`, `user_pin` |
-| sesión y refresh tokens | `auth_session`, `refresh_token` |
-| intentos de login | `login_attempt` |
-| permiso / rol / rol_permiso | `permission`, `role`, `role_permission` |
-| usuario_rol_sucursal | `user_branch_role` |
-| auditoria | `audit_event` |
-| claves de idempotencia | `idempotency_key` |
-| notificaciones | `notification` |
+La única fuente es [`docs/equivalencias-tablas.md`](../../docs/equivalencias-tablas.md) (ADR-014).
