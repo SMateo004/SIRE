@@ -13,6 +13,8 @@
     "test": "vitest run",
     "test:int": "vitest run --config vitest.int.config.ts",
     "create-admin": "node --env-file-if-exists=../../.env dist/cli/create-admin.js",
+    "unlock-user": "node --env-file-if-exists=../../.env dist/cli/unlock-user.js",
+    "gen:jwt-key": "node dist/cli/gen-jwt-key.js",
     "seed:dev": "node --env-file-if-exists=../../.env dist/cli/seed.js"
   },
   "dependencies": {
