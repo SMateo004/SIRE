@@ -1,14 +1,33 @@
 import { sql } from 'drizzle-orm';
-import { boolean, jsonb, pgTable, primaryKey, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import {
+  boolean,
+  check,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core';
 import { createdAt, id, updatedAt } from './columns.js';
 
 // Conceptual: organizacion. El MVP opera con una sola, pero todas las tablas principales la referencian (CLAUDE.md §5).
-export const organization = pgTable('organization', {
-  id: id(),
-  name: text().notNull(),
-  createdAt: createdAt(),
-  updatedAt: updatedAt(),
-});
+// slug identifica la organización en el login cuando hay más de una (ADR-005); con una sola, el
+// servidor la resuelve sin pedirlo.
+export const organization = pgTable(
+  'organization',
+  {
+    id: id(),
+    name: text().notNull(),
+    slug: text(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex('organization_slug_uq').on(t.slug),
+    check('organization_slug_check', sql`${t.slug} ~ '^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$'`),
+  ],
+);
 
 // Conceptual: sucursal. Como máximo una central por organización (SUC-01; su significado depende de E-05).
 export const branch = pgTable(

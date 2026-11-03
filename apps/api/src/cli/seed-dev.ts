@@ -24,7 +24,11 @@ import { generateTemporaryPassword, PasswordHasher } from '../infra/crypto/index
 // IDs fijos para que correrlo dos veces no duplique nada (ON CONFLICT DO NOTHING).
 
 export const DEV_SEED = {
-  organization: { id: '019a2b00-0000-7000-8000-000000000001', name: 'Repuestos Demo' },
+  organization: {
+    id: '019a2b00-0000-7000-8000-000000000001',
+    name: 'Repuestos Demo',
+    slug: 'demo',
+  },
   // D-03: almacén central y sucursales; CLAUDE.md §8: 3 sucursales.
   branches: [
     {

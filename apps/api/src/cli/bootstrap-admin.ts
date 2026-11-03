@@ -19,6 +19,13 @@ import { generateTemporaryPassword, PasswordHasher } from '../infra/crypto/index
 
 export const bootstrapAdminInput = z.strictObject({
   organizationName: z.string().trim().min(1).max(120).optional(),
+  // Identifica la organización en el login cuando hay más de una (ADR-005). Solo al crearla.
+  organizationSlug: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$/, 'minúsculas, números y guiones (2 a 40)')
+    .optional(),
   username: z
     .string()
     .trim()
@@ -66,7 +73,7 @@ export async function bootstrapAdmin(
       }
       const [created] = await tx
         .insert(organization)
-        .values({ name: input.organizationName })
+        .values({ name: input.organizationName, slug: input.organizationSlug ?? null })
         .returning({ id: organization.id });
       organizationId = created!.id;
     }

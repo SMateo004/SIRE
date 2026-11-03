@@ -99,7 +99,7 @@ async function insertRbacFixture(c: pg.Client): Promise<RbacFixture> {
 const assignSql =
   'insert into user_role_assignment (user_id, role_id, branch_id) values ($1, $2, $3)';
 
-describe('esquema base (migraciones 0000–0003)', () => {
+describe('esquema base (migraciones 0000–0004)', () => {
   let db: TestDatabase;
 
   beforeAll(async () => {
@@ -195,6 +195,21 @@ describe('esquema base (migraciones 0000–0003)', () => {
           [orgId],
         ),
       ).rejects.toMatchObject({ code: '23505' });
+    });
+  });
+
+  it('el slug de la organización es único, opcional y en minúsculas con guiones (0004)', async () => {
+    await withClient(db, 'app_rw', async (c) => {
+      await c.query("insert into organization (name, slug) values ('Con slug', 'repuestos-sc')");
+      await c.query("insert into organization (name) values ('Sin slug'), ('Sin slug 2')");
+      await expect(
+        c.query("insert into organization (name, slug) values ('Otra', 'repuestos-sc')"),
+      ).rejects.toMatchObject({ code: '23505' });
+      for (const bad of ['Mayus', '-guion', 'guion-', 'a', 'con espacio']) {
+        await expect(
+          c.query('insert into organization (name, slug) values ($1, $2)', ['X', bad]),
+        ).rejects.toMatchObject({ code: '23514' });
+      }
     });
   });
 
