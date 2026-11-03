@@ -11,3 +11,9 @@ allowBuilds:
 overrides:
   # GHSA-8r5x-fm3f-whwj, GHSA-p8wg-vrv2-v86f, GHSA-xw65-4hp5-5hc7 (críticas); llega por eslint-plugin-boundaries.
   handlebars: 4.7.10
+  # Regla de 14 días (NestJS 12.2.0): versiones anteriores dentro de los mismos rangos.
+  # Quitar desde el 13/11/2026 (deepmerge 3.2.4 y set-cookie-parser 3.2.2 cumplen 14 días).
+  '@fastify/deepmerge': 3.2.2
+  'set-cookie-parser@3': 3.1.4
+  # 2.7.3 entró en 0A.5 (main) con menos de 14 días; los cumple el 06/11/2026. Hasta entonces, 2.7.2.
+  'set-cookie-parser@2': 2.7.2
