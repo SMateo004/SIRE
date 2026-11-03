@@ -18,7 +18,7 @@ describe('auditoría', () => {
         fullName: 'Dueño',
         status: 'ACTIVE',
         passwordHash: '$argon2id$v=19$m=19456,t=2,p=1$abc$def',
-        failedLoginCount: 3,
+        permVersion: 3,
       };
       expect(serializeAuditSnapshot('app_user', user)).toEqual({
         username: 'dueno',

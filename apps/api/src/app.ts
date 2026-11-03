@@ -1,3 +1,5 @@
+import fastifyCookie from '@fastify/cookie';
+import fastifyRateLimit from '@fastify/rate-limit';
 import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import type { Logger } from 'pino';
@@ -14,9 +16,14 @@ import {
 import { createLogger, PinoNestLogger } from './infra/logging/index.js';
 import { GLOBAL_PREFIX, UNPREFIXED_ROUTES } from './infra/openapi/index.js';
 
-export function createAdapter(logger: Logger): FastifyAdapter {
+export function createAdapter(
+  logger: Logger,
+  options: Pick<AppConfig, 'trustProxy'> = { trustProxy: false },
+): FastifyAdapter {
   return new FastifyAdapter({
     loggerInstance: logger,
+    // Detrás de Caddy, request.ip es la IP del cliente solo si se confía en el proxy (ADR-005 §4).
+    trustProxy: options.trustProxy,
     genReqId: genRequestId,
     requestIdLogLabel: 'requestId',
     // Límite global de cuerpo (SEC-09). El importador de Excel tendrá su propio límite.
@@ -33,6 +40,14 @@ export async function configureApp(
   app.setGlobalPrefix(GLOBAL_PREFIX, { exclude: UNPREFIXED_ROUTES });
   app.useGlobalFilters(new AllExceptionsFilter(logger));
   app.enableShutdownHooks();
+
+  // Antes de app.init(): los plugins tienen que existir cuando NestJS registra las rutas.
+  await app.register(fastifyCookie);
+  // Sin límite global (llega en 0B.9): solo las rutas que lo declaran con RouteConfig.
+  await app.register(fastifyRateLimit, {
+    global: false,
+    errorResponseBuilder: () => Object.assign(new Error('rate limit'), { statusCode: 429 }),
+  });
 
   const fastify = app.getHttpAdapter().getInstance();
   fastify.addHook('onRequest', async (request, reply) => {
@@ -71,7 +86,7 @@ export async function createApp(
 ): Promise<NestFastifyApplication> {
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule.forRoot(config, logger),
-    createAdapter(logger),
+    createAdapter(logger, config),
     { logger: new PinoNestLogger(logger) },
   );
   return configureApp(app, logger);
