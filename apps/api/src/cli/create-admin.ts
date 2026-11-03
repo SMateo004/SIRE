@@ -1,10 +1,10 @@
 import { createDatabase } from '@sisrep/db';
 import { parseArgs } from 'node:util';
 import { ZodError } from 'zod';
-import { ConfigError, loadConfig } from '../infra/config/index.js';
+import { ConfigError, loadCliConfig } from '../infra/config/index.js';
 import { BootstrapAdminError, bootstrapAdmin } from './bootstrap-admin.js';
 
-// Uso: pnpm create-admin -- --username <usuario> --full-name "<nombre>" [--org "<organización>"]
+// Uso: pnpm create-admin -- --username <usuario> --full-name "<nombre>" [--org "<organización>"] [--slug <slug>]
 // La contraseña temporal se genera y se muestra una sola vez; nunca se pasa por argumentos.
 
 let exitCode = 0;
@@ -14,17 +14,19 @@ try {
     args: process.argv.slice(2).filter((arg) => arg !== '--'),
     options: {
       org: { type: 'string' },
+      slug: { type: 'string' },
       username: { type: 'string' },
       'full-name': { type: 'string' },
       'central-name': { type: 'string' },
     },
     strict: true,
   });
-  const config = loadConfig(process.env);
+  const config = loadCliConfig(process.env);
   const { db, pool } = createDatabase(config.databaseUrl);
   try {
     const result = await bootstrapAdmin(db, {
       ...(values.org !== undefined && { organizationName: values.org }),
+      ...(values.slug !== undefined && { organizationSlug: values.slug }),
       username: values.username ?? '',
       fullName: values['full-name'] ?? '',
       ...(values['central-name'] !== undefined && { centralBranchName: values['central-name'] }),
@@ -57,7 +59,7 @@ try {
     String((error as { code?: unknown }).code).startsWith('ERR_PARSE_ARGS')
   ) {
     console.error(
-      `${error.message}\nUso: pnpm create-admin -- --username <usuario> --full-name "<nombre>" [--org "<organización>"]`,
+      `${error.message}\nUso: pnpm create-admin -- --username <usuario> --full-name "<nombre>" [--org "<organización>"] [--slug <slug>]`,
     );
   } else {
     console.error('No se pudo crear el administrador.', error);

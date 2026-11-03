@@ -16,3 +16,4 @@ export {
   type AuditAction,
   type AuditCategory,
 } from './audit-actions.js';
+export { LOGIN_FAILED_MESSAGE, TOKEN_SCOPES, type TokenScope } from './auth.js';

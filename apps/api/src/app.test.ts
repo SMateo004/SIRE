@@ -8,21 +8,18 @@ import { Test } from '@nestjs/testing';
 import { configureApp, createAdapter, createApp } from './app.js';
 import { AppModule } from './app.module.js';
 import type { AppConfig } from './infra/config/index.js';
-import { ZodPipe } from './infra/http/index.js';
+import { Public, ZodPipe } from './infra/http/index.js';
+import { generateKeyPairSync } from 'node:crypto';
 import { createLogger, PinoNestLogger } from './infra/logging/index.js';
+import { testAppConfig } from './testing/app-config.js';
 
 // Base inalcanzable: estos tests no necesitan PostgreSQL (el caso "up" está en app.int.test.ts).
-const config: AppConfig = {
-  nodeEnv: 'test',
-  isProduction: false,
-  host: '127.0.0.1',
-  port: 0,
-  logLevel: 'error',
-  databaseUrl: 'postgres://app_rw:x@127.0.0.1:1/sisrep',
-};
+const config: AppConfig = testAppConfig({ logLevel: 'error' });
 
 const echoBody = z.strictObject({ name: z.string().min(1), qty: z.number().int().positive() });
 
+// Rutas de prueba sin token: este archivo prueba la capa HTTP, no la autenticación.
+@Public()
 @Controller('test')
 class TestController {
   @Get('boom')
@@ -171,8 +168,19 @@ describe('aplicación HTTP', () => {
 
 describe('aplicación HTTP en producción', () => {
   it('no publica /api/docs', async () => {
+    // En producción la llave de firma es obligatoria (ADR-005).
+    const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    const signingKey = {
+      kid: 'k-test',
+      privateKeyPem: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+    };
     const app = await createApp(
-      { ...config, nodeEnv: 'production', isProduction: true },
+      {
+        ...config,
+        nodeEnv: 'production',
+        isProduction: true,
+        auth: { ...config.auth, signingKey, allowEphemeralKey: false },
+      },
       createLogger({ logLevel: 'silent' }),
     );
     try {

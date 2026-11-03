@@ -6,8 +6,18 @@ import {
   errorCodeFor,
   errorMessageFor,
   INTERNAL_ERROR_MESSAGE,
+  PublicHttpError,
   ValidationError,
 } from './errors.js';
+
+// Errores de Fastify o de sus plugins (ej. @fastify/rate-limit) traen su propio statusCode 4xx.
+// Se respeta; cualquier otro error sin estado es un 500.
+function clientErrorStatus(exception: unknown): number | undefined {
+  const statusCode = (exception as { statusCode?: unknown } | null)?.statusCode;
+  return typeof statusCode === 'number' && statusCode >= 400 && statusCode < 500
+    ? statusCode
+    : undefined;
+}
 
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
@@ -17,7 +27,10 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const ctx = host.switchToHttp();
     const request = ctx.getRequest<FastifyRequest>();
     const reply = ctx.getResponse<FastifyReply>();
-    const status = exception instanceof HttpException ? exception.getStatus() : 500;
+    const status =
+      exception instanceof HttpException
+        ? exception.getStatus()
+        : (clientErrorStatus(exception) ?? 500);
 
     const body: ErrorResponse = {
       error: {
@@ -26,6 +39,10 @@ export class AllExceptionsFilter implements ExceptionFilter {
         requestId: String(request.id),
       },
     };
+    if (exception instanceof PublicHttpError) {
+      body.error.code = exception.code;
+      body.error.message = exception.publicMessage;
+    }
     if (exception instanceof ValidationError) {
       body.error.issues = exception.issues;
     }

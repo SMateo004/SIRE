@@ -4,6 +4,7 @@ import { startTestDatabase, type TestDatabase } from '@sisrep/db/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from './app.js';
 import { createLogger } from './infra/logging/index.js';
+import { testAppConfig } from './testing/app-config.js';
 
 describe('aplicación contra PostgreSQL real', () => {
   let db: TestDatabase;
@@ -12,14 +13,7 @@ describe('aplicación contra PostgreSQL real', () => {
   beforeAll(async () => {
     db = await startTestDatabase();
     app = await createApp(
-      {
-        nodeEnv: 'test',
-        isProduction: false,
-        host: '127.0.0.1',
-        port: 0,
-        logLevel: 'silent',
-        databaseUrl: db.url('app_rw'),
-      },
+      testAppConfig({ databaseUrl: db.url('app_rw') }),
       createLogger({ logLevel: 'silent' }),
     );
     await app.getHttpAdapter().getInstance().ready();

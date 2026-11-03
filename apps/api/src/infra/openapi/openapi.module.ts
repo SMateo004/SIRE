@@ -1,7 +1,10 @@
 import { Controller, type DynamicModule, Get, Module } from '@nestjs/common';
 import { DiscoveryModule } from '@nestjs/core';
+import { Public } from '../http/index.js';
 import { OpenApiBuilder } from './openapi.builder.js';
 
+// Solo fuera de producción (forRoot), y sin token: es la documentación para desarrollar.
+@Public()
 @Controller('api/docs')
 class OpenApiController {
   constructor(private readonly builder: OpenApiBuilder) {}

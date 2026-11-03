@@ -2,6 +2,7 @@ import { Controller, Get, HttpStatus, Res } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { DatabaseHealth } from '../../../infra/database/index.js';
+import { Public } from '../../../infra/http/index.js';
 import { ApiDoc } from '../../../infra/openapi/index.js';
 
 const liveResponse = z.object({ status: z.literal('ok') });
@@ -10,6 +11,8 @@ const readyResponse = z.object({
   checks: z.object({ database: z.enum(['up', 'down']) }),
 });
 
+// La usan la infraestructura y Compose: no exige token.
+@Public()
 @Controller('health')
 export class HealthController {
   constructor(private readonly database: DatabaseHealth) {}

@@ -17,11 +17,15 @@ import { configureApp, createAdapter } from '../../app.js';
 import { AppModule } from '../../app.module.js';
 import type { AppConfig } from '../config/index.js';
 import { DATABASE } from '../database/index.js';
+import { Public } from '../http/index.js';
 import { createLogger, PinoNestLogger } from '../logging/index.js';
+import { testAppConfig } from '../../testing/app-config.js';
 import { AuditService } from './audit.service.js';
 import { type AuditContext, recordAuditEvent } from './record.js';
 
 // Controlador de prueba: una mutación que audita con el contexto de la petición.
+// Sin token: el contexto de auditoría se prueba aquí; la autenticación, en modules/auth.
+@Public()
 @Controller('test-audit')
 class AuditProbeController {
   constructor(
@@ -161,14 +165,7 @@ describe('auditoría contra PostgreSQL real (ADR-021)', () => {
     let app: NestFastifyApplication;
 
     beforeAll(async () => {
-      const config: AppConfig = {
-        nodeEnv: 'test',
-        isProduction: false,
-        host: '127.0.0.1',
-        port: 0,
-        logLevel: 'silent',
-        databaseUrl: tdb.url('app_rw'),
-      };
+      const config: AppConfig = testAppConfig({ databaseUrl: tdb.url('app_rw') });
       const logger = createLogger(config);
       const moduleRef = await Test.createTestingModule({
         imports: [AppModule.forRoot(config, logger), AuditProbeModule],

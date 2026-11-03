@@ -23,6 +23,18 @@ export class ValidationError extends HttpException {
   }
 }
 
+// Error con un mensaje pensado para el cliente (ej. el del login rechazado). El filtro lo envía tal
+// cual; el resto de los 4xx usan el mensaje genérico de su estado.
+export class PublicHttpError extends HttpException {
+  constructor(
+    status: number,
+    readonly code: string,
+    readonly publicMessage: string,
+  ) {
+    super(publicMessage, status);
+  }
+}
+
 const CODE_BY_STATUS: Record<number, string> = {
   400: 'BAD_REQUEST',
   401: 'UNAUTHORIZED',
