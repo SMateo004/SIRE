@@ -190,20 +190,16 @@ describe('autenticación (ADR-005)', () => {
   });
 
   describe('no enumeración de usuarios', () => {
-    it('inexistente, contraseña incorrecta, desactivada y bloqueada: mismo código y mismo cuerpo', async () => {
+    // Ya no hay cuentas bloqueadas (ADR-023): la espera, que tampoco revela si la cuenta existe, se
+    // prueba en "una cuenta inexistente recibe la misma espera".
+    it('inexistente, contraseña incorrecta y desactivada: mismo código y mismo cuerpo', async () => {
       const wrong = await createSeller();
       const disabled = await createSeller('DISABLED');
-      const locked = await createSeller();
-      await q("update app_user set locked_until = now() + interval '10 minutes' where id = $1", [
-        locked.id,
-      ]);
 
       const cases = [
         { username: 'no-existe', password: PASSWORD },
         { username: wrong.username, password: 'otra-clave' },
         { username: disabled.username, password: PASSWORD },
-        // Bloqueada, aunque la contraseña sea correcta.
-        { username: locked.username, password: PASSWORD },
       ];
       const bodies = [];
       for (const body of cases) {
@@ -352,11 +348,11 @@ describe('autenticación (ADR-005)', () => {
       } finally {
         verify.mockRestore();
       }
-      const [admin] = await q<{ locked_until: Date | null; failed_login_count: number }>(
-        "select locked_until, failed_login_count from app_user where username = 'admin'",
+      const [admin] = await q<{ failed_login_count: number }>(
+        "select failed_login_count from app_user where username = 'admin'",
       );
       // Sin bloqueo duro, tampoco para ADMIN: solo espera.
-      expect(admin).toEqual({ locked_until: null, failed_login_count: 5 });
+      expect(admin).toEqual({ failed_login_count: 5 });
       expectThrottled(await login({ username: 'admin', password: PASSWORD }, nextIp()), 1);
       await ageAttempts('admin', 1.1);
       expect((await login({ username: 'admin', password: PASSWORD }, nextIp())).statusCode).toBe(
@@ -384,7 +380,7 @@ describe('autenticación (ADR-005)', () => {
         await login({ username: user.username, password: 'mala' }, nextIp());
       expectThrottled(await login({ username: user.username, password: PASSWORD }, nextIp()), 1);
       await expect(unlockUser(conn.db, { username: user.username })).resolves.toMatchObject({
-        wasLocked: false,
+        previousFailures: 5,
       });
       const [unlockEvent] = await q<{ request_id: string; actor_user_id: string | null }>(
         "select request_id, actor_user_id from audit_event where action = 'auth.unlocked' and entity_id = $1",

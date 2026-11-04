@@ -36,6 +36,13 @@
       "when": 1793665252349,
       "tag": "0004_organization_slug",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1793796330154,
+      "tag": "0005_drop_app_user_locked_until",
+      "breakpoints": true
     }
   ]
 }

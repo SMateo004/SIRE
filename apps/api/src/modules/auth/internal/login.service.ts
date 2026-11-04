@@ -23,7 +23,6 @@ export const LOGIN_ATTEMPT_REASONS = {
   badCredentials: 'BAD_CREDENTIALS',
   unknownUser: 'UNKNOWN_USER',
   disabled: 'DISABLED',
-  locked: 'LOCKED',
   throttled: 'THROTTLED',
   unlocked: 'UNLOCKED',
 } as const;
@@ -126,7 +125,6 @@ export class LoginService implements OnModuleInit {
             id: appUser.id,
             passwordHash: appUser.passwordHash,
             status: appUser.status,
-            lockedUntil: appUser.lockedUntil,
           })
           .from(appUser)
           .where(
@@ -140,17 +138,13 @@ export class LoginService implements OnModuleInit {
       user?.passwordHash ?? this.dummyHash,
       input.password,
     );
-    // locked_until ya no lo pone el login (ADR-023); se respeta si alguien lo fija a mano.
-    const locked = user?.lockedUntil != null && user.lockedUntil.getTime() > Date.now();
     const reason = !user
       ? LOGIN_ATTEMPT_REASONS.unknownUser
       : user.status === 'DISABLED'
         ? LOGIN_ATTEMPT_REASONS.disabled
-        : locked
-          ? LOGIN_ATTEMPT_REASONS.locked
-          : passwordOk
-            ? LOGIN_ATTEMPT_REASONS.success
-            : LOGIN_ATTEMPT_REASONS.badCredentials;
+        : passwordOk
+          ? LOGIN_ATTEMPT_REASONS.success
+          : LOGIN_ATTEMPT_REASONS.badCredentials;
 
     // 3. Cierre del intento reservado.
     if (reason !== LOGIN_ATTEMPT_REASONS.success || !user || !organizationId) {

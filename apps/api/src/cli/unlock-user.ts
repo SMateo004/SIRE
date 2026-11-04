@@ -21,9 +21,7 @@ try {
   try {
     const result = await unlockUser(db, { username: values.username, organization: values.org });
     console.log(
-      result.wasLocked
-        ? `Cuenta "${values.username}" desbloqueada; el contador de intentos quedó en cero.`
-        : `La cuenta "${values.username}" no estaba bloqueada; el contador de intentos quedó en cero.`,
+      `Cuenta "${values.username}": ${result.previousFailures} intentos fallidos desde el último acierto; el contador quedó en cero y la espera se reinició.`,
     );
   } finally {
     await pool.end();

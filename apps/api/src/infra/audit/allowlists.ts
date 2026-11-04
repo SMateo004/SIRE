@@ -26,7 +26,7 @@ export function defineAuditAllowlists<const T extends Record<string, readonly st
 }
 
 export const AUDIT_ALLOWLISTS = defineAuditAllowlists({
-  app_user: ['username', 'fullName', 'status', 'roles', 'lockedUntil', 'failedLoginCount'],
+  app_user: ['username', 'fullName', 'status', 'roles', 'failedLoginCount'],
   role: ['name', 'description', 'scope', 'systemKey', 'permissions'],
   user_role_assignment: ['userId', 'roleId', 'branchId'],
   user_mfa: ['confirmedAt'],
