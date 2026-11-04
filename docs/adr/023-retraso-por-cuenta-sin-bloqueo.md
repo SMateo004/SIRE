@@ -18,7 +18,7 @@ Al revisarlo aparecieron tres problemas:
 
 ## Decisión
 
-1. **Sin bloqueo duro.** Ninguna cuenta se bloquea por fallos, tampoco las que no son ADMIN. El login deja de escribir `locked_until`, aunque todavía lo respeta si alguien lo fija a mano.
+1. **Sin bloqueo duro.** Ninguna cuenta se bloquea por fallos, tampoco las que no son ADMIN. La columna `app_user.locked_until` se elimina (migración 0005): nadie la escribía. `user_pin.locked_until` sigue, porque es el bloqueo del PIN de ADR-018.
 2. **Tres contadores**, todos con fallos en una ventana de 15 minutos y solo los posteriores al último acierto (o al desbloqueo):
 
    | Contador | Desde | Retraso | Tope |
@@ -29,7 +29,8 @@ Al revisarlo aparecieron tres problemas:
 
    Todos los valores son [SUPUESTO] y se ajustan por organización en `auth_policy`. Con el tope, una cuenta acepta como mucho un intento por minuto desde IP desconocidas, es decir, 60 por hora; el bloqueo de ADR-005 dejaba unos 40.
    - **IP conocida.** Es una IP desde la que esa cuenta inició sesión con éxito en los últimos **30 días** (`knownIpDays` en `auth_policy`). Desde una IP conocida **no se aplica el retraso por cuenta**, solo el del par cuenta + IP y el de la IP. Los fallos desde IP conocidas no suman al contador por cuenta. Así un atacante, desde otras IP, no puede dejar esperando al dueño en su PC de siempre.
-   - Esto exige conservar `login_attempt` al menos `knownIpDays` días.
+   - **Retención de `login_attempt`: 90 días.** La "IP conocida" depende de ella: si se purga antes de `knownIpDays`, el dueño pierde su IP conocida y vuelve a esperar como cualquiera durante un ataque. `knownIpDays` nunca debe superar la retención. La purga automática todavía no existe: hasta que llegue (con los backups, 0B.10), no se borra nada.
+   - **En 0B.8, "conocido" se ata al token de estación** de ADR-018: una PC registrada es conocida para las cuentas que pueden usarla, sin depender de la IP. No se agrega una cookie nueva; se reutiliza ese token, que ya es `HttpOnly` y se guarda solo como hash.
 3. **"No antes de", sin dormir.** Cada contador da una hora: su último fallo más el retraso que le corresponde. Un intento que llega antes de la más tardía de las tres **se rechaza al instante sin verificar la contraseña**: responde 429 `LOGIN_THROTTLED` con `Retry-After` en segundos. El servidor nunca duerme.
 4. **Reserva atómica del turno.** En una transacción corta, con `pg_advisory_xact_lock` por organización + nombre de usuario, se cuentan los fallos, se decide y se registra el intento como `PENDING` **antes** de verificar. Los intentos en paralelo ven ese `PENDING` como fallo. Por eso, en una ráfaga contra una cuenta, solo pasan a verificar los intentos que caben bajo el umbral y el resto recibe 429. Después se verifica, fuera de la transacción, y el intento se cierra con su resultado.
    - La clave del lock se arma **en SQL con el mismo `lower()`** que usan los contadores y la búsqueda. Si se normalizara en JavaScript, algunos caracteres Unicode darían otra clave, y dos variantes del mismo usuario tomarían locks distintos sobre el mismo contador.

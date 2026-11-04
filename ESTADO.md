@@ -116,8 +116,8 @@ Repositorio `SMateo004/SIRE` (privado). 0A fusionada en `main` (PR #4 y PR #6). 
 | 0B.0 ADR 005, 006, 020 y 021 | Fusionado en `main` (PR #8, `890090a`) | Revisión manual; aceptados |
 | 0B.1 Migración 0003 (roles por alcance, `user_role_assignment`, `workstation`, 49 permisos), `create-admin` y seed | Fusionado en `main` (PR #8) | 42 unitarios y 45 de integración en local; CI verde |
 | 0B.2 `AuditService`, lista permitida y catálogo de acciones | Fusionado en `main` (PR #8) | 53 unitarios y 49 de integración en local; CI verde |
-| 0B.3 Login, JWT ES256, refresh rotativo, sesiones, retraso progresivo, rate limit, `unlock-user` | PR #12 abierto (rama `fase-0/0b-3`), sin fusionar | 72 unitarios y 29 + 47 de integración en local |
-| 0B.3b Retraso "no antes de" por cuenta (también ADMIN), sin bloqueo duro y con contadores por organización (ADR-023) | **Sin commit** (en revisión, rama `fase-0/0b-3b`) | Ver el diff de 0B.3b |
+| 0B.3 Login, JWT ES256, refresh rotativo, sesiones, retraso progresivo, rate limit, `unlock-user` | Fusionado en `main` (PR #12, `4ce5796`) | CI verde |
+| 0B.3b Retraso "no antes de" por cuenta (también ADMIN), IP conocidas, sin bloqueo duro (`locked_until` eliminado) y contadores por organización (ADR-023) | PR #15 en borrador | CI de GitHub verde, con integración |
 | 0B.4–0B.11 | No iniciado | — |
 
 ### Plan vigente de la Fase 0B (aprobado el 30/10/2026; ajustes del 02/11/2026)
@@ -145,6 +145,8 @@ Conocido y no resuelto: los commits 0A.1–0A.3 no pasan lint en una copia limpi
 
 ## Notas de despliegue (desde 0B.3)
 
+> **Ningún entorno alcanzable desde internet antes de 0B.5.** Hasta que exista el 2FA de ADMIN (0B.5), una contraseña de administrador adivinada o robada da acceso al enrolamiento de su 2FA (R-02). Hasta entonces el sistema corre solo en desarrollo local o en redes cerradas, sin puertos abiertos a internet.
+
 Requisitos de la API para cualquier entorno que no sea un desarrollo local. La configuración se valida al arrancar: si falta algo, la API no arranca y dice qué variable falta, sin mostrar valores.
 
 | Variable | Desarrollo local (Compose) | Staging / producción |
@@ -156,6 +158,7 @@ Requisitos de la API para cualquier entorno que no sea un desarrollo local. La c
 | `TRUST_PROXY` | `172.30.0.10`, la IP fija de Caddy en la red de Compose | **La IP exacta del proxy de ese entorno.** Nunca `true` ni rangos. `false` solo si la API se expone directo. Con un valor equivocado, todas las peticiones comparten la IP del proxy: el retraso por IP y el rate limit afectarían a todos a la vez. |
 
 Además, en cada entorno:
+- **Retención de `login_attempt`: 90 días**, nunca menos que `knownIpDays` (30): la "IP conocida" de ADR-023 depende de ella. La purga automática llega con los backups (0B.10); hasta entonces no se borra nada.
 - La API no debe ser alcanzable sin pasar por el proxy. Aunque lo fuera, una petición directa conserva su IP real, porque solo cuenta el `X-Forwarded-For` del proxy de confianza.
 - Primera vez con la red nueva de Compose (subred `172.30.0.0/24`): `docker compose down` (sin `-v`) antes de `up`.
 - Después de migrar una base existente a 0003: volver a correr `pnpm db:seed -- --yes-dev-seed` en desarrollo, o `create-admin` en una instalación nueva (`user_branch_role` no se migró).

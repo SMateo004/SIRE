@@ -23,7 +23,8 @@ Formato de cada riesgo: amenaza, impacto, controles actuales (con su test), ries
   1. **IP nueva del dueño.** Si el vendedor entra desde una IP sin login exitoso en 30 días (otra PC, otra red, o la IP pública de la sucursal cambió), durante un ataque espera como cualquiera: hasta 60 s por intento.
   2. **Primer login de una cuenta nueva.** No tiene IP conocida: mientras alguien ataca esa cuenta, su primer ingreso espera.
   3. **Atacante en la misma IP que el dueño** (la misma red de la sucursal): desde una IP conocida solo rige el par cuenta + IP (desde el 3.er fallo, con tope de 30 s). Ese atacante prueba contraseñas algo más rápido que desde fuera, y además sus fallos no hacen esperar al dueño desde esa IP.
-  - Todos dependen de que `login_attempt` se conserve al menos 30 días.
+  - Todos dependen de la **retención de `login_attempt` (90 días)**: purgar antes de 30 días borraría las IP conocidas.
+  - En 0B.8 "conocido" pasa a ser el token de estación (ADR-018), no la IP: eso reduce el hueco 3 en las sucursales.
 - **Qué falta (propuestas pendientes; cada una es una decisión del dueño o del equipo):**
   1. Desbloqueo y reinicio del contador desde la API por el admin (`usuario.gestionar`), en 0B.6, y una alerta visible cuando varias cuentas acumulan fallos en pocos minutos.
   2. Que el login de empleados solo se acepte desde las redes de las sucursales o desde estaciones registradas (ADR-018), y el resto exija algo más. Depende de E-24 y de cómo se conecten las sucursales.
