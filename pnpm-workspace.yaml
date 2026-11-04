@@ -7,6 +7,33 @@ allowBuilds:
   protobufjs: false
   ssh2: false
   unrs-resolver: true
+# Regla de 14 días como política de pnpm (no a mano): al resolver, pnpm elige versiones publicadas
+# hace al menos 14 días, y con --frozen-lockfile (CI) rechaza un lockfile que traiga una más nueva.
+# Para un parche de seguridad urgente, agregarlo a minimumReleaseAgeExclude con su motivo.
+minimumReleaseAge: 20160 # minutos = 14 días
+# Versiones exactas que ya estaban en el lockfile al activar la política (entraron en 0A con
+# menos de 14 días). Cada una deja de hacer falta en la fecha indicada; quitar entonces.
+minimumReleaseAgeExclude:
+  - '@fastify/forwarded@3.1.2' # 21/10 → 04/11/2026
+  - rolldown@1.2.15 # 21/10 → 04/11/2026
+  - '@rolldown/binding-android-arm-eabi@1.2.15' # 21/10 → 04/11/2026
+  - '@rolldown/binding-android-arm64@1.2.15' # 21/10 → 04/11/2026
+  - '@rolldown/binding-darwin-arm64@1.2.15' # 21/10 → 04/11/2026
+  - '@rolldown/binding-darwin-x64@1.2.15' # 21/10 → 04/11/2026
+  - '@rolldown/binding-freebsd-x64@1.2.15' # 21/10 → 04/11/2026
+  - '@rolldown/binding-linux-arm-gnueabihf@1.2.15' # 21/10 → 04/11/2026
+  - '@rolldown/binding-linux-arm64-gnu@1.2.15' # 21/10 → 04/11/2026
+  - '@rolldown/binding-linux-arm64-musl@1.2.15' # 21/10 → 04/11/2026
+  - '@rolldown/binding-linux-ppc64-gnu@1.2.15' # 21/10 → 04/11/2026
+  - '@rolldown/binding-linux-s390x-gnu@1.2.15' # 21/10 → 04/11/2026
+  - '@rolldown/binding-linux-x64-gnu@1.2.15' # 21/10 → 04/11/2026
+  - '@rolldown/binding-linux-x64-musl@1.2.15' # 21/10 → 04/11/2026
+  - '@rolldown/binding-openharmony-arm64@1.2.15' # 21/10 → 04/11/2026
+  - '@rolldown/binding-win32-arm64-msvc@1.2.15' # 21/10 → 04/11/2026
+  - '@rolldown/binding-win32-x64-msvc@1.2.15' # 21/10 → 04/11/2026
+  - napi-postinstall@0.3.7 # 22/10 → 05/11/2026
+  - ignore@7.0.14 # 23/10 → 06/11/2026
+  - fast-json-stringify@7.2.0 # 24/10 → 07/11/2026
 # Parches de seguridad sobre dependencias transitivas (ver osv-scanner.toml para lo que se acepta temporalmente).
 overrides:
   # GHSA-8r5x-fm3f-whwj, GHSA-p8wg-vrv2-v86f, GHSA-xw65-4hp5-5hc7 (críticas); llega por eslint-plugin-boundaries.
