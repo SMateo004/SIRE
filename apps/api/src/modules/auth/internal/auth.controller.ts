@@ -13,16 +13,16 @@ import {
 } from '@nestjs/common';
 import { RouteConfig } from '@nestjs/platform-fastify';
 import { type Database } from '@sisrep/db';
-import { TOKEN_SCOPES } from '@sisrep/shared';
+import { LOGIN_THROTTLED_MESSAGE, TOKEN_SCOPES } from '@sisrep/shared';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { z } from 'zod';
 import { APP_CONFIG, type AppConfig } from '../../../infra/config/index.js';
 import { DATABASE } from '../../../infra/database/index.js';
-import { AllowScopes, Public, ZodPipe } from '../../../infra/http/index.js';
+import { AllowScopes, Public, PublicHttpError, ZodPipe } from '../../../infra/http/index.js';
 import { ApiDoc } from '../../../infra/openapi/index.js';
 import { accessibleBranchIds } from './account-state.js';
 import type { RequestAuth } from './auth.guard.js';
-import { LoginService } from './login.service.js';
+import { LoginService, LoginThrottledError } from './login.service.js';
 import { REFRESH_COOKIE, REFRESH_COOKIE_PATH } from './refresh-token.js';
 import {
   activeBranchBody,
@@ -74,7 +74,10 @@ export class AuthController {
         schema: tokenResponse,
       },
       401: { description: 'Credenciales rechazadas (mismo mensaje para cualquier motivo)' },
-      429: { description: 'Demasiadas solicitudes desde esta IP' },
+      429: {
+        description:
+          'Demasiados intentos (LOGIN_THROTTLED, con Retry-After) o demasiadas solicitudes desde esta IP',
+      },
     },
   })
   async login(
@@ -84,8 +87,14 @@ export class AuthController {
   ): Promise<TokenResponse> {
     // Un navegador manda Origin: si viene, tiene que ser de la web propia.
     this.assertOrigin(request, { required: false });
-    const tokens = await this.logins.login(body, clientMeta(request));
-    return this.respondWithTokens(reply, tokens);
+    try {
+      return this.respondWithTokens(reply, await this.logins.login(body, clientMeta(request)));
+    } catch (error) {
+      if (!(error instanceof LoginThrottledError)) throw error;
+      // ADR-023: intento antes de su hora "no antes de"; no se verificó la contraseña.
+      void reply.header('retry-after', String(error.retryAfterSeconds));
+      throw new PublicHttpError(429, 'LOGIN_THROTTLED', LOGIN_THROTTLED_MESSAGE);
+    }
   }
 
   @Post('refresh')
