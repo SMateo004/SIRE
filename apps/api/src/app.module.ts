@@ -5,6 +5,7 @@ import { type AppConfig, ConfigModule } from './infra/config/index.js';
 import { DatabaseModule } from './infra/database/index.js';
 import { LoggingModule } from './infra/logging/index.js';
 import { OpenApiModule } from './infra/openapi/index.js';
+import { AuthModule } from './modules/auth/index.js';
 import { HealthModule } from './modules/health/index.js';
 
 @Module({})
@@ -18,6 +19,7 @@ export class AppModule {
         DatabaseModule,
         AuditModule,
         OpenApiModule.forRoot({ expose: !config.isProduction }),
+        AuthModule,
         HealthModule,
       ],
     };

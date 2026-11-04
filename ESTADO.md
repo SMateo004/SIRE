@@ -87,7 +87,7 @@ El stack (TypeScript, NestJS, PostgreSQL, React) es una propuesta técnica, no u
 | Diseño | Pantallas del mostrador y formato del comprobante interno | Dueño y vendedores |
 | Diseño | Matriz concreta de permisos por rol | Dueño |
 | Diseño | ADR 003 y 008–013 (005, 006 y 014–021 ya están aceptados) | Claude Code |
-| Código | Los HITOS 2 a 7 (HITO 2 en curso: 0B.1 en revisión) | Claude Code |
+| Código | Los HITOS 2 a 7 (HITO 2 en curso: 0B.3 en revisión) | Claude Code |
 
 ## Preguntas abiertas
 
@@ -113,11 +113,62 @@ Repositorio `SMateo004/SIRE` (privado). 0A fusionada en `main` (PR #4 y PR #6). 
 | 0A.3 Migraciones base (17 tablas), `db:migrate`, `db:reset` | Commit `7eb23a7` | 19 tests de integración + Compose desde cero |
 | 0A.4 Base de la API (config, logs, errores, `/health/ready`, OpenAPI) | Commits `96b41cc`, `985062d`, `a306d29`, `f3fe9df` | 26 unitarios y 21 de integración; cada commit en un worktree limpio; sin `DATABASE_URL` no arranca; Compose desde cero con `/health/ready` 200 por el proxy; `pnpm dev` recarga |
 | 0A.5 Seed de desarrollo, `create-admin` y hash argon2id (ADR-019) | Fusionado en `main` (PR #6, `faaa178`) | 32 unitarios y 33 de integración en local; los 8 escenarios de `db:seed` y `create-admin` probados contra la base de Compose; CI verde |
-| 0B.0 ADR 005, 006, 020 y 021 | Commit `ca4cb49` en `fase-0/0b` | Revisión manual; aceptados |
-| 0B.1 Migración 0003 (roles por alcance, `user_role_assignment`, `workstation`, 49 permisos), `create-admin` y seed | **Sin commit** (en revisión) | 42 unitarios y 45 de integración en local (28 de `db`, 17 de `api`) |
-| 0B.2–0B.11 | No iniciado | — |
+| 0B.0 ADR 005, 006, 020 y 021 | Fusionado en `main` (PR #8, `890090a`) | Revisión manual; aceptados |
+| 0B.1 Migración 0003 (roles por alcance, `user_role_assignment`, `workstation`, 49 permisos), `create-admin` y seed | Fusionado en `main` (PR #8) | 42 unitarios y 45 de integración en local; CI verde |
+| 0B.2 `AuditService`, lista permitida y catálogo de acciones | Fusionado en `main` (PR #8) | 53 unitarios y 49 de integración en local; CI verde |
+| 0B.3 Login, JWT ES256, refresh rotativo, sesiones, retraso progresivo, rate limit, `unlock-user` | **Sin commit** (en revisión, rama `fase-0/0b-3`) | Ver el diff de 0B.3 |
+| 0B.4–0B.11 | No iniciado | — |
 
-Conocido y no resuelto: los commits 0A.1–0A.3 no pasan lint en una copia limpia (falta `dist/`), y las imágenes Docker instalan dependencias de desarrollo.
+### Plan vigente de la Fase 0B (aprobado el 30/10/2026; ajustes del 02/11/2026)
+
+Reemplaza la numeración de `docs/arranque.md` §3. Un PR cada 2 o 3 pasos; 0B.3 va en su propio PR.
+
+| Paso | Contenido |
+|---|---|
+| 0B.0 | ADR 005, 006, 020 y 021 |
+| 0B.1 | Roles por alcance, `user_role_assignment`, `workstation`, catálogo de 49 permisos |
+| 0B.2 | `AuditService` en la misma transacción, lista permitida y catálogo de acciones |
+| 0B.3 | Login, JWT, refresh rotativo, sesiones, retraso progresivo, rate limit de ráfagas, `unlock-user` |
+| 0B.4 | Alcance `password_change`, cambio de contraseña y reset por el admin |
+| 0B.5 | 2FA TOTP (enrolar, verificar, códigos de recuperación, `reset-mfa`) |
+| 0B.6 | Guard RBAC, permisos por sucursal y organización, 404 entre sucursales, usuarios y roles, `GET /audit-events` |
+| 0B.7 | Filtrado de campos sensibles en los serializadores |
+| 0B.8 | Estaciones y PIN |
+| 0B.9 | Cabeceras (CSP, HSTS), CORS, rate limit global, `FSTWRN004`; **build Docker multietapa con solo dependencias de producción y usuario no root** |
+| 0B.10 | Backups cifrados y restauración probada |
+| 0B.11 | Modelo de amenazas STRIDE v0 |
+
+Fuera de 0B: la subida de NestJS a 12.2.0 con el retiro de la excepción de fastify, en un PR propio desde el 02/11/2026; idempotencia (ADR-008), en los HITOS 5/6.
+
+Conocido y no resuelto: los commits 0A.1–0A.3 no pasan lint en una copia limpia (falta `dist/`), y las imágenes Docker instalan dependencias de desarrollo (se corrige en 0B.9).
+
+## Notas de despliegue (desde 0B.3)
+
+Requisitos de la API para cualquier entorno que no sea un desarrollo local. La configuración se valida al arrancar: si falta algo, la API no arranca y dice qué variable falta, sin mostrar valores.
+
+| Variable | Desarrollo local (Compose) | Staging / producción |
+|---|---|---|
+| `NODE_ENV` | `development` (lo fija `docker-compose.yml`) | **`production`, obligatoria.** Sin `NODE_ENV`, o con un valor distinto de `development`/`test`, no hay llave efímera. |
+| `JWT_PRIVATE_KEY` + `JWT_KEY_ID` | Opcionales: sin ellas, llave efímera (los tokens no sobreviven a un reinicio) | **Obligatorias.** Se generan con `pnpm --filter @sisrep/api gen:jwt-key`; nunca en el repositorio. |
+| `JWT_PREVIOUS_PUBLIC_KEY` + `JWT_PREVIOUS_KEY_ID` | — | Solo durante una rotación de llaves (al menos 10 minutos, la vida del access token). |
+| `AUTH_ALLOWED_ORIGINS` | `http://localhost:8080` | **Obligatoria en producción:** el origen exacto de la web (`https://…`, sin barra final). |
+| `TRUST_PROXY` | `172.30.0.10`, la IP fija de Caddy en la red de Compose | **La IP exacta del proxy de ese entorno.** Nunca `true` ni rangos. `false` solo si la API se expone directo. Con un valor equivocado, todas las peticiones comparten la IP del proxy: el retraso por IP y el rate limit afectarían a todos a la vez. |
+
+Además, en cada entorno:
+- La API no debe ser alcanzable sin pasar por el proxy. Aunque lo fuera, una petición directa conserva su IP real, porque solo cuenta el `X-Forwarded-For` del proxy de confianza.
+- Primera vez con la red nueva de Compose (subred `172.30.0.0/24`): `docker compose down` (sin `-v`) antes de `up`.
+- Después de migrar una base existente a 0003: volver a correr `pnpm db:seed -- --yes-dev-seed` en desarrollo, o `create-admin` en una instalación nueva (`user_branch_role` no se migró).
+
+## Recordatorios con fecha
+
+| Fecha | Qué hacer | Dónde |
+|---|---|---|
+| **06/11/2026** | `set-cookie-parser` 2.7.3 cumple 14 días: se puede quitar su override (`set-cookie-parser@2: 2.7.2`) | `pnpm-workspace.yaml` (PR de NestJS 12.2.0) |
+| 08/11/2026 | `ip-address` 10.7.5 cumple 14 días: se puede quitar su override | `pnpm-workspace.yaml` (0B.3) |
+| 10/11/2026 | Vence la excepción de fastify (GHSA-389g-gv7q-r4x8); el PR de NestJS 12.2.0 la retira antes | `osv-scanner.toml` |
+| **13/11/2026** | `@fastify/deepmerge` 3.2.4 y `set-cookie-parser` 3.2.2 cumplen 14 días: se pueden quitar sus overrides | `pnpm-workspace.yaml` (PR de NestJS 12.2.0) |
+| **30/11/2026** | Vencen las excepciones de glob (GHSA-3g3m-2fjr-6pw4) y minimatch (GHSA-g3hv-75wg-m249): actualizar si `archiver`, `eslint` y `typescript-eslint` ya aceptan las versiones corregidas, o justificar de nuevo | `osv-scanner.toml` |
+| 31/01/2027 | Vence la excepción de esbuild (GHSA-67mh-4wv8-2f99) | `osv-scanner.toml` |
 
 ## Hitos (`PLAN_DE_TRABAJO.md` §4)
 
@@ -125,7 +176,7 @@ Conocido y no resuelto: los commits 0A.1–0A.3 no pasan lint en una copia limpi
 | --- | --- | --- | --- |
 | 0 | Cerrar la Fase 0A | CI verde en GitHub; vulnerabilidades aprobadas o revertidas | Cerrado (2026-10-26): CI verde en el PR #4; las 2 vulnerabilidades aceptadas, aprobadas con sus vencimientos |
 | 1 | Documentos alineados con D-01…D-09 | Diff aprobado; commit solo con documentos | Cerrado (2026-10-26) |
-| 2 | Fase 0B: seguridad de base, estaciones y PIN | Sin costos para quien no tiene permiso; PIN bloquea tras 5 fallos; backup restaurado | En curso (0B.0 hecho; 0B.1 en revisión) |
+| 2 | Fase 0B: seguridad de base, estaciones y PIN | Sin costos para quien no tiene permiso; PIN bloquea tras 5 fallos; backup restaurado | En curso (0B.0–0B.2 en `main`; 0B.3 en revisión) |
 | 3 | Sistema de diseño y cascarón de la web | Ninguna animación en el flujo de venta medido | No iniciado |
 | 4 | Catálogo, importador y buscador | p95 < 300 ms con 50.000 productos | No iniciado |
 | 5 | Inventario, compras y costo real | Saldo = movimientos; prorrateo al centavo | No iniciado |

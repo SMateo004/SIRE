@@ -1,0 +1,251 @@
+import {
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  HttpCode,
+  Inject,
+  NotFoundException,
+  Post,
+  Req,
+  Res,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { RouteConfig } from '@nestjs/platform-fastify';
+import { type Database } from '@sisrep/db';
+import { TOKEN_SCOPES } from '@sisrep/shared';
+import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { z } from 'zod';
+import { APP_CONFIG, type AppConfig } from '../../../infra/config/index.js';
+import { DATABASE } from '../../../infra/database/index.js';
+import { AllowScopes, Public, ZodPipe } from '../../../infra/http/index.js';
+import { ApiDoc } from '../../../infra/openapi/index.js';
+import { accessibleBranchIds } from './account-state.js';
+import type { RequestAuth } from './auth.guard.js';
+import { LoginService } from './login.service.js';
+import { REFRESH_COOKIE, REFRESH_COOKIE_PATH } from './refresh-token.js';
+import {
+  activeBranchBody,
+  type LoginBody,
+  loginBody,
+  meResponse,
+  sessionsResponse,
+  tokenResponse,
+} from './schemas.js';
+import { type IssuedTokens, RefreshRejectedError, SessionService } from './session.service.js';
+
+// Ráfagas en /auth/* por IP (SEC-07), aparte del retraso progresivo del login. [SUPUESTO]: 20 en
+// 10 s alcanza para que todos los vendedores de una sucursal entren a la vez detrás de una IP.
+export const AUTH_BURST_LIMIT = { max: 20, timeWindow: 10_000 };
+const rateLimited = RouteConfig({ rateLimit: AUTH_BURST_LIMIT });
+
+type TokenResponse = z.infer<typeof tokenResponse>;
+
+function clientMeta(request: FastifyRequest) {
+  return { ip: request.ip || null, userAgent: request.headers['user-agent'] ?? null };
+}
+
+function authOf(request: FastifyRequest): RequestAuth {
+  // El guard global lo completa antes de cualquier ruta no pública.
+  if (!request.auth) throw new UnauthorizedException();
+  return request.auth;
+}
+
+@Controller('auth')
+export class AuthController {
+  constructor(
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
+    @Inject(DATABASE) private readonly db: Database,
+    private readonly logins: LoginService,
+    private readonly sessions: SessionService,
+  ) {}
+
+  @Post('login')
+  @Public()
+  @rateLimited
+  @HttpCode(200)
+  @ApiDoc({
+    summary: 'Inicia sesión con usuario y contraseña',
+    tags: ['auth'],
+    body: loginBody,
+    responses: {
+      200: {
+        description: 'Sesión creada; el refresh viaja en una cookie HttpOnly',
+        schema: tokenResponse,
+      },
+      401: { description: 'Credenciales rechazadas (mismo mensaje para cualquier motivo)' },
+      429: { description: 'Demasiadas solicitudes desde esta IP' },
+    },
+  })
+  async login(
+    @Body(new ZodPipe(loginBody)) body: LoginBody,
+    @Req() request: FastifyRequest,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ): Promise<TokenResponse> {
+    // Un navegador manda Origin: si viene, tiene que ser de la web propia.
+    this.assertOrigin(request, { required: false });
+    const tokens = await this.logins.login(body, clientMeta(request));
+    return this.respondWithTokens(reply, tokens);
+  }
+
+  @Post('refresh')
+  @Public()
+  @rateLimited
+  @HttpCode(200)
+  @ApiDoc({
+    summary: 'Rota el refresh token (cookie) y emite un access token nuevo',
+    tags: ['auth'],
+    responses: {
+      200: { description: 'Tokens nuevos', schema: tokenResponse },
+      401: { description: 'Refresh inválido, vencido o reutilizado (la sesión se revoca)' },
+      403: { description: 'Origin no permitido' },
+    },
+  })
+  async refresh(
+    @Req() request: FastifyRequest,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ): Promise<TokenResponse> {
+    this.assertOrigin(request, { required: true });
+    const raw = request.cookies[REFRESH_COOKIE];
+    if (!raw) throw new UnauthorizedException();
+    try {
+      return this.respondWithTokens(reply, await this.sessions.refresh(raw));
+    } catch (error) {
+      if (!(error instanceof RefreshRejectedError)) throw error;
+      this.clearRefreshCookie(reply);
+      throw new UnauthorizedException();
+    }
+  }
+
+  @Post('logout')
+  @AllowScopes(...TOKEN_SCOPES)
+  @HttpCode(204)
+  @ApiDoc({
+    summary: 'Cierra la sesión actual',
+    tags: ['auth'],
+    responses: { 204: { description: 'Sesión cerrada' } },
+  })
+  async logout(
+    @Req() request: FastifyRequest,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ): Promise<void> {
+    await this.sessions.revoke(authOf(request).sessionId, 'LOGOUT');
+    this.clearRefreshCookie(reply);
+  }
+
+  @Post('logout-all')
+  @AllowScopes(...TOKEN_SCOPES)
+  @HttpCode(204)
+  @ApiDoc({
+    summary: 'Cierra todas las sesiones del usuario',
+    tags: ['auth'],
+    responses: { 204: { description: 'Sesiones cerradas' } },
+  })
+  async logoutAll(
+    @Req() request: FastifyRequest,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ): Promise<void> {
+    await this.sessions.revokeAll(authOf(request).account);
+    this.clearRefreshCookie(reply);
+  }
+
+  @Get('sessions')
+  @ApiDoc({
+    summary: 'Sesiones abiertas del usuario',
+    tags: ['auth'],
+    responses: { 200: { description: 'Sesiones', schema: sessionsResponse } },
+  })
+  async listSessions(@Req() request: FastifyRequest): Promise<z.infer<typeof sessionsResponse>> {
+    const auth = authOf(request);
+    const rows = await this.sessions.list(auth.account.id);
+    return {
+      sessions: rows.map((s) => ({
+        ...s,
+        current: s.id === auth.sessionId,
+        createdAt: s.createdAt.toISOString(),
+        lastSeenAt: s.lastSeenAt.toISOString(),
+      })),
+    };
+  }
+
+  @Get('me')
+  @AllowScopes(...TOKEN_SCOPES)
+  @ApiDoc({
+    summary: 'Usuario y sesión actuales',
+    tags: ['auth'],
+    responses: { 200: { description: 'Usuario y sesión', schema: meResponse } },
+  })
+  async me(@Req() request: FastifyRequest): Promise<z.infer<typeof meResponse>> {
+    const { account, sessionId, branchId, scope } = authOf(request);
+    return {
+      user: { id: account.id, username: account.username, status: account.status },
+      organizationId: account.organizationId,
+      sessionId,
+      activeBranchId: branchId,
+      accessibleBranchIds: await accessibleBranchIds(this.db, account),
+      scope,
+    };
+  }
+
+  @Post('active-branch')
+  @HttpCode(200)
+  @ApiDoc({
+    summary: 'Cambia la sucursal activa de la sesión',
+    tags: ['auth'],
+    body: activeBranchBody,
+    responses: {
+      200: { description: 'Access token nuevo con la sucursal elegida', schema: tokenResponse },
+      404: { description: 'Sucursal inexistente o sin acceso' },
+    },
+  })
+  async setActiveBranch(
+    @Body(new ZodPipe(activeBranchBody)) body: z.infer<typeof activeBranchBody>,
+    @Req() request: FastifyRequest,
+  ): Promise<TokenResponse> {
+    const { account, sessionId } = authOf(request);
+    // Sin acceso o inexistente: 404, para no revelar que existe (ADR-006 §4).
+    if (!(await accessibleBranchIds(this.db, account)).includes(body.branchId)) {
+      throw new NotFoundException();
+    }
+    await this.sessions.setActiveBranch(sessionId, body.branchId);
+    return this.body(await this.sessions.accessToken(account, sessionId, body.branchId));
+  }
+
+  private assertOrigin(request: FastifyRequest, { required }: { required: boolean }): void {
+    const origin = request.headers.origin;
+    if (origin === undefined && !required) return;
+    if (!origin || !this.config.auth.allowedOrigins.includes(origin)) {
+      throw new ForbiddenException();
+    }
+  }
+
+  private respondWithTokens(reply: FastifyReply, tokens: IssuedTokens): TokenResponse {
+    if (tokens.refreshToken) {
+      void reply.setCookie(REFRESH_COOKIE, tokens.refreshToken, {
+        httpOnly: true,
+        secure: true,
+        sameSite: 'strict',
+        path: REFRESH_COOKIE_PATH,
+      });
+    }
+    return this.body(tokens);
+  }
+
+  private clearRefreshCookie(reply: FastifyReply): void {
+    void reply.clearCookie(REFRESH_COOKIE, {
+      httpOnly: true,
+      secure: true,
+      sameSite: 'strict',
+      path: REFRESH_COOKIE_PATH,
+    });
+  }
+
+  private body(tokens: IssuedTokens): TokenResponse {
+    return {
+      accessToken: tokens.accessToken,
+      tokenType: 'Bearer',
+      expiresIn: tokens.expiresIn,
+      scope: tokens.scope,
+    };
+  }
+}

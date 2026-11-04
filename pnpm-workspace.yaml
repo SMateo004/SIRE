@@ -44,3 +44,6 @@ overrides:
   'set-cookie-parser@3': 3.1.4
   # 2.7.3 entró en 0A.5 (main) con menos de 14 días; los cumple el 06/11/2026. Hasta entonces, 2.7.2.
   'set-cookie-parser@2': 2.7.2
+  # Regla de 14 días: @fastify/rate-limit (^10.2.0) resolvía 10.7.5, publicada el 25/10/2026.
+  # Quitar desde el 08/11/2026.
+  ip-address: 10.7.4

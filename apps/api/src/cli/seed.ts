@@ -1,6 +1,6 @@
 import { createDatabase } from '@sisrep/db';
 import { parseArgs } from 'node:util';
-import { ConfigError, loadConfig } from '../infra/config/index.js';
+import { ConfigError, loadCliConfig } from '../infra/config/index.js';
 import {
   assertDevSeedAllowed,
   DEV_SEED,
@@ -29,7 +29,7 @@ try {
   // Antes de conectarse: un rechazo no toca la base.
   assertDevSeedAllowed(options);
 
-  const config = loadConfig(process.env);
+  const config = loadCliConfig(process.env);
   const { db, pool } = createDatabase(config.databaseUrl);
   try {
     const result = await seedDev(db, options);
