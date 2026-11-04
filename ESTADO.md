@@ -116,7 +116,8 @@ Repositorio `SMateo004/SIRE` (privado). 0A fusionada en `main` (PR #4 y PR #6). 
 | 0B.0 ADR 005, 006, 020 y 021 | Fusionado en `main` (PR #8, `890090a`) | Revisión manual; aceptados |
 | 0B.1 Migración 0003 (roles por alcance, `user_role_assignment`, `workstation`, 49 permisos), `create-admin` y seed | Fusionado en `main` (PR #8) | 42 unitarios y 45 de integración en local; CI verde |
 | 0B.2 `AuditService`, lista permitida y catálogo de acciones | Fusionado en `main` (PR #8) | 53 unitarios y 49 de integración en local; CI verde |
-| 0B.3 Login, JWT ES256, refresh rotativo, sesiones, retraso progresivo, rate limit, `unlock-user` | **Sin commit** (en revisión, rama `fase-0/0b-3`) | Ver el diff de 0B.3 |
+| 0B.3 Login, JWT ES256, refresh rotativo, sesiones, retraso progresivo, rate limit, `unlock-user` | PR #12 abierto (rama `fase-0/0b-3`), sin fusionar | 72 unitarios y 29 + 47 de integración en local |
+| 0B.3b Retraso "no antes de" por cuenta (también ADMIN), sin bloqueo duro y con contadores por organización (ADR-023) | **Sin commit** (en revisión, rama `fase-0/0b-3b`) | Ver el diff de 0B.3b |
 | 0B.4–0B.11 | No iniciado | — |
 
 ### Plan vigente de la Fase 0B (aprobado el 30/10/2026; ajustes del 02/11/2026)
@@ -165,7 +166,8 @@ Además, en cada entorno:
 |---|---|---|
 | **06/11/2026** | `set-cookie-parser` 2.7.3 cumple 14 días: se puede quitar su override (`set-cookie-parser@2: 2.7.2`) | `pnpm-workspace.yaml` (PR de NestJS 12.2.0) |
 | 08/11/2026 | `ip-address` 10.7.5 cumple 14 días: se puede quitar su override | `pnpm-workspace.yaml` (0B.3) |
-| 10/11/2026 | Vence la excepción de fastify (GHSA-389g-gv7q-r4x8); el PR de NestJS 12.2.0 la retira antes | `osv-scanner.toml` |
+| ~~10/11/2026~~ | ~~Vence la excepción de fastify (GHSA-389g-gv7q-r4x8)~~: retirada en el PR #10 (NestJS 12.2.0, fusionado el 03/11) | `osv-scanner.toml` |
+| 07/11/2026 | Quitar las exclusiones de `minimumReleaseAgeExclude` (rolldown 1.2.15 y otras cuatro: del 04/11 al 07/11) | `pnpm-workspace.yaml` (PR #13) |
 | **13/11/2026** | `@fastify/deepmerge` 3.2.4 y `set-cookie-parser` 3.2.2 cumplen 14 días: se pueden quitar sus overrides | `pnpm-workspace.yaml` (PR de NestJS 12.2.0) |
 | **30/11/2026** | Vencen las excepciones de glob (GHSA-3g3m-2fjr-6pw4) y minimatch (GHSA-g3hv-75wg-m249): actualizar si `archiver`, `eslint` y `typescript-eslint` ya aceptan las versiones corregidas, o justificar de nuevo | `osv-scanner.toml` |
 | 31/01/2027 | Vence la excepción de esbuild (GHSA-67mh-4wv8-2f99) | `osv-scanner.toml` |

@@ -8,7 +8,7 @@ Cada ADR ocupa una página y sigue esta estructura: **Contexto → Decisión →
 | 002 | [Stack y herramientas](002-stack.md) | Aceptado |
 | 003 | Stock por kardex | Pendiente (0B.6); debe respetar ADR-016 |
 | 004 | [Dinero, moneda y cantidades](004-dinero-y-moneda.md) | Aceptado; su sección "Margen" está reemplazada por ADR-015 |
-| 005 | [Autenticación y sesiones](005-autenticacion-y-sesiones.md) | Aceptado (0B.0) |
+| 005 | [Autenticación y sesiones](005-autenticacion-y-sesiones.md) | Aceptado (0B.0); §4 reemplazada por ADR-023 |
 | 006 | [Autorización (RBAC que deniega por defecto)](006-autorizacion.md) | Aceptado (0B.0) |
 | 007 | [Auditoría inmutable](007-auditoria-inmutable.md) | Aceptado |
 | 008 | Idempotencia e identificadores | Pendiente (HITO 5/6; fuera de 0B) |
@@ -25,3 +25,5 @@ Cada ADR ocupa una página y sigue esta estructura: **Contexto → Decisión →
 | 019 | [Hash de contraseñas y PIN con argon2id](019-hash-de-credenciales.md) | Aceptado (0A.5) |
 | 020 | [Segundo factor TOTP para administradores](020-2fa-totp-admin.md) | Aceptado (0B.0) |
 | 021 | [Eventos de auditoría y lista permitida de campos](021-eventos-de-auditoria.md) | Aceptado (0B.0); complementa ADR-007 |
+| 022 | [Margen de gracia en la rotación del refresh token](022-margen-de-gracia-del-refresh.md) | Propuesto; no implementado |
+| 023 | [Retraso "no antes de" por cuenta en lugar del bloqueo duro](023-retraso-por-cuenta-sin-bloqueo.md) | Propuesto (0B.3b); reemplaza ADR-005 §4 |
