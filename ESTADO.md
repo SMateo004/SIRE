@@ -136,7 +136,7 @@ Reemplaza la numeración de `docs/arranque.md` §3. Un PR cada 2 o 3 pasos; 0B.3
 | 0B.7 | Filtrado de campos sensibles en los serializadores |
 | 0B.8 | Estaciones y PIN |
 | 0B.9 | Cabeceras (CSP, HSTS), CORS, rate limit global, `FSTWRN004`; **build Docker multietapa con solo dependencias de producción y usuario no root**; **semáforos de verificación (contraseña y PIN en pools separados, suma ≤ `UV_THREADPOOL_SIZE`), R-03** |
-| 0B.10 | Backups cifrados y restauración probada |
+| 0B.10 | Backups cifrados y restauración probada; **purga de `login_attempt` y `mfa_attempt` a los 90 días** (R-04) |
 | 0B.11 | Modelo de amenazas STRIDE v0 |
 
 Fuera de 0B: la subida de NestJS a 12.2.0 con el retiro de la excepción de fastify, en un PR propio desde el 02/11/2026; idempotencia (ADR-008), en los HITOS 5/6.
@@ -168,6 +168,7 @@ Requisitos de la API para cualquier entorno que no sea un desarrollo local. La c
 Además, en cada entorno:
 - **Retención de `login_attempt`: 90 días**, nunca menos que `knownIpDays` (30): la "IP conocida" de ADR-023 depende de ella. La purga automática llega con los backups (0B.10); hasta entonces no se borra nada.
 - **Retención de `mfa_attempt` (R-04): la misma, 90 días**, con la misma purga de 0B.10.
+- **Requisito para el monitoreo del HITO 7 (R-04):** debe notificar a una persona cada línea del log de errores con el evento `auth.mfa_failures_accumulated`. La API la escribe con nivel `error` por cada fallo del 2FA desde el 10.º acumulado sin acierto, sin datos sensibles. Sin esa notificación, el riesgo residual de R-04 no baja a "bajo".
 - La API no debe ser alcanzable sin pasar por el proxy. Aunque lo fuera, una petición directa conserva su IP real, porque solo cuenta el `X-Forwarded-For` del proxy de confianza.
 - Primera vez con la red nueva de Compose (subred `172.30.0.0/24`): `docker compose down` (sin `-v`) antes de `up`.
 - Después de migrar una base existente a 0003: volver a correr `pnpm db:seed -- --yes-dev-seed` en desarrollo, o `create-admin` en una instalación nueva (`user_branch_role` no se migró).
