@@ -228,6 +228,17 @@ export class SessionService {
       .where(eq(authSession.id, sessionId));
   }
 
+  // Todas las sesiones vigentes de un usuario, dentro de una transacción ajena (cambio y reset de
+  // contraseña, ADR-024). Devuelve cuántas revocó.
+  async revokeAllInTx(tx: Transaction, userId: string, reason: string): Promise<number> {
+    const revoked = await tx
+      .update(authSession)
+      .set({ revokedAt: sql`now()`, revokedReason: reason })
+      .where(and(eq(authSession.userId, userId), isNull(authSession.revokedAt)))
+      .returning({ id: authSession.id });
+    return revoked.length;
+  }
+
   // Revocar la sesión invalida todos sus refresh (ya no pasan activeSession).
   private async revokeInTx(tx: Transaction, sessionId: string, reason: RevokeReason) {
     await tx
