@@ -34,6 +34,12 @@ export const DEFAULT_AUTH_POLICY = {
   // enrolamiento, el paso reciente y la regeneración de códigos.
   mfaDelayThreshold: 3,
   maxMfaDelaySeconds: 60,
+  // Tope escalonado (R-04): con 20 fallos acumulados sin 2FA correcto, 15 min entre intentos;
+  // con 50, 1 h. Los mismos reinicios que el contador.
+  mfaLongDelayFailures: 20,
+  mfaLongDelaySeconds: 15 * 60,
+  mfaLongestDelayFailures: 50,
+  mfaLongestDelaySeconds: 60 * 60,
   // Cada tantos fallos del 2FA sin reinicio se registra auth.mfa_suspicious_attempts.
   mfaAlertThreshold: 10,
   // Paso reciente (ADR-025 §2): minutos desde el último TOTP verificado en la sesión.
@@ -59,6 +65,10 @@ export const authPolicyOverrides = z
     alertThreshold: positive(1_000),
     mfaDelayThreshold: positive(20),
     maxMfaDelaySeconds: positive(600),
+    mfaLongDelayFailures: positive(1_000),
+    mfaLongDelaySeconds: positive(24 * 3600),
+    mfaLongestDelayFailures: positive(10_000),
+    mfaLongestDelaySeconds: positive(24 * 3600),
     mfaAlertThreshold: positive(1_000),
     stepUpMinutes: positive(60),
     temporaryPasswordHours: positive(720),
@@ -75,6 +85,14 @@ const CACHE_MS = 60_000;
 export function delaySecondsFor(failures: number, threshold: number, maxSeconds: number): number {
   if (failures < threshold) return 0;
   return Math.min(2 ** (failures - threshold), maxSeconds);
+}
+
+// Espera del 2FA (R-04) para una cantidad de fallos acumulados: exponencial hasta su tope, y luego
+// los dos escalones largos.
+export function mfaDelaySecondsFor(failures: number, policy: AuthPolicy): number {
+  if (failures >= policy.mfaLongestDelayFailures) return policy.mfaLongestDelaySeconds;
+  if (failures >= policy.mfaLongDelayFailures) return policy.mfaLongDelaySeconds;
+  return delaySecondsFor(failures, policy.mfaDelayThreshold, policy.maxMfaDelaySeconds);
 }
 
 @Injectable()
