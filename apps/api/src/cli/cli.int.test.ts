@@ -186,6 +186,15 @@ describe('seed de desarrollo y create-admin', () => {
         "select status, password_hash from app_user where username = 'dueno'",
       );
       expect(rows[0]!.status).toBe('PENDING_PASSWORD_CHANGE');
+      // ADR-024 §3: la temporal de create-admin vence a las 72 h, como la del reset.
+      const [expiry] = (
+        await conn.pool.query<{ hours: string }>(
+          "select extract(epoch from password_expires_at - now()) / 3600 as hours from app_user where username = 'dueno'",
+        )
+      ).rows;
+      expect(Number(expiry!.hours)).toBeGreaterThan(71.9);
+      expect(Number(expiry!.hours)).toBeLessThanOrEqual(72);
+      expect(result.expiresAt.getTime()).toBeGreaterThan(Date.now() + 71.9 * 3_600_000);
       expect(rows[0]!.password_hash).toMatch(/^\$argon2id\$/);
       await expect(hasher.verify(rows[0]!.password_hash, result.temporaryPassword)).resolves.toBe(
         true,

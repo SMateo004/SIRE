@@ -37,6 +37,7 @@ try {
         `  Usuario: ${values.username}`,
         `  Sucursales: ${result.branchCodes.join(', ')}`,
         `  Contraseña temporal (se muestra una sola vez): ${result.temporaryPassword}`,
+        `  Vence: ${result.expiresAt.toISOString()}`,
         'Debe cambiarla en el primer ingreso. Guárdala ahora; no queda registrada en ningún lado.',
       ].join('\n'),
     );
