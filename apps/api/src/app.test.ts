@@ -9,7 +9,7 @@ import { configureApp, createAdapter, createApp } from './app.js';
 import { AppModule } from './app.module.js';
 import type { AppConfig } from './infra/config/index.js';
 import { Public, ZodPipe } from './infra/http/index.js';
-import { generateKeyPairSync } from 'node:crypto';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { createLogger, PinoNestLogger } from './infra/logging/index.js';
 import { testAppConfig } from './testing/app-config.js';
 
@@ -180,6 +180,11 @@ describe('aplicación HTTP en producción', () => {
         nodeEnv: 'production',
         isProduction: true,
         auth: { ...config.auth, signingKey, allowEphemeralKey: false },
+        // Y las llaves del 2FA (ADR-020 §3, ADR-025 §1).
+        mfa: {
+          encryption: { current: { id: 'e-test', key: randomBytes(32) } },
+          recoveryHmac: { current: { id: 'h-test', key: randomBytes(32) } },
+        },
       },
       createLogger({ logLevel: 'silent' }),
     );
