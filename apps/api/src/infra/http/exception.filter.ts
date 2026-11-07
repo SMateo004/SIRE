@@ -43,6 +43,11 @@ export class AllExceptionsFilter implements ExceptionFilter {
       body.error.code = exception.code;
       body.error.message = exception.publicMessage;
     }
+    // Un error que dice cuándo reintentar (ej. LOGIN_THROTTLED, ADR-023) lleva Retry-After.
+    const retryAfter = (exception as { retryAfterSeconds?: unknown } | null)?.retryAfterSeconds;
+    if (typeof retryAfter === 'number' && retryAfter > 0) {
+      void reply.header('retry-after', String(Math.ceil(retryAfter)));
+    }
     if (exception instanceof ValidationError) {
       body.error.issues = exception.issues;
     }

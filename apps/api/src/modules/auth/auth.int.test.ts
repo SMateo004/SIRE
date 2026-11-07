@@ -167,7 +167,8 @@ describe('autenticación (ADR-005)', () => {
     it('un ADMIN sin 2FA solo obtiene el alcance mfa_enroll y no pasa de ahí', async () => {
       const { res, token } = await loginOk('admin');
       expect(res.json()).toMatchObject({ scope: 'mfa_enroll' });
-      expect((await get('/api/v1/auth/me', token)).statusCode).toBe(200);
+      // ADR-024 §1: /auth/me es solo de full.
+      expect((await get('/api/v1/auth/me', token)).statusCode).toBe(403);
       expect((await get('/api/v1/auth/sessions', token)).statusCode).toBe(403);
     });
 
@@ -353,8 +354,15 @@ describe('autenticación (ADR-005)', () => {
       );
       // Sin bloqueo duro, tampoco para ADMIN: solo espera.
       expect(admin).toEqual({ failed_login_count: 5 });
-      expectThrottled(await login({ username: 'admin', password: PASSWORD }, nextIp()), 1);
-      await ageAttempts('admin', 1.1);
+      // Con 5 fallos la espera es de 1 s, y en una máquina cargada puede pasar antes de comprobarla:
+      // se suman 3 fallos más (8 en total, espera de 8 s) para que la comprobación no dependa del reloj.
+      await q(
+        `insert into login_attempt (organization_id, username_attempted, ip, success, reason)
+         select $1, 'admin', ('10.66.0.' || g)::inet, false, 'BAD_CREDENTIALS' from generate_series(1, 3) g`,
+        [DEV_SEED.organization.id],
+      );
+      expectThrottled(await login({ username: 'admin', password: PASSWORD }, nextIp()), 8);
+      await ageAttempts('admin', 8.1);
       expect((await login({ username: 'admin', password: PASSWORD }, nextIp())).statusCode).toBe(
         200,
       );

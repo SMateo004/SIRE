@@ -13,19 +13,22 @@ import {
 } from '@nestjs/common';
 import { RouteConfig } from '@nestjs/platform-fastify';
 import { type Database } from '@sisrep/db';
-import { LOGIN_THROTTLED_MESSAGE, TOKEN_SCOPES } from '@sisrep/shared';
+import { TOKEN_SCOPES } from '@sisrep/shared';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { z } from 'zod';
 import { APP_CONFIG, type AppConfig } from '../../../infra/config/index.js';
 import { DATABASE } from '../../../infra/database/index.js';
-import { AllowScopes, Public, PublicHttpError, ZodPipe } from '../../../infra/http/index.js';
+import { AllowScopes, Public, ZodPipe } from '../../../infra/http/index.js';
 import { ApiDoc } from '../../../infra/openapi/index.js';
 import { accessibleBranchIds } from './account-state.js';
 import type { RequestAuth } from './auth.guard.js';
-import { LoginService, LoginThrottledError } from './login.service.js';
+import { LoginService } from './login.service.js';
+import { PasswordService } from './password.service.js';
 import { REFRESH_COOKIE, REFRESH_COOKIE_PATH } from './refresh-token.js';
 import {
   activeBranchBody,
+  type ChangePasswordBody,
+  changePasswordBody,
   type LoginBody,
   loginBody,
   meResponse,
@@ -41,11 +44,11 @@ const rateLimited = RouteConfig({ rateLimit: AUTH_BURST_LIMIT });
 
 type TokenResponse = z.infer<typeof tokenResponse>;
 
-function clientMeta(request: FastifyRequest) {
+export function clientMeta(request: FastifyRequest) {
   return { ip: request.ip || null, userAgent: request.headers['user-agent'] ?? null };
 }
 
-function authOf(request: FastifyRequest): RequestAuth {
+export function authOf(request: FastifyRequest): RequestAuth {
   // El guard global lo completa antes de cualquier ruta no pública.
   if (!request.auth) throw new UnauthorizedException();
   return request.auth;
@@ -58,6 +61,7 @@ export class AuthController {
     @Inject(DATABASE) private readonly db: Database,
     private readonly logins: LoginService,
     private readonly sessions: SessionService,
+    private readonly passwords: PasswordService,
   ) {}
 
   @Post('login')
@@ -87,14 +91,7 @@ export class AuthController {
   ): Promise<TokenResponse> {
     // Un navegador manda Origin: si viene, tiene que ser de la web propia.
     this.assertOrigin(request, { required: false });
-    try {
-      return this.respondWithTokens(reply, await this.logins.login(body, clientMeta(request)));
-    } catch (error) {
-      if (!(error instanceof LoginThrottledError)) throw error;
-      // ADR-023: intento antes de su hora "no antes de"; no se verificó la contraseña.
-      void reply.header('retry-after', String(error.retryAfterSeconds));
-      throw new PublicHttpError(429, 'LOGIN_THROTTLED', LOGIN_THROTTLED_MESSAGE);
-    }
+    return this.respondWithTokens(reply, await this.logins.login(body, clientMeta(request)));
   }
 
   @Post('refresh')
@@ -124,6 +121,29 @@ export class AuthController {
       this.clearRefreshCookie(reply);
       throw new UnauthorizedException();
     }
+  }
+
+  @Post('password')
+  @AllowScopes('password_change', 'full')
+  @HttpCode(200)
+  @ApiDoc({
+    summary: 'Cambia la contraseña propia; revoca todas las sesiones y abre una nueva',
+    tags: ['auth'],
+    body: changePasswordBody,
+    responses: {
+      200: { description: 'Tokens de la sesión nueva', schema: tokenResponse },
+      401: { description: 'Contraseña actual incorrecta (mismo mensaje que el login)' },
+      422: { description: 'La contraseña nueva no cumple la política' },
+      429: { description: 'Demasiados intentos (LOGIN_THROTTLED, con Retry-After)' },
+    },
+  })
+  async changePassword(
+    @Body(new ZodPipe(changePasswordBody)) body: ChangePasswordBody,
+    @Req() request: FastifyRequest,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ): Promise<TokenResponse> {
+    const tokens = await this.passwords.changePassword(authOf(request), body, clientMeta(request));
+    return this.respondWithTokens(reply, tokens);
   }
 
   @Post('logout')
@@ -177,8 +197,8 @@ export class AuthController {
     };
   }
 
+  // ADR-024 §1: solo full. Los alcances restringidos solo cambian la contraseña o cierran sesión.
   @Get('me')
-  @AllowScopes(...TOKEN_SCOPES)
   @ApiDoc({
     summary: 'Usuario y sesión actuales',
     tags: ['auth'],

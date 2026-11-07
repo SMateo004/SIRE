@@ -20,7 +20,8 @@
     "db:reset": "pnpm --filter @sisrep/db... build && pnpm --filter @sisrep/db db:reset",
     "db:seed": "pnpm --filter @sisrep/api... build && pnpm --filter @sisrep/api seed:dev",
     "create-admin": "pnpm --filter @sisrep/api... build && pnpm --filter @sisrep/api create-admin",
-    "unlock-user": "pnpm --filter @sisrep/api... build && pnpm --filter @sisrep/api unlock-user"
+    "unlock-user": "pnpm --filter @sisrep/api... build && pnpm --filter @sisrep/api unlock-user",
+    "reset-password": "pnpm --filter @sisrep/api... build && pnpm --filter @sisrep/api reset-password"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
