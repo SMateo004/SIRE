@@ -26,6 +26,7 @@ import { AuthPolicyService } from './auth-policy.js';
 import type { RequestAuth } from './auth.guard.js';
 import { CredentialAttempts, LOGIN_ATTEMPT_REASONS, loginFailed } from './credential-attempts.js';
 import { LoginService } from './login.service.js';
+import { MfaService } from './mfa.service.js';
 import { normalizePassword, type PasswordIssue, PasswordPolicy } from './password-policy.js';
 import { type ClientMeta, type IssuedTokens, SessionService } from './session.service.js';
 
@@ -122,6 +123,7 @@ export class PasswordService {
     private readonly sessions: SessionService,
     private readonly permissions: PermissionService,
     private readonly audit: AuditService,
+    private readonly mfa: MfaService,
   ) {}
 
   // Confirma la contraseña actual de una cuenta con sesión, contando el intento en ADR-023. Devuelve
@@ -235,6 +237,8 @@ export class PasswordService {
   ): Promise<ResetResult> {
     const actor = auth.account;
     if (!(await this.permissions.has(actor, 'usuario.gestionar'))) throw new ForbiddenException();
+    // ADR-025 §2: ADMIN con paso reciente, antes de gastar un intento de contraseña.
+    await this.mfa.requireStepUp(auth);
     await this.confirmCurrentPassword(actor, normalizePassword(actorPassword), meta);
 
     const target = await loadAccountState(this.db, targetId).catch(() => null);

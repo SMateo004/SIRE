@@ -16,7 +16,7 @@ export class UserPasswordController {
   @Post(':id/password-reset')
   @HttpCode(200)
   @ApiDoc({
-    summary: 'Resetea la contraseña de otro usuario (usuario.gestionar)',
+    summary: 'Resetea la contraseña de otro usuario (ADMIN, usuario.gestionar y paso reciente)',
     tags: ['users'],
     body: passwordResetBody,
     responses: {
@@ -25,7 +25,7 @@ export class UserPasswordController {
         schema: passwordResetResponse,
       },
       401: { description: 'La contraseña del actor es incorrecta' },
-      403: { description: 'Sin usuario.gestionar, o el objetivo es ADMIN y el actor no' },
+      403: { description: 'Sin permiso, no ADMIN o sin paso reciente (STEP_UP_REQUIRED)' },
       404: { description: 'El usuario no existe o es de otra organización' },
       409: { description: 'El actor intenta resetearse a sí mismo' },
     },
