@@ -46,6 +46,11 @@ services:
       # Sin llave, la API de desarrollo genera una efímera (los tokens no sobreviven a un reinicio).
       JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY:-}
       JWT_KEY_ID: ${JWT_KEY_ID:-}
+      # Igual con las llaves del 2FA: sin ellas, efímeras (hay que enrolar de nuevo tras un reinicio).
+      MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:-}
+      MFA_ENCRYPTION_KEY_ID: ${MFA_ENCRYPTION_KEY_ID:-}
+      MFA_RECOVERY_HMAC_KEY: ${MFA_RECOVERY_HMAC_KEY:-}
+      MFA_RECOVERY_HMAC_KEY_ID: ${MFA_RECOVERY_HMAC_KEY_ID:-}
       AUTH_ALLOWED_ORIGINS: ${AUTH_ALLOWED_ORIGINS:-http://localhost:8080}
       # Solo el X-Forwarded-For que agrega Caddy (dirección fija en la red de Compose, abajo).
       TRUST_PROXY: ${TRUST_PROXY:-172.30.0.10}

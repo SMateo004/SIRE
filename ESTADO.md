@@ -154,6 +154,8 @@ Requisitos de la API para cualquier entorno que no sea un desarrollo local. La c
 | `NODE_ENV` | `development` (lo fija `docker-compose.yml`) | **`production`, obligatoria.** Sin `NODE_ENV`, o con un valor distinto de `development`/`test`, no hay llave efímera. |
 | `JWT_PRIVATE_KEY` + `JWT_KEY_ID` | Opcionales: sin ellas, llave efímera (los tokens no sobreviven a un reinicio) | **Obligatorias.** Se generan con `pnpm --filter @sisrep/api gen:jwt-key`; nunca en el repositorio. |
 | `JWT_PREVIOUS_PUBLIC_KEY` + `JWT_PREVIOUS_KEY_ID` | — | Solo durante una rotación de llaves (al menos 10 minutos, la vida del access token). |
+| `MFA_ENCRYPTION_KEY` + `MFA_ENCRYPTION_KEY_ID`, `MFA_RECOVERY_HMAC_KEY` + `MFA_RECOVERY_HMAC_KEY_ID` | Opcionales: sin ellas, llaves efímeras (el 2FA enrolado no sobrevive a un reinicio) | **Obligatorias**, dos llaves distintas de 32 bytes. Se generan con `pnpm --filter @sisrep/api gen:mfa-keys`; nunca en el repositorio. Perder la de cifrado obliga a todos a enrolar de nuevo (`reset-mfa`). |
+| `MFA_PREVIOUS_…_KEY` + `…_KEY_ID` | — | Solo durante una rotación, mientras queden secretos o códigos calculados con la llave anterior. |
 | `AUTH_ALLOWED_ORIGINS` | `http://localhost:8080` | **Obligatoria en producción:** el origen exacto de la web (`https://…`, sin barra final). |
 | `TRUST_PROXY` | `172.30.0.10`, la IP fija de Caddy en la red de Compose | **La IP exacta del proxy de ese entorno.** Nunca `true` ni rangos. `false` solo si la API se expone directo. Con un valor equivocado, todas las peticiones comparten la IP del proxy: el retraso por IP y el rate limit afectarían a todos a la vez. |
 
