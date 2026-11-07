@@ -17,9 +17,13 @@ import { type AuthPolicy, delaySecondsFor } from './auth-policy.js';
 //   Cuenta como acierto pero no hace conocida la IP: eso solo lo hace un login (SUCCESS).
 // - TEMP_EXPIRED: la contraseña temporal era correcta pero venció (ADR-024 §3). Cuenta como fallo.
 // - UNLOCKED: lo deja unlock-user; cuenta como acierto, así el retraso empieza de cero.
+// - PARTIAL: contraseña correcta de una cuenta que todavía debe pasar el 2FA (verificarlo o
+//   enrolarlo). No es fallo, pero tampoco acierto: no reinicia el contador ni hace conocida la IP
+//   (R-04). Eso lo hace recién el login completo, que deja su propia fila SUCCESS.
 export const LOGIN_ATTEMPT_REASONS = {
   pending: 'PENDING',
   success: 'SUCCESS',
+  partial: 'PARTIAL',
   confirmed: 'CONFIRMED',
   badCredentials: 'BAD_CREDENTIALS',
   unknownUser: 'UNKNOWN_USER',
@@ -56,7 +60,6 @@ export interface AttemptKey {
   ip: string | null;
 }
 
-// Intentos de verificar una credencial (contraseña, y en 0B.5 TOTP y códigos de recuperación), con el
 // Reloj de ADR-023: por defecto, el de la base (now()), el mismo que fija occurred_at. Los tests de
 // integración lo detienen y lo avanzan a mano, así las esperas de 1 s no dependen de lo que tarde la
 // máquina ni hace falta esperar de verdad.
@@ -130,6 +133,28 @@ export class CredentialAttempts {
       .where(eq(loginAttempt.id, attemptId));
   }
 
+  // Login completo de una cuenta con 2FA (R-04): recién aquí se reinicia el contador de contraseña y
+  // la IP queda conocida. Lo llama el 2FA correcto de una sesión parcial.
+  async recordFullLogin(
+    tx: Transaction,
+    account: { id: string; organizationId: string; username: string },
+    ip: string | null,
+  ): Promise<void> {
+    await tx.insert(loginAttempt).values({
+      organizationId: account.organizationId,
+      usernameAttempted: account.username,
+      userId: account.id,
+      ip,
+      success: true,
+      reason: LOGIN_ATTEMPT_REASONS.success,
+      occurredAt: this.clock.now(),
+    });
+    await tx
+      .update(appUser)
+      .set({ failedLoginCount: 0, lastLoginAt: sql`now()` })
+      .where(eq(appUser.id, account.id));
+  }
+
   // Cierra el intento como fallo y suma al contador de la cuenta, en una transacción.
   async fail(
     attemptId: string,
@@ -190,7 +215,7 @@ export class CredentialAttempts {
     policy: AuthPolicy,
   ): Promise<FailureCounters> {
     const { username, organizationId, ip } = key;
-    const { throttled, success } = LOGIN_ATTEMPT_REASONS;
+    const { throttled, success, partial } = LOGIN_ATTEMPT_REASONS;
     const now = this.clock.now();
     const result = await db.execute<{
       pair: string;
@@ -209,7 +234,8 @@ export class CredentialAttempts {
             (select max(occurred_at) from ${loginAttempt}
              where lower(username_attempted) = lower(${username})
                and organization_id is not distinct from ${organizationId}::uuid
-               and success),
+               and success
+               and reason is distinct from ${partial}),
             '-infinity'::timestamptz
           )
         ) as t
@@ -227,6 +253,7 @@ export class CredentialAttempts {
         select * from ${loginAttempt}
         where not success
           and reason is distinct from ${throttled}
+          and reason is distinct from ${partial}
           and occurred_at > ${now} - make_interval(mins => ${policy.windowMinutes})
       ),
       account as (

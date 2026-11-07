@@ -35,7 +35,8 @@ import { PermissionService } from '../../access/index.js';
 import { type AccountState, loadAccountState } from './account-state.js';
 import { AuthPolicyService } from './auth-policy.js';
 import type { RequestAuth } from './auth.guard.js';
-import { CredentialAttempts, LOGIN_ATTEMPT_REASONS } from './credential-attempts.js';
+import { CredentialAttempts } from './credential-attempts.js';
+import { MfaAttempts, type MfaKind, type MfaPurpose } from './mfa-attempts.js';
 import { type ClientMeta, type IssuedTokens, SessionService } from './session.service.js';
 
 // ADR-025 §1: 10 códigos de 16 caracteres del alfabeto de ADR-019 (~93 bits), en grupos de 4.
@@ -50,8 +51,7 @@ export function normalizeRecoveryCode(input: string): string {
   return input.replace(/[\s-]/g, '');
 }
 
-export const mfaFailed = () =>
-  new PublicHttpError(401, 'MFA_FAILED', 'Código incorrecto o vencido.');
+export { mfaAttemptsExceeded, mfaFailed } from './mfa-attempts.js';
 export const mfaAlreadyConfirmed = () =>
   new PublicHttpError(403, 'MFA_ALREADY_CONFIRMED', 'El 2FA ya está activo en esta cuenta.');
 export const stepUpRequired = () =>
@@ -91,6 +91,7 @@ export class MfaService {
     private readonly keys: MfaKeys,
     private readonly policies: AuthPolicyService,
     private readonly attempts: CredentialAttempts,
+    private readonly mfaAttempts: MfaAttempts,
     private readonly sessions: SessionService,
     private readonly permissions: PermissionService,
     private readonly audit: AuditService,
@@ -125,7 +126,7 @@ export class MfaService {
   ): Promise<{ tokens: IssuedTokens; recoveryCodes: string[] }> {
     const account = auth.account;
     if (account.mfaConfirmed) throw mfaAlreadyConfirmed();
-    const attemptId = await this.reserve(account, meta);
+    const attempt = await this.reserve(auth, meta, 'ENROLL', 'TOTP');
     const [row] = await this.db.select().from(userMfa).where(eq(userMfa.userId, account.id));
     const step =
       row && !row.confirmedAt
@@ -136,10 +137,10 @@ export class MfaService {
             null,
           )
         : null;
-    if (step === null) return this.failAndThrow(attemptId, account);
+    if (step === null) return this.failAndThrow(attempt);
 
     return this.db.transaction(async (tx) => {
-      await this.attempts.close(tx, attemptId, account.id, LOGIN_ATTEMPT_REASONS.confirmed, true);
+      await this.succeed(tx, attempt);
       const [confirmed] = await tx
         .update(userMfa)
         .set({ confirmedAt: sql`now()`, lastUsedStep: BigInt(step) })
@@ -168,14 +169,19 @@ export class MfaService {
     meta: ClientMeta,
   ): Promise<IssuedTokens> {
     const account = auth.account;
-    const attemptId = await this.reserve(account, meta);
+    const attempt = await this.reserve(
+      auth,
+      meta,
+      'LOGIN',
+      input.recoveryCode ? 'RECOVERY_CODE' : 'TOTP',
+    );
     const ok = input.recoveryCode
       ? await this.consumeRecoveryCode(account.id, input.recoveryCode)
       : await this.consumeTotp(account.id, input.code ?? '');
-    if (!ok) return this.failAndThrow(attemptId, account);
+    if (!ok) return this.failAndThrow(attempt);
 
     return this.db.transaction(async (tx) => {
-      await this.attempts.close(tx, attemptId, account.id, LOGIN_ATTEMPT_REASONS.confirmed, true);
+      await this.succeed(tx, attempt);
       // Un código de recuperación no es un TOTP: no cuenta como paso reciente (ADR-025 §2).
       await this.markSessionVerified(tx, auth.sessionId, !input.recoveryCode);
       return this.sessions.accessToken(account, auth.sessionId, auth.branchId, true);
@@ -184,18 +190,10 @@ export class MfaService {
 
   // POST /auth/mfa/step-up: un TOTP vigente renueva el paso reciente de la sesión.
   async stepUp(auth: RequestAuth, code: string, meta: ClientMeta): Promise<void> {
-    const attemptId = await this.reserve(auth.account, meta);
-    if (!(await this.consumeTotp(auth.account.id, code))) {
-      return this.failAndThrow(attemptId, auth.account);
-    }
+    const attempt = await this.reserve(auth, meta, 'STEP_UP', 'TOTP');
+    if (!(await this.consumeTotp(auth.account.id, code))) return this.failAndThrow(attempt);
     await this.db.transaction(async (tx) => {
-      await this.attempts.close(
-        tx,
-        attemptId,
-        auth.account.id,
-        LOGIN_ATTEMPT_REASONS.confirmed,
-        true,
-      );
+      await this.succeed(tx, attempt);
       await this.markSessionVerified(tx, auth.sessionId);
     });
   }
@@ -206,18 +204,10 @@ export class MfaService {
     code: string,
     meta: ClientMeta,
   ): Promise<string[]> {
-    const attemptId = await this.reserve(auth.account, meta);
-    if (!(await this.consumeTotp(auth.account.id, code))) {
-      return this.failAndThrow(attemptId, auth.account);
-    }
+    const attempt = await this.reserve(auth, meta, 'REGENERATE', 'TOTP');
+    if (!(await this.consumeTotp(auth.account.id, code))) return this.failAndThrow(attempt);
     return this.db.transaction(async (tx) => {
-      await this.attempts.close(
-        tx,
-        attemptId,
-        auth.account.id,
-        LOGIN_ATTEMPT_REASONS.confirmed,
-        true,
-      );
+      await this.succeed(tx, attempt);
       const codes = await this.replaceRecoveryCodes(tx, auth.account.id);
       await this.record(tx, auth.account, {
         action: 'mfa.recovery_codes_regenerated',
@@ -266,23 +256,37 @@ export class MfaService {
     );
   }
 
-  private async reserve(account: AccountState, meta: ClientMeta): Promise<string> {
-    const policy = await this.policies.get(account.organizationId);
-    return this.attempts.reserve(
-      { organizationId: account.organizationId, username: account.username, ip: meta.ip },
-      policy,
-    );
+  // Todo código del 2FA pasa por el contador propio del 2FA (R-04), no por el de contraseña.
+  private async reserve(
+    auth: RequestAuth,
+    meta: ClientMeta,
+    purpose: MfaPurpose,
+    kind: MfaKind,
+  ): Promise<MfaAttempt> {
+    const ctx = {
+      account: auth.account,
+      sessionId: auth.sessionId,
+      partial: auth.scope !== 'full',
+      ip: meta.ip,
+      purpose,
+      kind,
+    };
+    const policy = await this.policies.get(auth.account.organizationId);
+    return { ctx, id: await this.mfaAttempts.reserve(ctx, policy) };
   }
 
-  private async failAndThrow(attemptId: string, account: AccountState): Promise<never> {
-    const policy = await this.policies.get(account.organizationId);
-    await this.attempts.fail(
-      attemptId,
-      LOGIN_ATTEMPT_REASONS.badCredentials,
-      { id: account.id, organizationId: account.organizationId },
-      policy,
-    );
-    throw mfaFailed();
+  private async failAndThrow(attempt: MfaAttempt): Promise<never> {
+    const policy = await this.policies.get(attempt.ctx.account.organizationId);
+    return this.mfaAttempts.fail(attempt.id, attempt.ctx, policy);
+  }
+
+  // 2FA correcto: reinicia el contador del 2FA. Si completa una sesión parcial, es el login completo
+  // (R-04): reinicia el contador de contraseña y la IP queda conocida.
+  private async succeed(tx: Transaction, attempt: MfaAttempt): Promise<void> {
+    await this.mfaAttempts.succeed(tx, attempt.id);
+    if (attempt.ctx.partial) {
+      await this.attempts.recordFullLogin(tx, attempt.ctx.account, attempt.ctx.ip);
+    }
   }
 
   // TOTP con su protección contra reutilización: el UPDATE condicional al paso deja pasar a uno
@@ -363,6 +367,11 @@ export class MfaService {
       actorUserId: account.id,
     });
   }
+}
+
+interface MfaAttempt {
+  id: string;
+  ctx: Parameters<MfaAttempts['reserve']>[0];
 }
 
 // Efecto del reset del 2FA (ADR-020 §7), compartido entre el endpoint y el comando reset-mfa: borra

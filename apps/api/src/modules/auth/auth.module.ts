@@ -7,6 +7,7 @@ import { AuthPolicyService } from './internal/auth-policy.js';
 import { AttemptClock, CredentialAttempts } from './internal/credential-attempts.js';
 import { LoginService } from './internal/login.service.js';
 import { MfaController, UserMfaController } from './internal/mfa.controller.js';
+import { MfaAttempts } from './internal/mfa-attempts.js';
 import { MfaKeys, MfaService } from './internal/mfa.service.js';
 import { PasswordPolicy } from './internal/password-policy.js';
 import { PasswordService } from './internal/password.service.js';
@@ -27,6 +28,7 @@ import { UserPasswordController } from './internal/user-password.controller.js';
     { provide: PasswordPolicy, useFactory: () => new PasswordPolicy() },
     PasswordService,
     LoginService,
+    MfaAttempts,
     MfaKeys,
     MfaService,
     SessionService,
