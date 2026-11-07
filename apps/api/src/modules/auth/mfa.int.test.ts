@@ -507,21 +507,35 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
       ).toBe(200);
     });
 
-    it('10. los fallos con código de recuperación cuentan en ADR-023: al acumularlos, 429', async () => {
+    it('10. códigos de recuperación: 6 incorrectos seguidos reciben 429; a la hora, entra el correcto', async () => {
       const admin = await enrolledAdmin();
       const ip = nextIp();
-      const { accessToken } = await login(admin.username, ip);
-      // Código con el formato correcto que no es de la cuenta, generado en cada corrida.
-      const wrong = formatRecoveryCode(generateTemporaryPassword(16));
-      for (let i = 0; i < 3; i++) {
-        const res = await verify(accessToken, { recoveryCode: wrong }, ip);
-        expect(res.statusCode).toBe(401);
-        expect(res.json()).toMatchObject({ error: { code: 'MFA_FAILED' } });
-      }
-      const throttled = await verify(accessToken, { recoveryCode: admin.recoveryCodes[0]! }, ip);
-      expect(throttled.statusCode).toBe(429);
-      expect(throttled.json()).toMatchObject({ error: { code: 'LOGIN_THROTTLED' } });
-      expect(Number(throttled.headers['retry-after'])).toBeGreaterThan(0);
+      await withFrozenClock(async () => {
+        // 5 incorrectos en una sesión parcial: el 5.º, además, la agota (límite por sesión).
+        let session = await login(admin.username, ip);
+        for (let i = 1; i <= 5; i++) {
+          const res = await verify(session.accessToken, { recoveryCode: wrongRecovery() }, ip);
+          expect(res.statusCode).toBe(401);
+          expect(res.json()).toMatchObject({
+            error: { code: i < 5 ? 'MFA_FAILED' : 'MFA_ATTEMPTS_EXCEEDED' },
+          });
+        }
+        // El 6.º, en otra sesión: 5 fallos en la última hora, espera hasta que el 1.º la cumpla.
+        session = await login(admin.username, ip);
+        expectMfaThrottled(
+          await verify(session.accessToken, { recoveryCode: wrongRecovery() }, ip),
+          3600,
+        );
+        // También el correcto espera: el límite no mira si el código es válido.
+        expectMfaThrottled(
+          await verify(session.accessToken, { recoveryCode: admin.recoveryCodes[0]! }, ip),
+          3600,
+        );
+        clock.advance(3600 * 1000);
+        const ok = await verify(session.accessToken, { recoveryCode: admin.recoveryCodes[0]! }, ip);
+        expect(ok.statusCode).toBe(200);
+        expect(ok.json()).toMatchObject({ scope: 'full' });
+      });
     });
   });
 
@@ -606,6 +620,29 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
   });
 
   describe('contador del 2FA aparte de la contraseña (R-04)', () => {
+    // Fallos sembrados en la base, para llegar a los escalones sin decenas de requests. Cuentan
+    // igual que los de la API si quedan después del último acierto.
+    const seedFailures = (userId: string, kind: 'TOTP' | 'RECOVERY_CODE', n: number, at: Date) =>
+      q(
+        `insert into mfa_attempt (organization_id, user_id, purpose, kind, success, reason, occurred_at)
+         select $1, $2, 'LOGIN', $3, false, 'FAILED', $4::timestamptz
+         from generate_series(1, $5)`,
+        [orgId, userId, kind, at, n],
+      );
+    const plus = (at: Date, ms: number) => new Date(at.getTime() + ms);
+    // unlock-user escribe con la hora real de la base; con el reloj del test detenido o adelantado,
+    // su fila se lleva justo después del último intento, que es lo que pasaría en tiempo real.
+    async function unlockNow(admin: { id: string; username: string }) {
+      await unlockUser(conn.db, { username: admin.username });
+      await q(
+        `update mfa_attempt set occurred_at =
+           (select max(occurred_at) from mfa_attempt where user_id = $1 and reason <> 'UNLOCKED')
+             + interval '1 millisecond'
+         where user_id = $1 and reason = 'UNLOCKED'`,
+        [admin.id],
+      );
+    }
+
     // Fallos seguidos con un token: si llega un 429, avanza el reloj lo que pide Retry-After y
     // reintenta. Devuelve las esperas y la última respuesta.
     async function failCodes(token: string, secret: Buffer, ip: string | undefined, count: number) {
@@ -729,24 +766,35 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
       });
     });
 
-    it('23. unlock-user reinicia también el contador del 2FA', async () => {
+    it('23. unlock-user reinicia los dos contadores del 2FA (TOTP y códigos de recuperación)', async () => {
       const admin = await enrolledAdmin();
       const ip = nextIp();
-      await withFrozenClock(async () => {
+      await withFrozenClock(async (frozenAt) => {
         const session = await login(admin.username, ip);
+        // TOTP: 3 fallos, el siguiente espera 1 s.
         await failCodes(session.accessToken, admin.secret, ip, 3);
         expectMfaThrottled(
           await verify(session.accessToken, { code: totpNow(admin.secret) }, ip),
           1,
         );
-        await unlockUser(conn.db, { username: admin.username });
+        // Recuperación: 5 fallos en la última hora, el siguiente espera.
+        await seedFailures(admin.id, 'RECOVERY_CODE', 5, frozenAt);
+        expectMfaThrottled(
+          await verify(session.accessToken, { recoveryCode: wrongRecovery() }, ip),
+          3600,
+        );
+        await unlockNow(admin);
         expect(
           await q(
             `select reason, success from mfa_attempt where user_id = $1 and purpose = 'UNLOCK'`,
             [admin.id],
           ),
         ).toEqual([{ reason: 'UNLOCKED', success: true }]);
-        // Sin avanzar el reloj, el siguiente intento ya no espera.
+        // Sin avanzar el reloj, ninguno de los dos espera: un código de recuperación incorrecto da
+        // 401 (no 429) y el TOTP correcto entra.
+        expect(
+          (await verify(session.accessToken, { recoveryCode: wrongRecovery() }, ip)).statusCode,
+        ).toBe(401);
         await forgetLastStep(admin.id);
         expect(
           (await verify(session.accessToken, { code: totpNow(admin.secret) }, ip)).statusCode,
@@ -754,7 +802,7 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
       });
     });
 
-    it('24. códigos de recuperación, paso reciente y regeneración cuentan igual que el TOTP del login', async () => {
+    it('24. paso reciente y regeneración cuentan en el contador del TOTP; los códigos de recuperación, en el suyo', async () => {
       const admin = await enrolledAdmin();
       const ip = nextIp();
       await withFrozenClock(async () => {
@@ -767,32 +815,37 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
           ip,
         );
         expect(regen.statusCode).toBe(401);
-        // …y uno con código de recuperación en un login: van 3.
+        // …y uno con código de recuperación en un login, que no suma al TOTP: el 3.er TOTP malo
+        // todavía no espera…
         const session = await login(admin.username, ip);
         expect(
           (await verify(session.accessToken, { recoveryCode: wrongRecovery() }, ip)).statusCode,
         ).toBe(401);
-        // El siguiente espera 1 s, sea TOTP o código de recuperación.
+        expect(
+          (await verify(session.accessToken, { code: wrongTotp(admin.secret) }, ip)).statusCode,
+        ).toBe(401);
+        // …y con 3 fallos de TOTP el siguiente TOTP espera 1 s; el código de recuperación, no.
         expectMfaThrottled(
           await verify(session.accessToken, { code: totpNow(admin.secret) }, ip),
-          1,
-        );
-        expectMfaThrottled(
-          await verify(session.accessToken, { recoveryCode: admin.recoveryCodes[0]! }, ip),
           1,
         );
         const failed = await q<{ purpose: string; kind: string }>(
           `select purpose, kind from mfa_attempt where user_id = $1 and reason = 'FAILED'`,
           [admin.id],
         );
-        expect(failed).toHaveLength(3);
+        expect(failed).toHaveLength(4);
         expect(failed).toEqual(
           expect.arrayContaining([
             { purpose: 'STEP_UP', kind: 'TOTP' },
             { purpose: 'REGENERATE', kind: 'TOTP' },
             { purpose: 'LOGIN', kind: 'RECOVERY_CODE' },
+            { purpose: 'LOGIN', kind: 'TOTP' },
           ]),
         );
+        expect(
+          (await verify(session.accessToken, { recoveryCode: admin.recoveryCodes[0]! }, ip))
+            .statusCode,
+        ).toBe(200);
         // Ninguno pasó por el contador de contraseña.
         expect(
           await q('select 1 from login_attempt where user_id = $1 and not success', [admin.id]),
@@ -802,20 +855,13 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
 
     it('25. tope escalonado: con 20 fallos acumulados, 15 min; con 50, 1 h; unlock-user lo reinicia; desde el umbral, log de errores', async () => {
       const logStart = logLines.length;
-      // Fallos sembrados justo después del enrolamiento (el último acierto), para llegar a los
-      // escalones sin 20 o 50 requests. Cuentan igual: el contador no tiene ventana.
-      const seedFailures = (userId: string, n: number, at: Date) =>
-        q(
-          `insert into mfa_attempt (organization_id, user_id, purpose, kind, success, reason, occurred_at)
-           select $1, $2, 'LOGIN', 'TOTP', false, 'FAILED', $3::timestamptz + interval '1 second'
-           from generate_series(1, $4)`,
-          [orgId, userId, at, n],
-        );
       let admin!: Awaited<ReturnType<typeof enrolledAdmin>>;
       await withFrozenClock(async (frozenAt) => {
         // Con el reloj detenido, el acierto del enrolamiento queda en frozenAt.
         admin = await enrolledAdmin();
-        await seedFailures(admin.id, 19, frozenAt);
+        // Fallos sembrados justo después del enrolamiento (el último acierto). El contador del TOTP
+        // no tiene ventana: cuentan igual.
+        await seedFailures(admin.id, 'TOTP', 19, plus(frozenAt, 1000));
         // Dos horas después, la espera exponencial de esos 19 ya se cumplió.
         clock.advance(2 * 3600 * 1000);
         const session = await login(admin.username);
@@ -840,7 +886,7 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
         );
 
         // 21 + 28 = 49; el 50.º lleva la espera a 1 h.
-        await seedFailures(admin.id, 28, frozenAt);
+        await seedFailures(admin.id, 'TOTP', 28, plus(frozenAt, 1000));
         clock.advance(15 * 60 * 1000);
         expect(
           (await verify(session.accessToken, { code: wrongTotp(admin.secret) })).statusCode,
@@ -857,15 +903,7 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
         );
 
         // unlock-user reinicia todo: el código correcto entra sin esperar.
-        await unlockUser(conn.db, { username: admin.username });
-        // unlock-user escribe con la hora real de la base; el test adelantó su reloj más de 2 h, así
-        // que la fila se lleva a la hora detenida, después del último fallo.
-        await q(
-          `update mfa_attempt set occurred_at =
-             (select max(occurred_at) from mfa_attempt where user_id = $1) + interval '1 millisecond'
-           where user_id = $1 and reason = 'UNLOCKED'`,
-          [admin.id],
-        );
+        await unlockNow(admin);
         await forgetLastStep(admin.id);
         expect((await verify(other.accessToken, { code: totpNow(admin.secret) })).statusCode).toBe(
           200,
@@ -880,12 +918,77 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
         .map((line) => JSON.parse(line) as Record<string, unknown>);
       expect(entries.map((e) => e.failedCount)).toEqual([20, 21, 50]);
       for (const entry of entries) {
-        expect(entry).toMatchObject({ level: 50, userId: admin.id, admin: true });
+        expect(entry).toMatchObject({ level: 50, userId: admin.id, admin: true, kind: 'TOTP' });
       }
       expect(entries.at(-1)).toMatchObject({ retryAfterSeconds: 3600 });
       const text = JSON.stringify(entries);
       expect(text).not.toContain(admin.username);
       expect(text).not.toMatch(/"(code|ip|recoveryCode)"/);
+    });
+
+    it('26. con el TOTP en espera de 1 hora, un código de recuperación correcto entra y reinicia los dos contadores', async () => {
+      await withFrozenClock(async (frozenAt) => {
+        const admin = await enrolledAdmin();
+        // 50 fallos de TOTP y 4 de recuperación después del enrolamiento.
+        await seedFailures(admin.id, 'TOTP', 50, plus(frozenAt, 1000));
+        await seedFailures(admin.id, 'RECOVERY_CODE', 4, plus(frozenAt, 1000));
+        clock.advance(1000);
+        let session = await login(admin.username);
+        expectMfaThrottled(
+          await verify(session.accessToken, { code: totpNow(admin.secret) }),
+          60 * 60,
+        );
+        const ok = await verify(session.accessToken, { recoveryCode: admin.recoveryCodes[0]! });
+        expect(ok.statusCode).toBe(200);
+        expect(ok.json()).toMatchObject({ scope: 'full' });
+        // Los dos contadores quedaron en cero: un TOTP malo no espera, y dos códigos de recuperación
+        // malos tampoco (sin el reinicio, el 2.º sería el 6.º de la hora y daría 429).
+        session = await login(admin.username);
+        expect(
+          (await verify(session.accessToken, { code: wrongTotp(admin.secret) })).statusCode,
+        ).toBe(401);
+        for (let i = 0; i < 2; i++) {
+          expect(
+            (await verify(session.accessToken, { recoveryCode: wrongRecovery() })).statusCode,
+          ).toBe(401);
+        }
+      });
+    });
+
+    it('27. un atacante que renueva el tope del TOTP no impide entrar con un código de recuperación válido', async () => {
+      await withFrozenClock(async (frozenAt) => {
+        const admin = await enrolledAdmin();
+        await seedFailures(admin.id, 'TOTP', 49, plus(frozenAt, 1000));
+        clock.advance(2 * 3600 * 1000);
+        // El atacante tiene la contraseña: cada hora prueba un TOTP y renueva la espera de 1 h.
+        const attacker = await login(admin.username);
+        for (let hour = 0; hour < 3; hour++) {
+          expect(
+            (await verify(attacker.accessToken, { code: wrongTotp(admin.secret) })).statusCode,
+          ).toBe(401);
+          expectMfaThrottled(
+            await verify(attacker.accessToken, { code: wrongTotp(admin.secret) }),
+            60 * 60,
+          );
+          clock.advance(60 * 60 * 1000);
+        }
+        // Justo después de otra renovación (en otra sesión: la primera ya usó 3 de sus 5), el dueño
+        // no puede usar su TOTP…
+        const again = await login(admin.username);
+        expect(
+          (await verify(again.accessToken, { code: wrongTotp(admin.secret) })).statusCode,
+        ).toBe(401);
+        clock.advance(5000);
+        const owner = await login(admin.username);
+        expectMfaThrottled(
+          await verify(owner.accessToken, { code: totpNow(admin.secret) }),
+          60 * 60 - 5,
+        );
+        // …pero entra con un código de recuperación.
+        const ok = await verify(owner.accessToken, { recoveryCode: admin.recoveryCodes[0]! });
+        expect(ok.statusCode).toBe(200);
+        expect(ok.json()).toMatchObject({ scope: 'full' });
+      });
     });
   });
 
