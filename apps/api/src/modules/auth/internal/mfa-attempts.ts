@@ -1,16 +1,19 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { authSession, type Database, mfaAttempt, type Transaction } from '@sisrep/db';
 import { and, eq, isNull, sql } from 'drizzle-orm';
+import type { Logger } from 'pino';
 import { AuditService } from '../../../infra/audit/index.js';
 import { DATABASE } from '../../../infra/database/index.js';
 import { PublicHttpError } from '../../../infra/http/index.js';
+import { LOGGER } from '../../../infra/logging/index.js';
 import type { AccountState } from './account-state.js';
-import { type AuthPolicy, delaySecondsFor } from './auth-policy.js';
+import { type AuthPolicy, mfaDelaySecondsFor } from './auth-policy.js';
 import { AttemptClock, LoginThrottledError } from './credential-attempts.js';
 
 // Contador del 2FA (R-04, nota de estado de ADR-023). Va aparte del de contraseña, por usuario, y
 // también vale para ADMIN:
-// - "no antes de" exponencial: desde mfaDelayThreshold fallos, 1, 2, 4… s, con tope;
+// - "no antes de" exponencial: desde mfaDelayThreshold fallos, 1, 2, 4… s, con tope de 60 s; con
+//   20 fallos acumulados, 15 min; con 50, 1 h (mfaDelaySecondsFor);
 // - solo un 2FA correcto (SUCCESS) o unlock-user (UNLOCKED) lo reinician; un login por contraseña
 //   no lo toca, así entrar de nuevo no da intentos nuevos;
 // - sin ventana: los fallos se acumulan hasta el reinicio;
@@ -57,6 +60,7 @@ export class MfaAttempts {
     @Inject(DATABASE) private readonly db: Database,
     private readonly audit: AuditService,
     private readonly clock: AttemptClock,
+    @Inject(LOGGER) private readonly logger: Logger,
   ) {}
 
   // Reserva del turno bajo un lock por usuario: cuenta, decide y deja el intento PENDING. Lanza 429
@@ -72,7 +76,7 @@ export class MfaAttempts {
         return { exceeded: true as const };
       }
       const { failures, lastMs, nowMs } = await this.counter(tx, ctx.account.id);
-      const delay = delaySecondsFor(failures, policy.mfaDelayThreshold, policy.maxMfaDelaySeconds);
+      const delay = mfaDelaySecondsFor(failures, policy);
       const retryAfterMs =
         lastMs === null || delay === 0 ? 0 : Math.max(0, lastMs + delay * 1000 - nowMs);
       const reason = retryAfterMs > 0 ? MFA_ATTEMPT_REASONS.throttled : MFA_ATTEMPT_REASONS.pending;
@@ -110,7 +114,7 @@ export class MfaAttempts {
   // Fallo: cierra el intento, deja auth.mfa_failed (y la alerta cada mfaAlertThreshold fallos sin
   // reinicio) y, si la sesión parcial llegó al límite, la revoca. Siempre lanza.
   async fail(attemptId: string, ctx: MfaAttemptContext, policy: AuthPolicy): Promise<never> {
-    const revoked = await this.db.transaction(async (tx) => {
+    const outcome = await this.db.transaction(async (tx) => {
       await tx
         .update(mfaAttempt)
         .set({ reason: MFA_ATTEMPT_REASONS.failed })
@@ -143,9 +147,24 @@ export class MfaAttempts {
           context,
         );
       }
-      return sessionRevoked;
+      return { sessionRevoked, failures };
     });
-    throw revoked ? mfaAttemptsExceeded() : mfaFailed();
+    // Desde el umbral de alerta, cada fallo acumulado va también al log de errores, para que el
+    // monitoreo lo notifique (HITO 7). Sin usuario, IP ni código: solo ids y el conteo.
+    if (outcome.failures >= policy.mfaAlertThreshold) {
+      this.logger.error(
+        {
+          event: 'auth.mfa_failures_accumulated',
+          userId: ctx.account.id,
+          organizationId: ctx.account.organizationId,
+          admin: ctx.account.isAdmin,
+          failedCount: outcome.failures,
+          retryAfterSeconds: mfaDelaySecondsFor(outcome.failures, policy),
+        },
+        'Fallos del 2FA acumulados sobre el umbral de alerta',
+      );
+    }
+    throw outcome.sessionRevoked ? mfaAttemptsExceeded() : mfaFailed();
   }
 
   // Fallos del usuario desde su último acierto o desbloqueo, y la hora del último.
