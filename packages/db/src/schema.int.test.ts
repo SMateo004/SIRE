@@ -16,6 +16,7 @@ const EXPECTED_TABLES = [
   'branch',
   'idempotency_key',
   'login_attempt',
+  'mfa_attempt',
   'notification',
   'organization',
   'organization_setting',
