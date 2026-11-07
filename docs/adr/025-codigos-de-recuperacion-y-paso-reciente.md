@@ -18,7 +18,7 @@ ADR-020 §5 guardaba los códigos de recuperación con argon2id, como las contra
   - Cada fila guarda el `key_id` de la clave con que se calculó, para poder rotarla. Durante una rotación se verifica con la clave actual y con la anterior; los códigos nuevos usan la actual.
 - **Verificación**: se calcula el HMAC del código presentado y se busca **por igualdad**, **acotado por `user_id`**: `WHERE user_id = $1 AND code_hash = $2 AND used_at IS NULL`, con un índice único `(user_id, code_hash)`. Un código de una cuenta nunca se busca entre los de otra. No hay comparación byte a byte en JavaScript que pueda filtrar tiempos, ni 10 verificaciones caras.
 - **Los intentos con código de recuperación cuentan en los contadores de ADR-023**, igual que los de TOTP y los de contraseña: reservan su turno (`PENDING`) y un fallo suma a la cuenta y al par. Con 93 bits no hace falta para resistir fuerza bruta, pero así el paso queda limitado como los demás y sus fallos disparan la misma alerta.
-  - **Estado (2026-11-07, R-04):** los códigos de recuperación cuentan en el **contador del 2FA** de ADR-023 (`mfa_attempt`, nota de estado de ADR-023), junto con el TOTP, y no en el de contraseña ni en el del par.
+  - **Estado (2026-11-07, R-04, revisado el mismo día):** los códigos de recuperación tienen **su propio contador del 2FA** (`mfa_attempt`, nota de estado de ADR-023), aparte del TOTP y del de contraseña: a lo sumo 5 fallos por hora, y la espera del TOTP no los bloquea. Un acierto con código de recuperación reinicia los dos contadores del 2FA.
 - **Un solo uso** (igual que ADR-020): `used_at` se marca con un `UPDATE … WHERE used_at IS NULL`, de modo que dos usos simultáneos del mismo código no pasan los dos.
 - **Por qué no argon2id**: con 93 bits de entropía, probar códigos sin la clave es inviable aunque se robe la base. Con la clave y la base robadas, sigue siendo inviable por fuerza bruta. El costo de argon2id no agrega protección y sí agrega carga.
 
@@ -101,7 +101,7 @@ Vale para las dos llaves: `MFA_ENCRYPTION_KEY` (cifra el secreto TOTP, ADR-020 �
 - Regenerar los códigos invalida los anteriores (igual que ADR-020).
 - Sin `MFA_RECOVERY_HMAC_KEY`, la API no arranca.
 - La búsqueda del HMAC está acotada por `user_id`: un código válido de otra cuenta no sirve.
-- Los intentos fallidos con código de recuperación cuentan en ADR-023: al acumularlos, 429 `LOGIN_THROTTLED`.
+- Los intentos fallidos con código de recuperación cuentan en su propio contador del 2FA (nota de estado de ADR-023): el 6.º fallo en una hora recibe 429 `LOGIN_THROTTLED`.
 - Paso reciente:
   - justo después de un login con TOTP, el reset de otro usuario funciona sin pedir otro código;
   - el reset sin un TOTP en los últimos 5 minutos da 403 `STEP_UP_REQUIRED`, y después de `POST /auth/mfa/step-up`, 200;

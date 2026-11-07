@@ -83,29 +83,31 @@ Formato de cada riesgo: amenaza, impacto, controles actuales (con su test), ries
   El freno de ADR-023 dejaba de limitar los códigos probados. Con muchas IP, acertar uno de los ~3 códigos válidos de cada momento (de 10⁶) pasaba de impracticable a cuestión de horas o días [especulando, sin medir].
 - **Impacto:** alto: toma de una cuenta ADMIN con 2FA a partir de su contraseña.
 - **Corrección (rama `fase-0/0b-4`, sin fusionar):**
-  1. **Contador propio del 2FA** por usuario (`mfa_attempt`, migración 0008), también para ADMIN, sin ventana. Solo un 2FA correcto (o `unlock-user`) lo reinicia; un login por contraseña no lo toca. La espera "no antes de" es **escalonada** (ajuste del 2026-11-07):
-     - desde el 3.er fallo, exponencial: 1, 2, 4… s, con tope de 60 s;
-     - con **20 fallos acumulados**, 15 minutos entre intentos;
-     - con **50**, 1 hora.
+  1. **Dos contadores propios del 2FA** por usuario (`mfa_attempt`, migración 0008), también para ADMIN, uno por tipo de código (ajuste del 2026-11-07). Un 2FA correcto de cualquier tipo (o `unlock-user`) reinicia **los dos**; un login por contraseña no toca ninguno.
+     - **TOTP** (login, enrolamiento, paso reciente y regeneración de códigos), sin ventana, con espera "no antes de" **escalonada**: desde el 3.er fallo, exponencial (1, 2, 4… s) con tope de 60 s; con **20 fallos acumulados**, 15 minutos entre intentos; con **50**, 1 hora.
+     - **Códigos de recuperación**: a lo sumo **5 fallos por hora**. Con 5 fallos en la última hora, el siguiente intento va "no antes de" que el más viejo de esos 5 cumpla la hora. **La espera del TOTP no los bloquea**, así que el dueño puede entrar con un código de recuperación aunque un atacante tenga el TOTP en espera de 1 hora.
   2. **Acierto parcial:** con 2FA pendiente (verificarlo, o enrolarlo si es ADMIN), la contraseña correcta queda como `PARTIAL`: no reinicia contadores ni hace conocida la IP. Lo hace recién el login completo (2FA correcto), que deja su propia fila `SUCCESS`.
-  3. **Límite absoluto de 5 códigos incorrectos por sesión parcial** (`mfa_verify` o `mfa_enroll`), no configurable. Al 5.º, la sesión se revoca (`MFA_ATTEMPTS`), la respuesta es 401 `MFA_ATTEMPTS_EXCEEDED` y hay que volver a entrar con la contraseña.
-  4. **Cada fallo deja `auth.mfa_failed`**, y cada 10 fallos sin reinicio, `auth.mfa_suspicious_attempts` (configurable con `mfaAlertThreshold`). Un login por contraseña no reinicia esa cuenta.
-     - **Desde el umbral de alerta (10), cada fallo va también al log de errores de la API** (nivel `error`, evento `auth.mfa_failures_accumulated`). Lleva solo el id del usuario y de la organización, si es ADMIN, el conteo y la espera que le toca; nunca el nombre de usuario, la IP ni el código. El monitoreo del HITO 7 debe notificarlo (`ESTADO.md`).
-  5. **Mismo contador** para el TOTP y los códigos de recuperación del login, el enrolamiento, el paso reciente y la regeneración de códigos.
-  6. **`unlock-user`** reinicia también el contador del 2FA.
-- **Tests (`mfa.int.test.ts`, 20–25, y `auth-policy.test.ts`):**
+  3. **Límite absoluto de 5 códigos incorrectos por sesión parcial** (`mfa_verify` o `mfa_enroll`), de cualquiera de los dos tipos, no configurable. Al 5.º, la sesión se revoca (`MFA_ATTEMPTS`), la respuesta es 401 `MFA_ATTEMPTS_EXCEEDED` y hay que volver a entrar con la contraseña.
+  4. **Cada fallo deja `auth.mfa_failed`** (con el tipo de código), y cada 10 fallos de un mismo contador sin reinicio, `auth.mfa_suspicious_attempts` (configurable con `mfaAlertThreshold`). Un login por contraseña no reinicia esa cuenta.
+     - **Desde el umbral de alerta (10), cada fallo va también al log de errores de la API** (nivel `error`, evento `auth.mfa_failures_accumulated`). Lleva solo el id del usuario y de la organización, si es ADMIN, el tipo de código, el conteo y la espera que le toca; nunca el nombre de usuario, la IP ni el código. El monitoreo del HITO 7 debe notificarlo (`ESTADO.md`).
+  5. **`unlock-user`** reinicia los dos contadores del 2FA.
+- **Tests (`mfa.int.test.ts`, 10 y 20–27, y `auth-policy.test.ts`):**
   - el ciclo "login, 5 códigos malos, otro login" acumula la espera (1 y 2 s; luego 4 s; luego el tope de 60 s) y termina en 429; el 5.º fallo revoca la sesión parcial; cada fallo deja su evento y a los 10 sale la alerta;
   - un login parcial no hace conocida la IP ni reinicia el contador de contraseña;
   - la IP de un login completo sigue conocida y exenta del retraso por cuenta;
-  - `unlock-user` reinicia el contador del 2FA;
-  - códigos de recuperación, paso reciente y regeneración cuentan igual que el TOTP del login, y ninguno toca el contador de contraseña;
+  - `unlock-user` reinicia los dos contadores (TOTP y códigos de recuperación);
+  - paso reciente y regeneración cuentan en el contador del TOTP; un código de recuperación incorrecto no suma a ese contador, y ninguno toca el contador de contraseña;
+  - 6 códigos de recuperación incorrectos seguidos reciben 429 (el 6.º, en otra sesión, porque el 5.º agota la sesión parcial); a la hora, el correcto entra;
+  - con el TOTP en espera de 1 hora, un código de recuperación correcto entra y reinicia los dos contadores;
+  - un atacante que renueva cada hora el tope del TOTP no impide entrar con un código de recuperación válido;
   - tope escalonado: tras 20 fallos el siguiente intento recibe 429 con 15 min, tras 50 con 1 h; un login por contraseña no lo reinicia y `unlock-user` sí; los fallos 20, 21 y 50 quedan en el log de errores sin datos sensibles.
 - **Riesgo residual (estimación del 2026-11-07, [especulando], sin medir):** se supone un atacante que ya tiene la contraseña y prueba códigos al azar. En cada intento acierta con probabilidad de unos 3 en un millón (los códigos válidos son el del paso actual y uno de cada lado).
   - **Solo con el tope de 60 s** (la corrección anterior): unos 1.440 códigos por día. Probabilidad de acertar: ≈ 12 % en 30 días y ≈ 79 % en un año. Era **medio**, no bajo como decía la versión anterior de este riesgo.
   - **Con el tope escalonado:** los primeros 20 fallos llevan unos 12 minutos, los 30 siguientes unas 7,5 horas y después va uno por hora, unos 24 por día. Probabilidad de acertar: ≈ 0,2 % en 30 días y ≈ 2,6 % en un año.
-  - A eso se suma la detección: alerta en la auditoría desde el 10.º fallo y una línea en el log de errores por cada fallo desde ahí.
-  - Queda **bajo** cuando se fusione **y** alguien atienda la alerta (monitoreo del HITO 7). Sin nadie que mire, el 2,6 % anual por cuenta es lo que queda.
-  - **Efecto secundario aceptado:** quien tiene la contraseña puede dejar al dueño de la cuenta esperando hasta 1 h para entrar con el 2FA. Se resuelve con `unlock-user` y un cambio de contraseña, que de todos modos corresponde si alguien más la conoce.
+  - **Códigos de recuperación:** a lo sumo 5 por hora, unos 120 por día, contra 10 códigos de ~93 bits. La probabilidad de acertar es despreciable (del orden de 10⁻²² en un año).
+  - A eso se suma la detección: alerta en la auditoría desde el 10.º fallo de un contador y una línea en el log de errores por cada fallo desde ahí.
+  - **Queda medio mientras no exista el monitoreo del HITO 7**, aunque se fusione: sin nadie que reciba la alerta, nada corta un ataque que dura meses, y el 2,6 % anual por cuenta es lo que queda. Baja a **bajo** cuando el monitoreo notifique `auth.mfa_failures_accumulated` y alguien lo atienda.
+  - **Efecto secundario aceptado:** quien tiene la contraseña puede dejar el TOTP del dueño en espera de hasta 1 h. El dueño entra igual con un código de recuperación. Si el atacante además gasta los 5 intentos por hora de recuperación con códigos falsos, también los bloquea: el dueño queda fuera hasta que un admin corra `unlock-user`. Se resuelve con `unlock-user` y un cambio de contraseña, que de todos modos corresponde si alguien más la conoce.
   - Hasta fusionarlo, **alto**, y rige la condición de no exponer ningún entorno a internet (`ESTADO.md`).
 - **Qué falta:**
   1. Que el CI de GitHub pase con la corrección y se revise el PR de 0B.4 + 0B.5.

@@ -168,7 +168,7 @@ Requisitos de la API para cualquier entorno que no sea un desarrollo local. La c
 Además, en cada entorno:
 - **Retención de `login_attempt`: 90 días**, nunca menos que `knownIpDays` (30): la "IP conocida" de ADR-023 depende de ella. La purga automática llega con los backups (0B.10); hasta entonces no se borra nada.
 - **Retención de `mfa_attempt` (R-04): la misma, 90 días**, con la misma purga de 0B.10.
-- **Requisito para el monitoreo del HITO 7 (R-04):** debe notificar a una persona cada línea del log de errores con el evento `auth.mfa_failures_accumulated`. La API la escribe con nivel `error` por cada fallo del 2FA desde el 10.º acumulado sin acierto, sin datos sensibles. Sin esa notificación, el riesgo residual de R-04 no baja a "bajo".
+- **Requisito para el monitoreo del HITO 7 (R-04):** debe notificar a una persona cada línea del log de errores con el evento `auth.mfa_failures_accumulated`. La API la escribe con nivel `error` por cada fallo del 2FA desde el 10.º acumulado sin acierto en el mismo contador (TOTP o códigos de recuperación), sin datos sensibles. **Mientras no exista ese monitoreo, el riesgo residual de R-04 es medio**, aunque la corrección esté fusionada.
 - La API no debe ser alcanzable sin pasar por el proxy. Aunque lo fuera, una petición directa conserva su IP real, porque solo cuenta el `X-Forwarded-For` del proxy de confianza.
 - Primera vez con la red nueva de Compose (subred `172.30.0.0/24`): `docker compose down` (sin `-v`) antes de `up`.
 - Después de migrar una base existente a 0003: volver a correr `pnpm db:seed -- --yes-dev-seed` en desarrollo, o `create-admin` en una instalación nueva (`user_branch_role` no se migró).
