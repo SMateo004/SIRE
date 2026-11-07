@@ -49,6 +49,8 @@ services:
       AUTH_ALLOWED_ORIGINS: ${AUTH_ALLOWED_ORIGINS:-http://localhost:8080}
       # Solo el X-Forwarded-For que agrega Caddy (dirección fija en la red de Compose, abajo).
       TRUST_PROXY: ${TRUST_PROXY:-172.30.0.10}
+      # Hilos de libuv, donde corre argon2id (R-03). Igual que en el Dockerfile.
+      UV_THREADPOOL_SIZE: ${UV_THREADPOOL_SIZE:-4}
     depends_on:
       db:
         condition: service_healthy
