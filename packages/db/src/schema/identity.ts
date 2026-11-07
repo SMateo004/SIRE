@@ -157,6 +157,35 @@ export const loginAttempt = pgTable(
   ],
 );
 
+// Intentos de código del 2FA (TOTP y códigos de recuperación), aparte del login por contraseña
+// (R-04): un login por contraseña no reinicia este contador. Solo un 2FA correcto o unlock-user lo
+// hacen. session_id es nulo en la fila UNLOCKED de unlock-user.
+export const mfaAttempt = pgTable(
+  'mfa_attempt',
+  {
+    id: id(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organization.id),
+    userId: uuid()
+      .notNull()
+      .references(() => appUser.id),
+    sessionId: uuid().references(() => authSession.id),
+    ip: inet(),
+    // LOGIN, ENROLL, STEP_UP, REGENERATE o UNLOCK.
+    purpose: text().notNull(),
+    // TOTP o RECOVERY_CODE; nulo en UNLOCK.
+    kind: text(),
+    success: boolean().notNull(),
+    reason: text().notNull(),
+    occurredAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('mfa_attempt_user_idx').on(t.userId, t.occurredAt),
+    index('mfa_attempt_session_idx').on(t.sessionId),
+  ],
+);
+
 // Catálogo de permisos (RBAC-01, ADR-006 §5). Lo siembra la migración 0003 desde PERMISSIONS de
 // @sisrep/shared; un test compara las dos listas.
 export const permission = pgTable('permission', {
