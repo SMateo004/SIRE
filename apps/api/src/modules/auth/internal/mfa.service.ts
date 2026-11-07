@@ -52,6 +52,8 @@ export function normalizeRecoveryCode(input: string): string {
 
 export const mfaFailed = () =>
   new PublicHttpError(401, 'MFA_FAILED', 'Código incorrecto o vencido.');
+export const mfaAlreadyConfirmed = () =>
+  new PublicHttpError(403, 'MFA_ALREADY_CONFIRMED', 'El 2FA ya está activo en esta cuenta.');
 export const stepUpRequired = () =>
   new PublicHttpError(403, 'STEP_UP_REQUIRED', 'Confirma con tu código de autenticación.');
 
@@ -97,20 +99,20 @@ export class MfaService {
   // ADR-020 §4: crea (o reemplaza, si todavía no se confirmó) el secreto y devuelve la URI otpauth.
   async startEnrollment(auth: RequestAuth): Promise<{ otpauthUri: string }> {
     const account = auth.account;
-    const [existing] = await this.db
-      .select({ confirmedAt: userMfa.confirmedAt })
-      .from(userMfa)
-      .where(eq(userMfa.userId, account.id));
-    if (existing?.confirmedAt) throw new ConflictException('El 2FA ya está confirmado.');
     const secret = generateTotpSecret();
     const sealed = sealSecret(this.keys.encryption, secret);
-    await this.db
+    // Un 2FA confirmado no se reemplaza por esta vía (403): solo con mfa-reset o reset-mfa. La
+    // condición va en el mismo upsert, así una confirmación simultánea no se pisa.
+    const [written] = await this.db
       .insert(userMfa)
       .values({ userId: account.id, totpSecretEncrypted: sealed })
       .onConflictDoUpdate({
         target: userMfa.userId,
         set: { totpSecretEncrypted: sealed, lastUsedStep: null, confirmedAt: null },
-      });
+        setWhere: isNull(userMfa.confirmedAt),
+      })
+      .returning({ userId: userMfa.userId });
+    if (!written) throw mfaAlreadyConfirmed();
     return { otpauthUri: otpauthUri(secret, account.username) };
   }
 
@@ -122,6 +124,7 @@ export class MfaService {
     meta: ClientMeta,
   ): Promise<{ tokens: IssuedTokens; recoveryCodes: string[] }> {
     const account = auth.account;
+    if (account.mfaConfirmed) throw mfaAlreadyConfirmed();
     const attemptId = await this.reserve(account, meta);
     const [row] = await this.db.select().from(userMfa).where(eq(userMfa.userId, account.id));
     const step =
@@ -137,10 +140,12 @@ export class MfaService {
 
     return this.db.transaction(async (tx) => {
       await this.attempts.close(tx, attemptId, account.id, LOGIN_ATTEMPT_REASONS.confirmed, true);
-      await tx
+      const [confirmed] = await tx
         .update(userMfa)
         .set({ confirmedAt: sql`now()`, lastUsedStep: BigInt(step) })
-        .where(eq(userMfa.userId, account.id));
+        .where(and(eq(userMfa.userId, account.id), isNull(userMfa.confirmedAt)))
+        .returning({ userId: userMfa.userId });
+      if (!confirmed) throw mfaAlreadyConfirmed();
       const recoveryCodes = await this.replaceRecoveryCodes(tx, account.id);
       await this.markSessionVerified(tx, auth.sessionId);
       await this.record(tx, account, {
