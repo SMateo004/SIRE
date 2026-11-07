@@ -537,16 +537,20 @@ describe('autenticación (ADR-005)', () => {
       const hasher = app.get(PasswordHasher, { strict: false });
       const verify = vi.spyOn(hasher, 'verify');
       try {
-        const results = await Promise.all(
-          Array.from({ length: 20 }, () =>
-            login({ username: 'fantasma-en-paralelo', password: WRONG }, nextIp()),
-          ),
-        );
-        const codes = results.map((r) => r.statusCode);
-        // Mismo resultado que con ADMIN: el atacante no distingue una cuenta inexistente.
-        expect(codes.filter((c) => c === 401)).toHaveLength(5);
-        expect(codes.filter((c) => c === 429)).toHaveLength(15);
-        expect(verify).toHaveBeenCalledTimes(5);
+        // Con el reloj detenido, como el caso de ADMIN: si los 20 tardan más de 1 s en una máquina
+        // cargada, con el reloj real se abriría la ventana del 6.º y el resultado dependería del tiempo.
+        await withFrozenClock(['fantasma-en-paralelo'], async () => {
+          const results = await Promise.all(
+            Array.from({ length: 20 }, () =>
+              login({ username: 'fantasma-en-paralelo', password: WRONG }, nextIp()),
+            ),
+          );
+          const codes = results.map((r) => r.statusCode);
+          // Mismo resultado que con ADMIN: el atacante no distingue una cuenta inexistente.
+          expect(codes.filter((c) => c === 401)).toHaveLength(5);
+          expect(codes.filter((c) => c === 429)).toHaveLength(15);
+          expect(verify).toHaveBeenCalledTimes(5);
+        });
       } finally {
         verify.mockRestore();
       }
