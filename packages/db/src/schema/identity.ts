@@ -69,11 +69,17 @@ export const userMfaRecoveryCode = pgTable(
     userId: uuid()
       .notNull()
       .references(() => appUser.id),
+    // HMAC-SHA256 del código con la llave key_id (ADR-025 §1), en hex. Nunca el código.
     codeHash: text().notNull(),
+    keyId: text().notNull(),
     usedAt: timestamp({ withTimezone: true }),
     createdAt: createdAt(),
   },
-  (t) => [index('user_mfa_recovery_code_user_idx').on(t.userId)],
+  (t) => [
+    index('user_mfa_recovery_code_user_idx').on(t.userId),
+    // La verificación busca por igualdad, acotada por usuario (ADR-025 §1).
+    uniqueIndex('user_mfa_recovery_code_user_hash_uq').on(t.userId, t.codeHash),
+  ],
 );
 
 // PIN de autorización (AUTH-10), distinto de la contraseña.
@@ -106,6 +112,8 @@ export const authSession = pgTable(
     absoluteExpiresAt: timestamp({ withTimezone: true }).notNull(),
     revokedAt: timestamp({ withTimezone: true }),
     revokedReason: text(),
+    // Último TOTP verificado en esta sesión: el paso reciente de ADR-025 §2.
+    mfaVerifiedAt: timestamp({ withTimezone: true }),
   },
   (t) => [index('auth_session_user_idx').on(t.userId)],
 );
