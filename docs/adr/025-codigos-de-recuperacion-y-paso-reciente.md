@@ -1,6 +1,6 @@
 # ADR-025: Códigos de recuperación con HMAC-SHA256 y paso reciente con TOTP
 
-- **Estado**: Aceptado (2026-11-06, para 0B.5). **Reemplaza ADR-020 §5** (cómo se generan y guardan los códigos de recuperación). Agrega el **paso reciente** (TOTP reciente) para las acciones sensibles. El resto de ADR-020 sigue vigente.
+- **Estado**: Aceptado (2026-11-06, para 0B.5). **Reemplaza ADR-020 §5** (cómo se generan y guardan los códigos de recuperación). Agrega el **paso reciente** (TOTP reciente) para las acciones sensibles. El resto de ADR-020 sigue vigente. **Anexo 2026-11-07** (a pedido del dueño): rotación y pérdida de las llaves del 2FA; no cambia ninguna decisión.
 - **Relacionado**: ADR-019, ADR-020, ADR-024, ADR-006; `docs/seguridad/modelo-amenazas.md` R-02 y R-03
 
 ## Contexto
@@ -47,6 +47,49 @@ ADR-020 §5 guardaba los códigos de recuperación con argon2id, como las contra
 - `MFA_RECOVERY_HMAC_KEY` entra en la gestión de secretos y en el backup de configuración, junto con `MFA_ENCRYPTION_KEY`. Sin ella, ningún código de recuperación sirve.
 - Hace falta una migración en 0B.5 para `user_mfa_recovery_code.key_id`, el índice único y `auth_session.mfa_verified_at`.
 - 0B.6 y 0B.8 tienen que marcar sus acciones sensibles con el requisito de paso reciente, y un meta-test lo verifica.
+
+## Anexo (2026-11-07): rotación y pérdida de las llaves del 2FA
+
+Vale para las dos llaves: `MFA_ENCRYPTION_KEY` (cifra el secreto TOTP, ADR-020 §3) y `MFA_RECOVERY_HMAC_KEY` (§1). Cada una tiene su id (`…_KEY_ID`) y admite una anterior (`MFA_PREVIOUS_…_KEY` + `…_KEY_ID`). Se generan con `pnpm --filter @sisrep/api gen:mfa-keys`.
+
+### Rotación planificada
+
+- **Llave de cifrado.**
+  - La nueva pasa a `MFA_ENCRYPTION_KEY` con un id nuevo, y la actual a `MFA_PREVIOUS_ENCRYPTION_KEY`.
+  - Los secretos cifrados con la anterior se siguen descifrando, porque cada valor lleva el id de su llave. Los enrolamientos nuevos usan la nueva.
+  - Hoy un secreto solo se vuelve a cifrar cuando la cuenta enrola de nuevo, así que la anterior debe quedar configurada mientras exista alguna fila de `user_mfa` cifrada con ella. **[PENDIENTE]**: un comando que vuelva a cifrar todos los secretos con la llave actual, para poder retirar la anterior sin pedir reenrolamientos. Hasta que exista, no se retira.
+- **Llave del HMAC.**
+  - La nueva pasa a `MFA_RECOVERY_HMAC_KEY` y la actual a `MFA_PREVIOUS_RECOVERY_HMAC_KEY`.
+  - Se verifica con las dos, y los códigos nuevos usan la nueva. Cada fila guarda su `key_id`.
+  - La anterior se retira cuando ya no quedan códigos sin usar con su id: `select count(*) from user_mfa_recovery_code where key_id = '<id anterior>' and used_at is null` da 0. Para llegar ahí antes, cada usuario regenera sus códigos con un TOTP (`POST /auth/mfa/recovery-codes`). Retirarla antes invalida esos códigos, pero el TOTP de cada cuenta sigue funcionando.
+- Cada rotación se registra en el registro de operaciones de 0B.10 con la fecha y los ids, nunca con los valores.
+
+### Pérdida de una llave
+
+- **Se pierde `MFA_ENCRYPTION_KEY` (y no hay copia):**
+  - los secretos TOTP no se pueden recuperar y ningún TOTP verifica;
+  - los códigos de recuperación siguen sirviendo para entrar, porque no usan esa llave;
+  - el paso reciente, que exige TOTP, no está disponible.
+  - **Procedimiento:**
+    1. configurar una llave nueva, porque sin llave la API no arranca;
+    2. con acceso al servidor, correr `pnpm reset-mfa -- --username <usuario>` para cada cuenta con 2FA, que revoca sus sesiones y queda auditado como acción de sistema;
+    3. cada ADMIN enrola de nuevo en su siguiente login.
+- **Se pierde `MFA_RECOVERY_HMAC_KEY`:**
+  - ningún código de recuperación verifica, y el TOTP sigue funcionando;
+  - **procedimiento:** configurar una llave nueva, y que cada usuario regenere sus códigos con su TOTP;
+  - quien haya perdido también el teléfono necesita `reset-mfa`.
+- **Se filtra una llave** (sospecha o confirmación):
+  - se rota de inmediato y se retira la anterior;
+  - si se filtró la de cifrado junto con la base, los secretos TOTP quedan expuestos: `reset-mfa` para todas las cuentas y reenrolamiento;
+  - si se filtró solo la del HMAC, los códigos no quedan expuestos (el HMAC no se invierte y son 93 bits); se rota y cada usuario regenera sus códigos.
+
+### Respaldo (0B.10)
+
+- Las dos llaves **se respaldan aparte de la base**: en otro destino y con otras credenciales que los backups de PostgreSQL, nunca en el mismo archivo ni en el mismo bucket.
+  - Un backup de la base sin las llaves no permite descifrar los secretos TOTP ni verificar códigos.
+  - Las llaves sin la base no sirven para nada.
+- La prueba de restauración de 0B.10 incluye las llaves: se restaura la base, se configuran las llaves respaldadas y se verifica un TOTP y un código de recuperación de una cuenta de prueba.
+- Perder el respaldo de las llaves equivale a perder las llaves (ver arriba): cada copia se verifica al crearla.
 
 ## Verificación (tests de 0B.5)
 
