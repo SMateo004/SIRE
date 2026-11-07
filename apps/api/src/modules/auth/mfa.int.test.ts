@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { configureApp, createAdapter } from '../../app.js';
 import { AppModule } from '../../app.module.js';
 import { ResetMfaError, resetMfa } from '../../cli/reset-mfa-core.js';
+import { unlockUser } from '../../cli/unlock-user-core.js';
 import { DEV_SEED, seedDev } from '../../cli/seed-dev.js';
 import {
   base32Encode,
@@ -20,8 +21,10 @@ import {
 } from '../../infra/crypto/index.js';
 import { createLogger, PinoNestLogger } from '../../infra/logging/index.js';
 import { testAppConfig } from '../../testing/app-config.js';
+import { FrozenAttemptClock } from '../../testing/frozen-clock.js';
 import { enrollMfa, secretFromUri, totpNow } from '../../testing/mfa-client.js';
 import { REFRESH_COOKIE } from './index.js';
+import { AttemptClock } from './internal/credential-attempts.js';
 import {
   formatRecoveryCode,
   MfaKeys,
@@ -123,6 +126,42 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
         )
       )[0]!.n,
     );
+  // Reloj de ADR-023 y R-04: suelto es el de la base; detenido, el test avanza el tiempo a mano.
+  const clock = new FrozenAttemptClock();
+  async function withFrozenClock(body: () => Promise<void>): Promise<void> {
+    const [row] = await q<{ now: Date }>('select now() as now');
+    clock.freeze(row!.now);
+    try {
+      await body();
+    } finally {
+      clock.release();
+    }
+  }
+  // Un TOTP de 6 dígitos que no es ninguno de los aceptados ahora (paso actual ± 1).
+  const wrongTotp = (secret: Buffer) => {
+    const valid = new Set([-1, 0, 1].map((o) => totpNow(secret, o)));
+    let code: string;
+    do code = randomBytes(4).readUInt32BE(0).toString().slice(-6).padStart(6, '0');
+    while (valid.has(code));
+    return code;
+  };
+  const wrongRecovery = () => formatRecoveryCode(generateTemporaryPassword(16));
+  const wrongPassword = () => `mal-${randomBytes(6).toString('hex')}`;
+  type Reply = Awaited<ReturnType<typeof post>>;
+  const expectMfaThrottled = (res: Reply, retryAfter: number) => {
+    expect(res.statusCode).toBe(429);
+    expect(res.json()).toMatchObject({ error: { code: 'LOGIN_THROTTLED' } });
+    expect(Number(res.headers['retry-after'])).toBe(retryAfter);
+  };
+  const auditCount = async (action: string, entityId: string) =>
+    Number(
+      (
+        await q<{ n: string }>(
+          'select count(*) as n from audit_event where action = $1 and entity_id = $2',
+          [action, entityId],
+        )
+      )[0]!.n,
+    );
   const auditOf = (action: string, entityId: string) =>
     q<{ actor_user_id: string | null; request_id: string | null }>(
       'select actor_user_id, request_id from audit_event where action = $1 and entity_id = $2',
@@ -145,7 +184,10 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
     const logger = createLogger(config, stream);
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule.forRoot(config, logger)],
-    }).compile();
+    })
+      .overrideProvider(AttemptClock)
+      .useValue(clock)
+      .compile();
     app = await configureApp(
       moduleRef.createNestApplication<NestFastifyApplication>(createAdapter(logger, config), {
         logger: new PinoNestLogger(logger),
@@ -560,6 +602,202 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
       ]);
       expect((await login(admin.username)).scope).toBe('mfa_enroll');
       await expect(resetMfa(conn.db, { username: admin.username })).rejects.toThrow(ResetMfaError);
+    });
+  });
+
+  describe('contador del 2FA aparte de la contraseña (R-04)', () => {
+    // Fallos seguidos con un token: si llega un 429, avanza el reloj lo que pide Retry-After y
+    // reintenta. Devuelve las esperas y la última respuesta.
+    async function failCodes(token: string, secret: Buffer, ip: string | undefined, count: number) {
+      const waits: number[] = [];
+      let res: Reply | undefined;
+      for (let i = 0; i < count; i++) {
+        res = await verify(token, { code: wrongTotp(secret) }, ip);
+        if (res.statusCode === 429) {
+          const wait = Number(res.headers['retry-after']);
+          waits.push(wait);
+          clock.advance(wait * 1000);
+          res = await verify(token, { code: wrongTotp(secret) }, ip);
+        }
+        expect(res.statusCode).toBe(401);
+      }
+      return { waits, last: res! };
+    }
+
+    it('20. el ciclo "login, 5 códigos malos, otro login" acumula la espera y termina en 429', async () => {
+      const admin = await enrolledAdmin();
+      // Una IP distinta en cada request: el contador del 2FA es por usuario, y así el rate limit de
+      // ráfagas por IP (20 en 10 s, otro control) no se mezcla con lo que mide el test.
+      const ip = undefined;
+      await withFrozenClock(async () => {
+        // Primera sesión parcial: 5 códigos malos; desde el 3.er fallo, 1 y 2 s de espera.
+        let session = await login(admin.username, ip);
+        expect(session.scope).toBe('mfa_verify');
+        const first = await failCodes(session.accessToken, admin.secret, ip, 5);
+        expect(first.waits).toEqual([1, 2]);
+        // El 5.º agota la sesión parcial: queda revocada y ni el código correcto sirve con ese token.
+        expect(first.last.json()).toMatchObject({ error: { code: 'MFA_ATTEMPTS_EXCEEDED' } });
+        await forgetLastStep(admin.id);
+        expect(
+          (await verify(session.accessToken, { code: totpNow(admin.secret) }, ip)).statusCode,
+        ).toBe(401);
+        expect(
+          await q(
+            `select 1 from auth_session where user_id = $1 and revoked_reason = 'MFA_ATTEMPTS'`,
+            [admin.id],
+          ),
+        ).toHaveLength(1);
+
+        // Otro login con la contraseña no reinicia el contador del 2FA: con 5 fallos, 4 s.
+        session = await login(admin.username, ip);
+        expectMfaThrottled(
+          await verify(session.accessToken, { code: totpNow(admin.secret) }, ip),
+          4,
+        );
+        await failCodes(session.accessToken, admin.secret, ip, 5);
+
+        // Tercer login: 10 fallos acumulados, la espera está en el tope de 60 s.
+        session = await login(admin.username, ip);
+        expectMfaThrottled(
+          await verify(session.accessToken, { code: totpNow(admin.secret) }, ip),
+          60,
+        );
+
+        // Cada fallo dejó auth.mfa_failed; a los 10, la alerta.
+        expect(await auditCount('auth.mfa_failed', admin.id)).toBe(10);
+        expect(await auditCount('auth.mfa_suspicious_attempts', admin.id)).toBe(1);
+
+        // Pasado el tiempo, el código correcto entra y reinicia el contador: un fallo no espera.
+        clock.advance(60_000);
+        await forgetLastStep(admin.id);
+        expect(
+          (await verify(session.accessToken, { code: totpNow(admin.secret) }, ip)).statusCode,
+        ).toBe(200);
+        session = await login(admin.username, ip);
+        expect(
+          (await verify(session.accessToken, { code: wrongTotp(admin.secret) }, ip)).statusCode,
+        ).toBe(401);
+      });
+    });
+
+    it('21. un login parcial no hace conocida la IP ni reinicia el contador de contraseña', async () => {
+      const admin = await enrolledAdmin();
+      const partialIp = nextIp();
+      const wrong = { username: admin.username, password: wrongPassword() };
+      const right = { username: admin.username, password: PASSWORD };
+      await withFrozenClock(async () => {
+        // 4 fallos de contraseña, bajo el umbral de 5 de la cuenta…
+        for (let i = 0; i < 4; i++) {
+          expect((await post('/api/v1/auth/login', null, wrong)).statusCode).toBe(401);
+        }
+        // …un login correcto que se queda en mfa_verify…
+        expect((await login(admin.username, partialIp)).scope).toBe('mfa_verify');
+        expect(
+          await q('select reason, success from login_attempt where user_id = $1 and ip = $2', [
+            admin.id,
+            partialIp,
+          ]),
+        ).toEqual([{ reason: 'PARTIAL', success: true }]);
+        // …no reinicia el contador: un fallo más llega al umbral y el siguiente espera…
+        expect((await post('/api/v1/auth/login', null, wrong)).statusCode).toBe(401);
+        expect((await post('/api/v1/auth/login', null, right)).statusCode).toBe(429);
+        // …y la IP del login parcial no quedó conocida: desde ella también espera.
+        expect((await post('/api/v1/auth/login', null, right, partialIp)).statusCode).toBe(429);
+      });
+    });
+
+    it('22. la IP de un login completo (con 2FA) sigue conocida y exenta del retraso por cuenta', async () => {
+      const admin = await createUser(adminRoleId);
+      const homeIp = nextIp();
+      // Login y enrolamiento desde homeIp: es el login completo.
+      const { accessToken } = await login(admin.username, homeIp);
+      const enrolled = await enrollMfa(app, accessToken, homeIp);
+      const wrong = { username: admin.username, password: wrongPassword() };
+      await withFrozenClock(async () => {
+        for (let i = 0; i < 6; i++) await post('/api/v1/auth/login', null, wrong);
+        // Desde una IP desconocida, la cuenta espera…
+        expect(
+          (await post('/api/v1/auth/login', null, { username: admin.username, password: PASSWORD }))
+            .statusCode,
+        ).toBe(429);
+        // …desde la conocida, no, y el login se completa con el TOTP.
+        const home = await login(admin.username, homeIp);
+        await forgetLastStep(admin.id);
+        expect(
+          (await verify(home.accessToken, { code: totpNow(enrolled.secret) }, homeIp)).statusCode,
+        ).toBe(200);
+      });
+    });
+
+    it('23. unlock-user reinicia también el contador del 2FA', async () => {
+      const admin = await enrolledAdmin();
+      const ip = nextIp();
+      await withFrozenClock(async () => {
+        const session = await login(admin.username, ip);
+        await failCodes(session.accessToken, admin.secret, ip, 3);
+        expectMfaThrottled(
+          await verify(session.accessToken, { code: totpNow(admin.secret) }, ip),
+          1,
+        );
+        await unlockUser(conn.db, { username: admin.username });
+        expect(
+          await q(
+            `select reason, success from mfa_attempt where user_id = $1 and purpose = 'UNLOCK'`,
+            [admin.id],
+          ),
+        ).toEqual([{ reason: 'UNLOCKED', success: true }]);
+        // Sin avanzar el reloj, el siguiente intento ya no espera.
+        await forgetLastStep(admin.id);
+        expect(
+          (await verify(session.accessToken, { code: totpNow(admin.secret) }, ip)).statusCode,
+        ).toBe(200);
+      });
+    });
+
+    it('24. códigos de recuperación, paso reciente y regeneración cuentan igual que el TOTP del login', async () => {
+      const admin = await enrolledAdmin();
+      const ip = nextIp();
+      await withFrozenClock(async () => {
+        // Un fallo del paso reciente y uno de la regeneración, con la sesión full…
+        expect((await stepUp(admin.token, wrongTotp(admin.secret), ip)).statusCode).toBe(401);
+        const regen = await post(
+          '/api/v1/auth/mfa/recovery-codes',
+          admin.token,
+          { code: wrongTotp(admin.secret) },
+          ip,
+        );
+        expect(regen.statusCode).toBe(401);
+        // …y uno con código de recuperación en un login: van 3.
+        const session = await login(admin.username, ip);
+        expect(
+          (await verify(session.accessToken, { recoveryCode: wrongRecovery() }, ip)).statusCode,
+        ).toBe(401);
+        // El siguiente espera 1 s, sea TOTP o código de recuperación.
+        expectMfaThrottled(
+          await verify(session.accessToken, { code: totpNow(admin.secret) }, ip),
+          1,
+        );
+        expectMfaThrottled(
+          await verify(session.accessToken, { recoveryCode: admin.recoveryCodes[0]! }, ip),
+          1,
+        );
+        const failed = await q<{ purpose: string; kind: string }>(
+          `select purpose, kind from mfa_attempt where user_id = $1 and reason = 'FAILED'`,
+          [admin.id],
+        );
+        expect(failed).toHaveLength(3);
+        expect(failed).toEqual(
+          expect.arrayContaining([
+            { purpose: 'STEP_UP', kind: 'TOTP' },
+            { purpose: 'REGENERATE', kind: 'TOTP' },
+            { purpose: 'LOGIN', kind: 'RECOVERY_CODE' },
+          ]),
+        );
+        // Ninguno pasó por el contador de contraseña.
+        expect(
+          await q('select 1 from login_attempt where user_id = $1 and not success', [admin.id]),
+        ).toHaveLength(0);
+      });
     });
   });
 
