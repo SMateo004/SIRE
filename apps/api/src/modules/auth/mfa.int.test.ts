@@ -128,11 +128,11 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
     );
   // Reloj de ADR-023 y R-04: suelto es el de la base; detenido, el test avanza el tiempo a mano.
   const clock = new FrozenAttemptClock();
-  async function withFrozenClock(body: () => Promise<void>): Promise<void> {
+  async function withFrozenClock(body: (frozenAt: Date) => Promise<void>): Promise<void> {
     const [row] = await q<{ now: Date }>('select now() as now');
     clock.freeze(row!.now);
     try {
-      await body();
+      await body(row!.now);
     } finally {
       clock.release();
     }
@@ -798,6 +798,94 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
           await q('select 1 from login_attempt where user_id = $1 and not success', [admin.id]),
         ).toHaveLength(0);
       });
+    });
+
+    it('25. tope escalonado: con 20 fallos acumulados, 15 min; con 50, 1 h; unlock-user lo reinicia; desde el umbral, log de errores', async () => {
+      const logStart = logLines.length;
+      // Fallos sembrados justo después del enrolamiento (el último acierto), para llegar a los
+      // escalones sin 20 o 50 requests. Cuentan igual: el contador no tiene ventana.
+      const seedFailures = (userId: string, n: number, at: Date) =>
+        q(
+          `insert into mfa_attempt (organization_id, user_id, purpose, kind, success, reason, occurred_at)
+           select $1, $2, 'LOGIN', 'TOTP', false, 'FAILED', $3::timestamptz + interval '1 second'
+           from generate_series(1, $4)`,
+          [orgId, userId, at, n],
+        );
+      let admin!: Awaited<ReturnType<typeof enrolledAdmin>>;
+      await withFrozenClock(async (frozenAt) => {
+        // Con el reloj detenido, el acierto del enrolamiento queda en frozenAt.
+        admin = await enrolledAdmin();
+        await seedFailures(admin.id, 19, frozenAt);
+        // Dos horas después, la espera exponencial de esos 19 ya se cumplió.
+        clock.advance(2 * 3600 * 1000);
+        const session = await login(admin.username);
+        // El 20.º fallo…
+        expect(
+          (await verify(session.accessToken, { code: wrongTotp(admin.secret) })).statusCode,
+        ).toBe(401);
+        // …lleva la espera a 15 min.
+        expectMfaThrottled(
+          await verify(session.accessToken, { code: totpNow(admin.secret) }),
+          15 * 60,
+        );
+        clock.advance(15 * 60 * 1000 - 1000);
+        expectMfaThrottled(await verify(session.accessToken, { code: totpNow(admin.secret) }), 1);
+        clock.advance(1000);
+        expect(
+          (await verify(session.accessToken, { code: wrongTotp(admin.secret) })).statusCode,
+        ).toBe(401);
+        expectMfaThrottled(
+          await verify(session.accessToken, { code: totpNow(admin.secret) }),
+          15 * 60,
+        );
+
+        // 21 + 28 = 49; el 50.º lleva la espera a 1 h.
+        await seedFailures(admin.id, 28, frozenAt);
+        clock.advance(15 * 60 * 1000);
+        expect(
+          (await verify(session.accessToken, { code: wrongTotp(admin.secret) })).statusCode,
+        ).toBe(401);
+        expectMfaThrottled(
+          await verify(session.accessToken, { code: totpNow(admin.secret) }),
+          60 * 60,
+        );
+        // Un login por contraseña no lo reinicia.
+        const other = await login(admin.username);
+        expectMfaThrottled(
+          await verify(other.accessToken, { code: totpNow(admin.secret) }),
+          60 * 60,
+        );
+
+        // unlock-user reinicia todo: el código correcto entra sin esperar.
+        await unlockUser(conn.db, { username: admin.username });
+        // unlock-user escribe con la hora real de la base; el test adelantó su reloj más de 2 h, así
+        // que la fila se lleva a la hora detenida, después del último fallo.
+        await q(
+          `update mfa_attempt set occurred_at =
+             (select max(occurred_at) from mfa_attempt where user_id = $1) + interval '1 millisecond'
+           where user_id = $1 and reason = 'UNLOCKED'`,
+          [admin.id],
+        );
+        await forgetLastStep(admin.id);
+        expect((await verify(other.accessToken, { code: totpNow(admin.secret) })).statusCode).toBe(
+          200,
+        );
+      });
+
+      // Cada fallo desde el umbral de alerta (10) quedó en el log de errores, sin datos sensibles.
+      const entries = logLines
+        .slice(logStart)
+        .flatMap((line) => line.split('\n'))
+        .filter((line) => line.includes('auth.mfa_failures_accumulated'))
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(entries.map((e) => e.failedCount)).toEqual([20, 21, 50]);
+      for (const entry of entries) {
+        expect(entry).toMatchObject({ level: 50, userId: admin.id, admin: true });
+      }
+      expect(entries.at(-1)).toMatchObject({ retryAfterSeconds: 3600 });
+      const text = JSON.stringify(entries);
+      expect(text).not.toContain(admin.username);
+      expect(text).not.toMatch(/"(code|ip|recoveryCode)"/);
     });
   });
 
