@@ -11,12 +11,23 @@ import { configureApp, createAdapter } from '../../app.js';
 import { AppModule } from '../../app.module.js';
 import { ResetMfaError, resetMfa } from '../../cli/reset-mfa-core.js';
 import { DEV_SEED, seedDev } from '../../cli/seed-dev.js';
-import { base32Encode, keyedHash, openSecret, PasswordHasher } from '../../infra/crypto/index.js';
+import {
+  base32Encode,
+  generateTemporaryPassword,
+  keyedHash,
+  openSecret,
+  PasswordHasher,
+} from '../../infra/crypto/index.js';
 import { createLogger, PinoNestLogger } from '../../infra/logging/index.js';
 import { testAppConfig } from '../../testing/app-config.js';
 import { enrollMfa, secretFromUri, totpNow } from '../../testing/mfa-client.js';
 import { REFRESH_COOKIE } from './index.js';
-import { MfaKeys, normalizeRecoveryCode, RECOVERY_CODE_COUNT } from './internal/mfa.service.js';
+import {
+  formatRecoveryCode,
+  MfaKeys,
+  normalizeRecoveryCode,
+  RECOVERY_CODE_COUNT,
+} from './internal/mfa.service.js';
 
 // ADR-020 y ADR-025 contra PostgreSQL real y por HTTP. Los vectores de RFC 6238, la ventana de ±1
 // paso y el cifrado del secreto con otra llave están además en infra/crypto/totp.test.ts.
@@ -186,8 +197,15 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
       expect((await auditOf('mfa.enrolled', admin.id)).map((e) => e.actor_user_id)).toEqual([
         admin.id,
       ]);
-      // Ya confirmado, no se vuelve a enrolar.
-      expect((await post('/api/v1/auth/mfa/enroll', body.accessToken)).statusCode).toBe(409);
+      // Ya confirmado, ni con full se vuelve a enrolar: 403.
+      const again = await post('/api/v1/auth/mfa/enroll', body.accessToken);
+      expect(again.statusCode).toBe(403);
+      expect(again.json()).toMatchObject({ error: { code: 'MFA_ALREADY_CONFIRMED' } });
+      const reconfirm = await post('/api/v1/auth/mfa/enroll/confirm', body.accessToken, {
+        code: totpNow(secret, 1),
+      });
+      expect(reconfirm.statusCode).toBe(403);
+      expect(reconfirm.json()).toMatchObject({ error: { code: 'MFA_ALREADY_CONFIRMED' } });
     });
 
     it('2. el secreto no se guarda en claro; con otra llave no se descifra', async () => {
@@ -255,6 +273,96 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
       const token = before.json<{ accessToken: string }>().accessToken;
       expect((await verify(token, { code: totpNow(admin.secret) })).statusCode).toBe(200);
       expect((await refresh()).json<{ scope: string }>().scope).toBe('full');
+    });
+
+    it('17. la rotación del refresh conserva mfa_verified_at con la hora original, sin renovarla', async () => {
+      const admin = await enrolledAdmin();
+      await forgetLastStep(admin.id);
+      const ip = nextIp();
+      const res = await post(
+        '/api/v1/auth/login',
+        null,
+        { username: admin.username, password: PASSWORD },
+        ip,
+      );
+      let cookie = res.cookies.find((c) => c.name === REFRESH_COOKIE)!.value;
+      const challenge = res.json<{ accessToken: string }>().accessToken;
+      expect((await verify(challenge, { code: totpNow(admin.secret) }, ip)).statusCode).toBe(200);
+      const verifiedAt = async () =>
+        (
+          await q<{ t: string }>(
+            `select to_char(mfa_verified_at at time zone 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') as t
+             from auth_session where user_id = $1 and revoked_at is null and mfa_verified_at is not null
+             order by created_at desc limit 1`,
+            [admin.id],
+          )
+        )[0]!.t;
+      // Hace 4 min y 50 s: dentro de la ventana del paso reciente.
+      await ageStepUp(admin.id, 4 * 60 + 50);
+      const original = await verifiedAt();
+
+      let token = '';
+      for (let i = 0; i < 2; i++) {
+        const rotated = await app.inject({
+          method: 'POST',
+          url: '/api/v1/auth/refresh',
+          remoteAddress: nextIp(),
+          headers: { origin: 'http://localhost:8080' },
+          cookies: { [REFRESH_COOKIE]: cookie },
+        });
+        expect(rotated.statusCode).toBe(200);
+        expect(rotated.json<{ scope: string }>().scope).toBe('full');
+        token = rotated.json<{ accessToken: string }>().accessToken;
+        cookie = rotated.cookies.find((c) => c.name === REFRESH_COOKIE)!.value;
+        expect(await verifiedAt()).toBe(original);
+      }
+      // El paso reciente sigue contando desde la hora original: pasados los 5 min, el reset lo pide.
+      await ageStepUp(admin.id, 5 * 60 + 1);
+      const denied = await resetPassword(token, (await createUser()).id);
+      expect(denied.json()).toMatchObject({ error: { code: 'STEP_UP_REQUIRED' } });
+    });
+
+    it('18. con 2FA confirmado, la contraseña sola no permite volver a enrolarlo: 403 y nada cambia', async () => {
+      const admin = await enrolledAdmin();
+      const before = await q('select * from user_mfa where user_id = $1', [admin.id]);
+      const { accessToken, scope } = await login(admin.username);
+      expect(scope).toBe('mfa_verify');
+      expect((await post('/api/v1/auth/mfa/enroll', accessToken)).statusCode).toBe(403);
+      expect(
+        (
+          await post('/api/v1/auth/mfa/enroll/confirm', accessToken, {
+            code: totpNow(admin.secret),
+          })
+        ).statusCode,
+      ).toBe(403);
+      expect(await q('select * from user_mfa where user_id = $1', [admin.id])).toEqual(before);
+      // Y el secreto original sigue sirviendo.
+      await forgetLastStep(admin.id);
+      expect((await verify(accessToken, { code: totpNow(admin.secret) })).statusCode).toBe(200);
+    });
+
+    it('19. un intento de enrolamiento sobre una cuenta ya confirmada da 403 y no gasta intentos', async () => {
+      const admin = await enrolledAdmin();
+      const attempts = async () =>
+        Number(
+          (
+            await q<{ n: string }>(
+              'select count(*) as n from login_attempt where lower(username_attempted) = lower($1)',
+              [admin.username],
+            )
+          )[0]!.n,
+        );
+      const start = await attempts();
+      for (let i = 0; i < 5; i++) {
+        const enroll = await post('/api/v1/auth/mfa/enroll', admin.token);
+        expect(enroll.statusCode).toBe(403);
+        const confirm = await post('/api/v1/auth/mfa/enroll/confirm', admin.token, {
+          code: totpNow(admin.secret),
+        });
+        expect(confirm.statusCode).toBe(403);
+      }
+      expect(await attempts()).toBe(start);
+      expect((await get('/api/v1/auth/me', admin.token)).statusCode).toBe(200);
     });
   });
 
@@ -361,7 +469,8 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
       const admin = await enrolledAdmin();
       const ip = nextIp();
       const { accessToken } = await login(admin.username, ip);
-      const wrong = 'AAAA-BBBB-CCCC-DDDD';
+      // Código con el formato correcto que no es de la cuenta, generado en cada corrida.
+      const wrong = formatRecoveryCode(generateTemporaryPassword(16));
       for (let i = 0; i < 3; i++) {
         const res = await verify(accessToken, { recoveryCode: wrong }, ip);
         expect(res.statusCode).toBe(401);

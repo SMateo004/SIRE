@@ -47,7 +47,7 @@ export class MfaController {
     tags: ['auth'],
     responses: {
       200: { description: 'URI otpauth para el QR', schema: mfaEnrollResponse },
-      409: { description: 'El 2FA ya está confirmado' },
+      403: { description: 'El 2FA ya está confirmado (MFA_ALREADY_CONFIRMED)' },
     },
   })
   async enroll(
@@ -69,6 +69,7 @@ export class MfaController {
     responses: {
       200: { description: 'Token con alcance full y códigos', schema: mfaConfirmResponse },
       401: FAILED,
+      403: { description: 'El 2FA ya está confirmado (MFA_ALREADY_CONFIRMED)' },
       429: THROTTLED,
     },
   })
