@@ -231,13 +231,15 @@ export class AuthController {
     @Body(new ZodPipe(activeBranchBody)) body: z.infer<typeof activeBranchBody>,
     @Req() request: FastifyRequest,
   ): Promise<TokenResponse> {
-    const { account, sessionId } = authOf(request);
+    const { account, sessionId, mfaVerifiedAt } = authOf(request);
     // Sin acceso o inexistente: 404, para no revelar que existe (ADR-006 §4).
     if (!(await accessibleBranchIds(this.db, account)).includes(body.branchId)) {
       throw new NotFoundException();
     }
     await this.sessions.setActiveBranch(sessionId, body.branchId);
-    return this.body(await this.sessions.accessToken(account, sessionId, body.branchId));
+    return this.body(
+      await this.sessions.accessToken(account, sessionId, body.branchId, mfaVerifiedAt !== null),
+    );
   }
 
   private assertOrigin(request: FastifyRequest, { required }: { required: boolean }): void {

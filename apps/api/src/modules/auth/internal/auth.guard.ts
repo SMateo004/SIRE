@@ -18,6 +18,8 @@ export interface RequestAuth {
   sessionId: string;
   branchId: string | null;
   scope: TokenScope;
+  // Último TOTP verificado en esta sesión (paso reciente, ADR-025 §2).
+  mfaVerifiedAt: Date | null;
 }
 
 declare module 'fastify' {
@@ -67,6 +69,7 @@ export class AuthGuard implements CanActivate {
       sessionId: claims.sid,
       branchId: session.activeBranchId,
       scope: claims.scope,
+      mfaVerifiedAt: session.mfaVerifiedAt,
     };
     const store = requestContext.current();
     if (store) {

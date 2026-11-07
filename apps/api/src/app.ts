@@ -21,7 +21,7 @@ import { GLOBAL_PREFIX, UNPREFIXED_ROUTES } from './infra/openapi/index.js';
 const CREDENTIAL_BODY_LIMIT = 8 * 1024;
 function isCredentialRoute(url: string): boolean {
   const path = url.split('?')[0] ?? '';
-  return path.startsWith(`/${GLOBAL_PREFIX}/auth/`) || /\/password-reset$/.test(path);
+  return path.startsWith(`/${GLOBAL_PREFIX}/auth/`) || /\/(password|mfa)-reset$/.test(path);
 }
 
 export function createAdapter(

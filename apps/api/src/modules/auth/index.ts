@@ -7,6 +7,7 @@ export {
   applyPasswordReset,
   assertAdminCanLogIn,
 } from './internal/password.service.js';
+export { clearMfa } from './internal/mfa.service.js';
 export { REFRESH_COOKIE } from './internal/refresh-token.js';
 export {
   ACCESS_TOKEN_TTL_SECONDS,

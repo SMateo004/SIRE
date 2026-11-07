@@ -43,12 +43,12 @@ export async function loadAccountState(db: Executor, userId: string): Promise<Ac
   return row ?? null;
 }
 
-// ADR-005 §1. El cambio de contraseña va primero; con 2FA confirmado, el desafío (0B.5); un ADMIN
-// sin 2FA solo puede enrolarlo.
-export function scopeFor(account: AccountState): TokenScope {
+// ADR-005 §1. El cambio de contraseña va primero; con 2FA confirmado, el desafío hasta que la sesión
+// verifique un TOTP (o un código de recuperación); un ADMIN sin 2FA solo puede enrolarlo.
+export function scopeFor(account: AccountState, sessionMfaVerified = false): TokenScope {
   if (account.status === 'PENDING_PASSWORD_CHANGE') return 'password_change';
-  if (account.mfaConfirmed) return 'mfa_verify';
-  if (account.isAdmin) return 'mfa_enroll';
+  if (account.mfaConfirmed && !sessionMfaVerified) return 'mfa_verify';
+  if (account.isAdmin && !account.mfaConfirmed) return 'mfa_enroll';
   return 'full';
 }
 

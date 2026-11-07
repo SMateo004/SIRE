@@ -1,0 +1,384 @@
+import {
+  ConflictException,
+  ForbiddenException,
+  Inject,
+  Injectable,
+  NotFoundException,
+  type OnModuleInit,
+} from '@nestjs/common';
+import {
+  authSession,
+  type Database,
+  type Transaction,
+  userMfa,
+  userMfaRecoveryCode,
+} from '@sisrep/db';
+import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { randomBytes } from 'node:crypto';
+import type { Logger } from 'pino';
+import { AuditService, type AuditEventInput } from '../../../infra/audit/index.js';
+import { APP_CONFIG, type AppConfig, type KeyRingConfig } from '../../../infra/config/index.js';
+import {
+  generateTemporaryPassword,
+  generateTotpSecret,
+  type KeyRing,
+  keyedHash,
+  openSecret,
+  otpauthUri,
+  sealSecret,
+  verifyTotp,
+} from '../../../infra/crypto/index.js';
+import { DATABASE } from '../../../infra/database/index.js';
+import { PublicHttpError } from '../../../infra/http/index.js';
+import { LOGGER } from '../../../infra/logging/index.js';
+import { PermissionService } from '../../access/index.js';
+import { type AccountState, loadAccountState } from './account-state.js';
+import { AuthPolicyService } from './auth-policy.js';
+import type { RequestAuth } from './auth.guard.js';
+import { CredentialAttempts, LOGIN_ATTEMPT_REASONS } from './credential-attempts.js';
+import { type ClientMeta, type IssuedTokens, SessionService } from './session.service.js';
+
+// ADR-025 §1: 10 códigos de 16 caracteres del alfabeto de ADR-019 (~93 bits), en grupos de 4.
+export const RECOVERY_CODE_COUNT = 10;
+const RECOVERY_CODE_LENGTH = 16;
+
+export function formatRecoveryCode(raw: string): string {
+  return raw.match(/.{4}/g)!.join('-');
+}
+// Guiones y espacios se ignoran al verificar.
+export function normalizeRecoveryCode(input: string): string {
+  return input.replace(/[\s-]/g, '');
+}
+
+export const mfaFailed = () =>
+  new PublicHttpError(401, 'MFA_FAILED', 'Código incorrecto o vencido.');
+export const stepUpRequired = () =>
+  new PublicHttpError(403, 'STEP_UP_REQUIRED', 'Confirma con tu código de autenticación.');
+
+// Llaves del 2FA. Sin llave configurada, solo en development o test, se genera una efímera.
+@Injectable()
+export class MfaKeys implements OnModuleInit {
+  encryption!: KeyRing;
+  recoveryHmac!: KeyRing;
+
+  constructor(
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
+    @Inject(LOGGER) private readonly logger: Logger,
+  ) {}
+
+  onModuleInit(): void {
+    this.encryption = this.ring(this.config.mfa.encryption, 'MFA_ENCRYPTION_KEY');
+    this.recoveryHmac = this.ring(this.config.mfa.recoveryHmac, 'MFA_RECOVERY_HMAC_KEY');
+  }
+
+  private ring(configured: KeyRingConfig | null, name: string): KeyRing {
+    if (configured) return configured;
+    if (!this.config.auth.allowEphemeralKey) {
+      throw new Error(`Falta ${name}: la llave efímera es solo para development o test`);
+    }
+    const id = `ephemeral-${randomBytes(4).toString('hex')}`;
+    this.logger.warn({ kid: id }, `Sin ${name}: llave efímera de desarrollo`);
+    return { current: { id, key: randomBytes(32) } };
+  }
+}
+
+@Injectable()
+export class MfaService {
+  constructor(
+    @Inject(DATABASE) private readonly db: Database,
+    private readonly keys: MfaKeys,
+    private readonly policies: AuthPolicyService,
+    private readonly attempts: CredentialAttempts,
+    private readonly sessions: SessionService,
+    private readonly permissions: PermissionService,
+    private readonly audit: AuditService,
+  ) {}
+
+  // ADR-020 §4: crea (o reemplaza, si todavía no se confirmó) el secreto y devuelve la URI otpauth.
+  async startEnrollment(auth: RequestAuth): Promise<{ otpauthUri: string }> {
+    const account = auth.account;
+    const [existing] = await this.db
+      .select({ confirmedAt: userMfa.confirmedAt })
+      .from(userMfa)
+      .where(eq(userMfa.userId, account.id));
+    if (existing?.confirmedAt) throw new ConflictException('El 2FA ya está confirmado.');
+    const secret = generateTotpSecret();
+    const sealed = sealSecret(this.keys.encryption, secret);
+    await this.db
+      .insert(userMfa)
+      .values({ userId: account.id, totpSecretEncrypted: sealed })
+      .onConflictDoUpdate({
+        target: userMfa.userId,
+        set: { totpSecretEncrypted: sealed, lastUsedStep: null, confirmedAt: null },
+      });
+    return { otpauthUri: otpauthUri(secret, account.username) };
+  }
+
+  // Confirma el enrolamiento con un TOTP válido: fija confirmed_at, entrega los códigos de
+  // recuperación (una sola vez) y la sesión queda verificada (alcance full).
+  async confirmEnrollment(
+    auth: RequestAuth,
+    code: string,
+    meta: ClientMeta,
+  ): Promise<{ tokens: IssuedTokens; recoveryCodes: string[] }> {
+    const account = auth.account;
+    const attemptId = await this.reserve(account, meta);
+    const [row] = await this.db.select().from(userMfa).where(eq(userMfa.userId, account.id));
+    const step =
+      row && !row.confirmedAt
+        ? verifyTotp(
+            openSecret(this.keys.encryption, row.totpSecretEncrypted),
+            code,
+            Date.now(),
+            null,
+          )
+        : null;
+    if (step === null) return this.failAndThrow(attemptId, account);
+
+    return this.db.transaction(async (tx) => {
+      await this.attempts.close(tx, attemptId, account.id, LOGIN_ATTEMPT_REASONS.confirmed, true);
+      await tx
+        .update(userMfa)
+        .set({ confirmedAt: sql`now()`, lastUsedStep: BigInt(step) })
+        .where(eq(userMfa.userId, account.id));
+      const recoveryCodes = await this.replaceRecoveryCodes(tx, account.id);
+      await this.markSessionVerified(tx, auth.sessionId);
+      await this.record(tx, account, {
+        action: 'mfa.enrolled',
+        entityType: 'user_mfa',
+        entityId: account.id,
+        after: { confirmedAt: new Date() },
+      });
+      const fresh = (await loadAccountState(tx, account.id))!;
+      const tokens = await this.sessions.accessToken(fresh, auth.sessionId, auth.branchId, true);
+      return { tokens, recoveryCodes };
+    });
+  }
+
+  // Desafío del login (alcance mfa_verify): un TOTP o un código de recuperación. Ambos cuentan en
+  // ADR-023. Con éxito, la sesión queda verificada y el login con TOTP vale como paso reciente.
+  async verify(
+    auth: RequestAuth,
+    input: { code?: string | undefined; recoveryCode?: string | undefined },
+    meta: ClientMeta,
+  ): Promise<IssuedTokens> {
+    const account = auth.account;
+    const attemptId = await this.reserve(account, meta);
+    const ok = input.recoveryCode
+      ? await this.consumeRecoveryCode(account.id, input.recoveryCode)
+      : await this.consumeTotp(account.id, input.code ?? '');
+    if (!ok) return this.failAndThrow(attemptId, account);
+
+    return this.db.transaction(async (tx) => {
+      await this.attempts.close(tx, attemptId, account.id, LOGIN_ATTEMPT_REASONS.confirmed, true);
+      // Un código de recuperación no es un TOTP: no cuenta como paso reciente (ADR-025 §2).
+      await this.markSessionVerified(tx, auth.sessionId, !input.recoveryCode);
+      return this.sessions.accessToken(account, auth.sessionId, auth.branchId, true);
+    });
+  }
+
+  // POST /auth/mfa/step-up: un TOTP vigente renueva el paso reciente de la sesión.
+  async stepUp(auth: RequestAuth, code: string, meta: ClientMeta): Promise<void> {
+    const attemptId = await this.reserve(auth.account, meta);
+    if (!(await this.consumeTotp(auth.account.id, code))) {
+      return this.failAndThrow(attemptId, auth.account);
+    }
+    await this.db.transaction(async (tx) => {
+      await this.attempts.close(
+        tx,
+        attemptId,
+        auth.account.id,
+        LOGIN_ATTEMPT_REASONS.confirmed,
+        true,
+      );
+      await this.markSessionVerified(tx, auth.sessionId);
+    });
+  }
+
+  // Regenerar los códigos invalida los anteriores; exige un TOTP vigente (ADR-020 §5).
+  async regenerateRecoveryCodes(
+    auth: RequestAuth,
+    code: string,
+    meta: ClientMeta,
+  ): Promise<string[]> {
+    const attemptId = await this.reserve(auth.account, meta);
+    if (!(await this.consumeTotp(auth.account.id, code))) {
+      return this.failAndThrow(attemptId, auth.account);
+    }
+    return this.db.transaction(async (tx) => {
+      await this.attempts.close(
+        tx,
+        attemptId,
+        auth.account.id,
+        LOGIN_ATTEMPT_REASONS.confirmed,
+        true,
+      );
+      const codes = await this.replaceRecoveryCodes(tx, auth.account.id);
+      await this.record(tx, auth.account, {
+        action: 'mfa.recovery_codes_regenerated',
+        entityType: 'user_mfa',
+        entityId: auth.account.id,
+      });
+      return codes;
+    });
+  }
+
+  // ADR-025 §2: paso reciente. En el MVP, además, solo ADMIN (el 2FA es obligatorio solo para ADMIN).
+  async requireStepUp(auth: RequestAuth): Promise<void> {
+    if (!auth.account.isAdmin) throw new ForbiddenException();
+    const policy = await this.policies.get(auth.account.organizationId);
+    // Con el reloj de la base, el mismo que fijó mfa_verified_at.
+    const [recent] = await this.db
+      .select({ id: authSession.id })
+      .from(authSession)
+      .where(
+        and(
+          eq(authSession.id, auth.sessionId),
+          sql`${authSession.mfaVerifiedAt} > now() - make_interval(mins => ${policy.stepUpMinutes})`,
+        ),
+      );
+    if (!recent) throw stepUpRequired();
+  }
+
+  // POST /users/:id/mfa-reset (ADR-020 §7): borra el 2FA del objetivo, revoca sus sesiones y lo deja
+  // obligado a enrolar de nuevo.
+  async resetForUser(auth: RequestAuth, targetId: string): Promise<void> {
+    const actor = auth.account;
+    if (!(await this.permissions.has(actor, 'usuario.gestionar'))) throw new ForbiddenException();
+    await this.requireStepUp(auth);
+    const target = await loadAccountState(this.db, targetId).catch(() => null);
+    if (!target || target.organizationId !== actor.organizationId) throw new NotFoundException();
+    if (target.id === actor.id) {
+      throw new ConflictException('Tu propio 2FA se recupera con un código de recuperación.');
+    }
+    await this.db.transaction((tx) =>
+      clearMfa(tx, target.id, (event) =>
+        this.audit.record(tx, event, {
+          organizationId: actor.organizationId,
+          actorUserId: actor.id,
+        }),
+      ),
+    );
+  }
+
+  private async reserve(account: AccountState, meta: ClientMeta): Promise<string> {
+    const policy = await this.policies.get(account.organizationId);
+    return this.attempts.reserve(
+      { organizationId: account.organizationId, username: account.username, ip: meta.ip },
+      policy,
+    );
+  }
+
+  private async failAndThrow(attemptId: string, account: AccountState): Promise<never> {
+    const policy = await this.policies.get(account.organizationId);
+    await this.attempts.fail(
+      attemptId,
+      LOGIN_ATTEMPT_REASONS.badCredentials,
+      { id: account.id, organizationId: account.organizationId },
+      policy,
+    );
+    throw mfaFailed();
+  }
+
+  // TOTP con su protección contra reutilización: el UPDATE condicional al paso deja pasar a uno
+  // solo de dos usos simultáneos del mismo código.
+  private async consumeTotp(userId: string, code: string): Promise<boolean> {
+    const [row] = await this.db.select().from(userMfa).where(eq(userMfa.userId, userId));
+    if (!row?.confirmedAt) return false;
+    const lastUsed = row.lastUsedStep === null ? null : Number(row.lastUsedStep);
+    const step = verifyTotp(
+      openSecret(this.keys.encryption, row.totpSecretEncrypted),
+      code,
+      Date.now(),
+      lastUsed,
+    );
+    if (step === null) return false;
+    const [claimed] = await this.db
+      .update(userMfa)
+      .set({ lastUsedStep: BigInt(step) })
+      .where(
+        and(
+          eq(userMfa.userId, userId),
+          or(isNull(userMfa.lastUsedStep), sql`${userMfa.lastUsedStep} < ${step}`),
+        ),
+      )
+      .returning({ userId: userMfa.userId });
+    return claimed !== undefined;
+  }
+
+  // ADR-025 §1: HMAC con la llave actual y la anterior, búsqueda acotada por user_id, un solo uso.
+  private async consumeRecoveryCode(userId: string, input: string): Promise<boolean> {
+    const code = normalizeRecoveryCode(input);
+    const ring = this.keys.recoveryHmac;
+    const candidates = [ring.current, ...(ring.previous ? [ring.previous] : [])].map((k) =>
+      keyedHash(k.key, code).toString('hex'),
+    );
+    const [claimed] = await this.db
+      .update(userMfaRecoveryCode)
+      .set({ usedAt: sql`now()` })
+      .where(
+        and(
+          eq(userMfaRecoveryCode.userId, userId),
+          inArray(userMfaRecoveryCode.codeHash, candidates),
+          isNull(userMfaRecoveryCode.usedAt),
+        ),
+      )
+      .returning({ id: userMfaRecoveryCode.id });
+    return claimed !== undefined;
+  }
+
+  private async replaceRecoveryCodes(tx: Transaction, userId: string): Promise<string[]> {
+    await tx.delete(userMfaRecoveryCode).where(eq(userMfaRecoveryCode.userId, userId));
+    const { id, key } = this.keys.recoveryHmac.current;
+    const raw = Array.from({ length: RECOVERY_CODE_COUNT }, () =>
+      generateTemporaryPassword(RECOVERY_CODE_LENGTH),
+    );
+    await tx
+      .insert(userMfaRecoveryCode)
+      .values(
+        raw.map((code) => ({ userId, keyId: id, codeHash: keyedHash(key, code).toString('hex') })),
+      );
+    return raw.map(formatRecoveryCode);
+  }
+
+  private async markSessionVerified(tx: Transaction, sessionId: string, recent = true) {
+    await tx
+      .update(authSession)
+      .set({
+        mfaVerifiedAt: recent
+          ? sql`now()`
+          : sql`coalesce(${authSession.mfaVerifiedAt}, now() - interval '1 day')`,
+      })
+      .where(eq(authSession.id, sessionId));
+  }
+
+  private record(tx: Transaction, account: AccountState, event: AuditEventInput) {
+    return this.audit.record(tx, event, {
+      organizationId: account.organizationId,
+      actorUserId: account.id,
+    });
+  }
+}
+
+// Efecto del reset del 2FA (ADR-020 §7), compartido entre el endpoint y el comando reset-mfa: borra
+// el secreto y los códigos, revoca las sesiones y deja el evento.
+export async function clearMfa(
+  tx: Transaction,
+  userId: string,
+  audit: (event: AuditEventInput) => Promise<void>,
+): Promise<void> {
+  await tx.delete(userMfaRecoveryCode).where(eq(userMfaRecoveryCode.userId, userId));
+  await tx.delete(userMfa).where(eq(userMfa.userId, userId));
+  const revoked = await tx
+    .update(authSession)
+    .set({ revokedAt: sql`now()`, revokedReason: 'MFA_RESET' })
+    .where(and(eq(authSession.userId, userId), isNull(authSession.revokedAt)))
+    .returning({ id: authSession.id });
+  await audit({
+    action: 'mfa.reset',
+    entityType: 'user_mfa',
+    entityId: userId,
+    after: { confirmedAt: null },
+    reason: `2FA borrado; ${revoked.length} sesiones revocadas`,
+  });
+}

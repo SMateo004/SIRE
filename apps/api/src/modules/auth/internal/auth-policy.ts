@@ -28,6 +28,8 @@ export const DEFAULT_AUTH_POLICY = {
   knownIpDays: 30,
   // Cada tantos fallos de una cuenta se registra auth.suspicious_attempts (cualquier cuenta).
   alertThreshold: 10,
+  // Paso reciente (ADR-025 §2): minutos desde el último TOTP verificado en la sesión.
+  stepUpMinutes: 5,
   // Vida de una contraseña temporal (reset, reset-password, create-admin; ADR-024 §3).
   temporaryPasswordHours: 72,
   idleMinutes: 30,
@@ -47,6 +49,7 @@ export const authPolicyOverrides = z
     maxAccountDelaySeconds: positive(600),
     knownIpDays: positive(365),
     alertThreshold: positive(1_000),
+    stepUpMinutes: positive(60),
     temporaryPasswordHours: positive(720),
     idleMinutes: positive(24 * 60),
     absoluteHours: positive(7 * 24),

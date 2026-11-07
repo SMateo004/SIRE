@@ -61,3 +61,19 @@ export const sessionsResponse = z.object({
     }),
   ),
 });
+
+// ADR-020 y ADR-025. El TOTP son 6 dígitos; el código de recuperación, 16 caracteres con guiones o
+// espacios opcionales.
+const totpCode = z
+  .string()
+  .trim()
+  .regex(/^\d{6}$/);
+export const mfaCodeBody = z.strictObject({ code: totpCode });
+export const mfaVerifyBody = z.union([
+  z.strictObject({ code: totpCode }),
+  z.strictObject({ recoveryCode: z.string().trim().min(16).max(24) }),
+]);
+export const mfaEnrollResponse = z.object({ otpauthUri: z.string() });
+export const mfaConfirmResponse = tokenResponse.extend({ recoveryCodes: z.array(z.string()) });
+export const recoveryCodesResponse = z.object({ recoveryCodes: z.array(z.string()) });
+export const userIdParams = z.strictObject({ id: z.uuid() });
