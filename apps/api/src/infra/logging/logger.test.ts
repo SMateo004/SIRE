@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { Writable } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import { createLogger } from './logger.js';
@@ -16,17 +17,25 @@ function captureLogger() {
 describe('logger (SEC-10)', () => {
   it('redacta credenciales en el primer nivel y anidadas', () => {
     const { logger, lines } = captureLogger();
+    // Valores generados en cada corrida: ninguna credencial queda escrita en el test.
+    const v = (bytes = 9) => randomBytes(bytes).toString('base64url');
+    const password = v();
+    const pin = String(randomBytes(2).readUInt16BE() % 10_000).padStart(4, '0');
+    const refreshToken = v(24);
+    const totpSecret = v(20);
+    const bearer = v(32);
+    const cookie = `rt=${v(24)}`;
     logger.info(
       {
-        password: 'p-123',
-        body: { pin: '4321', refreshToken: 'rt-abc' },
-        nested: { deeper: { totpSecret: 'JBSWY3DP' } },
-        req: { headers: { authorization: 'Bearer eyJ-token', cookie: 'rt=xyz' } },
+        password,
+        body: { pin, refreshToken },
+        nested: { deeper: { totpSecret } },
+        req: { headers: { authorization: `Bearer ${bearer}`, cookie } },
       },
       'login',
     );
     const out = lines.join('');
-    for (const secret of ['p-123', '4321', 'rt-abc', 'JBSWY3DP', 'eyJ-token', 'rt=xyz']) {
+    for (const secret of [password, `"${pin}"`, refreshToken, totpSecret, bearer, cookie]) {
       expect(out).not.toContain(secret);
     }
     expect(out).toContain('[REDACTED]');

@@ -33,6 +33,8 @@ const PASSWORD = `prueba-${randomBytes(12).toString('base64url')}`;
 // 12 caracteres, puntaje 4 en el estimador).
 const NEW_PASSWORD = `llanta-azul-${randomBytes(9).toString('base64url')}`;
 const OTHER_NEW_PASSWORD = `bateria-grapa-${randomBytes(9).toString('base64url')}`;
+// Contraseña incorrecta de los intentos fallidos: también se genera en cada corrida.
+const WRONG = `incorrecta-${randomBytes(9).toString('base64url')}`;
 const ORIGIN = 'http://localhost:8080';
 const sellerRoleId = DEV_SEED.roles[1].id;
 const adminRoleId = DEV_SEED.roles[0].id;
@@ -341,7 +343,7 @@ describe('cambio y reset de contraseña (ADR-024)', () => {
       const { token } = await loginOk(user.username);
       const ip = nextIp();
       for (let i = 0; i < 3; i++) {
-        const res = await changePassword(token, 'incorrecta', NEW_PASSWORD, ip);
+        const res = await changePassword(token, WRONG, NEW_PASSWORD, ip);
         expect(res.statusCode).toBe(401);
         expect(res.json()).toMatchObject({
           error: { code: 'LOGIN_FAILED', message: LOGIN_FAILED_MESSAGE },
@@ -457,7 +459,7 @@ describe('cambio y reset de contraseña (ADR-024)', () => {
       const target = await createUser();
       const ip = nextIp();
       for (let i = 0; i < 3; i++) {
-        expect((await reset(token, target.id, 'incorrecta', ip)).statusCode).toBe(401);
+        expect((await reset(token, target.id, WRONG, ip)).statusCode).toBe(401);
       }
       expect((await reset(token, target.id, PASSWORD, ip)).statusCode).toBe(429);
     });
@@ -674,7 +676,7 @@ describe('cambio y reset de contraseña (ADR-024)', () => {
       const before = logLines.length;
       const user = await createUser();
       const { token } = await loginOk(user.username);
-      const fresh = 'llave-cruz-grande-17-azul';
+      const fresh = `farol-nube-${randomBytes(9).toString('base64url')}`;
       expect((await changePassword(token, PASSWORD, fresh)).statusCode).toBe(200);
       const actor = await createAdmin();
       const resetRes = await reset(await fullTokenFor(actor.username), user.id);
@@ -694,12 +696,12 @@ describe('cambio y reset de contraseña (ADR-024)', () => {
     });
 
     it('25. un cuerpo de más de 8 KB en login y en reset da 413', async () => {
-      const big = { username: 'x', password: 'y'.repeat(9 * 1024) };
+      const big = { username: 'x', password: randomBytes(9 * 1024).toString('hex') };
       expect((await post('/api/v1/auth/login', null, big)).statusCode).toBe(413);
       expect(
         (
           await post(`/api/v1/users/${randomUUID()}/password-reset`, null, {
-            actorPassword: 'z'.repeat(9 * 1024),
+            actorPassword: randomBytes(9 * 1024).toString('hex'),
           })
         ).statusCode,
       ).toBe(413);
@@ -707,7 +709,7 @@ describe('cambio y reset de contraseña (ADR-024)', () => {
 
     it('26. UNLOCKED reinicia la espera y la alerta, sin IP y sin hacer conocida ninguna IP', async () => {
       const user = await createUser();
-      for (let i = 0; i < 5; i++) await login(user.username, 'mala');
+      for (let i = 0; i < 5; i++) await login(user.username, WRONG);
       expect((await login(user.username, PASSWORD)).statusCode).toBe(429);
       await unlockUser(conn.db, { username: user.username });
       const [row] = await q<{ failed_login_count: number }>(
@@ -721,7 +723,7 @@ describe('cambio y reset de contraseña (ADR-024)', () => {
       );
       expect(unlocked).toEqual({ ip: null });
       // Ninguna IP quedó conocida: cinco fallos más desde IP nuevas y el sexto espera.
-      for (let i = 0; i < 5; i++) await login(user.username, 'mala');
+      for (let i = 0; i < 5; i++) await login(user.username, WRONG);
       expect((await login(user.username, PASSWORD)).statusCode).toBe(429);
     });
   });

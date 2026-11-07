@@ -2,7 +2,8 @@ import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { ConfigError, loadCliConfig, loadConfig } from './config.js';
 
-const DATABASE_URL = 'postgres://app_rw:pw@localhost:5432/sisrep';
+// La contraseña de la URL se genera en cada corrida.
+const DATABASE_URL = `postgres://app_rw:${randomBytes(12).toString('hex')}@localhost:5432/sisrep`;
 // Mínimo para arrancar sin llave: NODE_ENV explícito en development (o test).
 const VALID = { DATABASE_URL, NODE_ENV: 'development' };
 
