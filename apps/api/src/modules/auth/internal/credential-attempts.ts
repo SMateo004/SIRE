@@ -18,8 +18,9 @@ import { type AuthPolicy, delaySecondsFor } from './auth-policy.js';
 // - TEMP_EXPIRED: la contraseña temporal era correcta pero venció (ADR-024 §3). Cuenta como fallo.
 // - UNLOCKED: lo deja unlock-user; cuenta como acierto, así el retraso empieza de cero.
 // - PARTIAL: contraseña correcta de una cuenta que todavía no terminó de entrar (pendiente de cambio
-//   de contraseña). No es fallo, pero tampoco acierto: no reinicia el contador ni hace conocida la
-//   IP. Eso lo hace recién el login completo, que deja su propia fila SUCCESS.
+//   de contraseña, o de verificar o enrolar el 2FA). No es fallo, pero tampoco acierto: no reinicia
+//   el contador ni hace conocida la IP (R-04). Eso lo hace recién el login completo, que deja su
+//   propia fila SUCCESS.
 export const LOGIN_ATTEMPT_REASONS = {
   pending: 'PENDING',
   success: 'SUCCESS',
@@ -60,7 +61,6 @@ export interface AttemptKey {
   ip: string | null;
 }
 
-// Intentos de verificar una credencial (contraseña, y en 0B.5 TOTP y códigos de recuperación), con el
 // Reloj de ADR-023: por defecto, el de la base (now()), el mismo que fija occurred_at. Los tests de
 // integración lo detienen y lo avanzan a mano, así las esperas de 1 s no dependen de lo que tarde la
 // máquina ni hace falta esperar de verdad.
@@ -134,7 +134,8 @@ export class CredentialAttempts {
       .where(eq(loginAttempt.id, attemptId));
   }
 
-  // Login completo: recién aquí se reinicia el contador de contraseña y la IP queda conocida.
+  // Login completo: recién aquí se reinicia el contador de contraseña y la IP queda conocida. Lo
+  // llaman el cambio de contraseña sin 2FA pendiente y el 2FA correcto de una sesión parcial (R-04).
   async recordFullLogin(
     tx: Transaction,
     account: { id: string; organizationId: string; username: string },

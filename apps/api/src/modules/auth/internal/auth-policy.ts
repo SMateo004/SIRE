@@ -28,6 +28,14 @@ export const DEFAULT_AUTH_POLICY = {
   knownIpDays: 30,
   // Cada tantos fallos de una cuenta se registra auth.suspicious_attempts (cualquier cuenta).
   alertThreshold: 10,
+  // 2FA (R-04): contador por usuario, aparte del de contraseña, también para ADMIN. Desde el 3.er
+  // fallo, 1, 2, 4… s, con tope de 60 s. Solo un 2FA correcto o unlock-user lo reinician; un login
+  // por contraseña no. Cuentan el TOTP y los códigos de recuperación, en el login, el
+  // enrolamiento, el paso reciente y la regeneración de códigos.
+  mfaDelayThreshold: 3,
+  maxMfaDelaySeconds: 60,
+  // Cada tantos fallos del 2FA sin reinicio se registra auth.mfa_suspicious_attempts.
+  mfaAlertThreshold: 10,
   // Paso reciente (ADR-025 §2): minutos desde el último TOTP verificado en la sesión.
   stepUpMinutes: 5,
   // Vida de una contraseña temporal (reset, reset-password, create-admin; ADR-024 §3).
@@ -49,6 +57,9 @@ export const authPolicyOverrides = z
     maxAccountDelaySeconds: positive(600),
     knownIpDays: positive(365),
     alertThreshold: positive(1_000),
+    mfaDelayThreshold: positive(20),
+    maxMfaDelaySeconds: positive(600),
+    mfaAlertThreshold: positive(1_000),
     stepUpMinutes: positive(60),
     temporaryPasswordHours: positive(720),
     idleMinutes: positive(24 * 60),

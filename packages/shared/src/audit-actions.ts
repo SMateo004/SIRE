@@ -9,6 +9,8 @@ export const AUDIT_ACTIONS = {
   'auth.locked': 'security',
   'auth.unlocked': 'security',
   'auth.suspicious_attempts': 'security',
+  'auth.mfa_failed': 'security',
+  'auth.mfa_suspicious_attempts': 'security',
   'auth.refresh_reuse_detected': 'security',
   'auth.logout_all': 'security',
   'auth.password_changed': 'security',

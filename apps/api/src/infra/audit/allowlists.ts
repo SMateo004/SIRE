@@ -29,7 +29,7 @@ export const AUDIT_ALLOWLISTS = defineAuditAllowlists({
   app_user: ['username', 'fullName', 'status', 'roles', 'failedLoginCount'],
   role: ['name', 'description', 'scope', 'systemKey', 'permissions'],
   user_role_assignment: ['userId', 'roleId', 'branchId'],
-  user_mfa: ['confirmedAt'],
+  user_mfa: ['confirmedAt', 'failedCount', 'purpose', 'kind', 'sessionRevoked'],
   user_pin: ['failedCount', 'lockedUntil'],
   workstation: ['branchId', 'name', 'active', 'revokedAt'],
   organization_setting: ['key', 'value'],

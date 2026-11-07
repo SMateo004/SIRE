@@ -107,9 +107,12 @@ export class LoginService implements OnModuleInit {
 
     return this.db.transaction(async (tx) => {
       const account = (await loadAccountState(tx, user.id))!;
-      // Una cuenta pendiente de cambio de contraseña todavía no terminó de entrar: el acierto es
-      // parcial. No reinicia contadores ni hace conocida la IP; eso lo hace el cambio exitoso.
-      const partial = account.status === 'PENDING_PASSWORD_CHANGE';
+      // R-04: una cuenta que todavía no terminó de entrar (pendiente de cambio de contraseña, o con
+      // 2FA por verificar o enrolar si es ADMIN) tiene un acierto parcial. No reinicia contadores ni
+      // hace conocida la IP: eso lo hace el cambio exitoso o el 2FA correcto
+      // (CredentialAttempts.recordFullLogin).
+      const partial =
+        account.status === 'PENDING_PASSWORD_CHANGE' || account.mfaConfirmed || account.isAdmin;
       await this.attempts.close(
         tx,
         attemptId,
