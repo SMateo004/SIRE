@@ -33,6 +33,15 @@ const envSchema = z
     // "true" ni rangos: solo el X-Forwarded-For que agrega nuestro proxy cuenta, y una petición que
     // llega directo a la API con un X-Forwarded-For inventado conserva su IP real (ADR-005 §4).
     TRUST_PROXY: z.string().min(1).default('false'),
+    // 2FA (ADR-020 §3, ADR-025): 32 bytes en base64, cada una con su id y, al rotar, la anterior.
+    MFA_ENCRYPTION_KEY: z.string().min(1).optional(),
+    MFA_ENCRYPTION_KEY_ID: KEY_ID.optional(),
+    MFA_PREVIOUS_ENCRYPTION_KEY: z.string().min(1).optional(),
+    MFA_PREVIOUS_ENCRYPTION_KEY_ID: KEY_ID.optional(),
+    MFA_RECOVERY_HMAC_KEY: z.string().min(1).optional(),
+    MFA_RECOVERY_HMAC_KEY_ID: KEY_ID.optional(),
+    MFA_PREVIOUS_RECOVERY_HMAC_KEY: z.string().min(1).optional(),
+    MFA_PREVIOUS_RECOVERY_HMAC_KEY_ID: KEY_ID.optional(),
   })
   .superRefine((e, ctx) => {
     const issue = (path: string, message: string) =>
@@ -66,6 +75,22 @@ const envSchema = z
     if (parseTrustProxy(e.TRUST_PROXY) === null) {
       issue('TRUST_PROXY', 'debe ser "false" o las IP exactas del proxy, separadas por coma');
     }
+    for (const [name, required] of [
+      ['MFA_ENCRYPTION_KEY', true],
+      ['MFA_PREVIOUS_ENCRYPTION_KEY', false],
+      ['MFA_RECOVERY_HMAC_KEY', true],
+      ['MFA_PREVIOUS_RECOVERY_HMAC_KEY', false],
+    ] as const) {
+      const value = e[name];
+      const id = e[`${name}_ID`];
+      if (Boolean(value) !== Boolean(id)) issue(`${name}_ID`, `${name} y ${name}_ID van juntas`);
+      if (value && decodeKey(value) === null)
+        issue(name, 'debe ser una llave de 32 bytes en base64');
+      // Como la llave JWT: sin llave, solo con NODE_ENV exactamente development o test (efímera).
+      if (required && !value && !allowsEphemeralKey(e.NODE_ENV)) {
+        issue(name, 'es obligatoria salvo con NODE_ENV=development o test');
+      }
+    }
   });
 
 export interface JwtSigningKey {
@@ -76,6 +101,17 @@ export interface JwtSigningKey {
 export interface JwtVerificationKey {
   kid: string;
   publicKeyPem: string;
+}
+
+// Llaves del 2FA. null solo si allowEphemeralKey: la API genera una efímera al arrancar.
+export interface MfaKeysConfig {
+  encryption: KeyRingConfig | null;
+  recoveryHmac: KeyRingConfig | null;
+}
+
+export interface KeyRingConfig {
+  current: { id: string; key: Buffer };
+  previous?: { id: string; key: Buffer } | undefined;
 }
 
 export interface AuthConfig {
@@ -97,6 +133,7 @@ export interface AppConfig {
   // false o las IP exactas del proxy.
   trustProxy: false | string[];
   auth: AuthConfig;
+  mfa: MfaKeysConfig;
 }
 
 // Lo que necesitan los comandos de servidor (create-admin, seed, unlock-user): sin llaves JWT.
@@ -137,6 +174,20 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
       allowedOrigins: e.AUTH_ALLOWED_ORIGINS
         ? parseOrigins(e.AUTH_ALLOWED_ORIGINS)!
         : DEV_ALLOWED_ORIGINS,
+    },
+    mfa: {
+      encryption: ring(
+        e.MFA_ENCRYPTION_KEY,
+        e.MFA_ENCRYPTION_KEY_ID,
+        e.MFA_PREVIOUS_ENCRYPTION_KEY,
+        e.MFA_PREVIOUS_ENCRYPTION_KEY_ID,
+      ),
+      recoveryHmac: ring(
+        e.MFA_RECOVERY_HMAC_KEY,
+        e.MFA_RECOVERY_HMAC_KEY_ID,
+        e.MFA_PREVIOUS_RECOVERY_HMAC_KEY,
+        e.MFA_PREVIOUS_RECOVERY_HMAC_KEY_ID,
+      ),
     },
   };
 }
@@ -203,4 +254,23 @@ function parseTrustProxy(value: string): false | string[] | null {
   if (value === 'false') return false;
   const entries = value.split(',').map((s) => s.trim());
   return entries.length > 0 && entries.every((entry) => isIP(entry) !== 0) ? entries : null;
+}
+
+function decodeKey(base64: string): Buffer | null {
+  const key = Buffer.from(base64, 'base64');
+  return key.length === 32 ? key : null;
+}
+
+function ring(
+  key: string | undefined,
+  id: string | undefined,
+  previousKey: string | undefined,
+  previousId: string | undefined,
+): KeyRingConfig | null {
+  if (!key || !id) return null;
+  return {
+    current: { id, key: decodeKey(key)! },
+    ...(previousKey &&
+      previousId && { previous: { id: previousId, key: decodeKey(previousKey)! } }),
+  };
 }

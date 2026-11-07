@@ -5,6 +5,8 @@ export {
   ConfigError,
   type JwtSigningKey,
   type JwtVerificationKey,
+  type KeyRingConfig,
+  type MfaKeysConfig,
   loadCliConfig,
   loadConfig,
 } from './config.js';
