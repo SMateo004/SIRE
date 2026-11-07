@@ -39,3 +39,34 @@ Formato de cada riesgo: amenaza, impacto, controles actuales (con su test), ries
 - **Controles actuales:** el retraso de ADR-023 frena adivinar la contraseña. `create-admin` deja la cuenta en `PENDING_PASSWORD_CHANGE` con una contraseña temporal de unos 120 bits, que se muestra una sola vez.
 - **Riesgo residual:** medio, mientras haya admins sin 2FA.
 - **Qué falta:** decidirlo en el plan de 0B.5. Una opción es que el enrolamiento solo sea posible en la misma sesión que cambió la contraseña temporal, o que exija la contraseña temporal original.
+
+## R-03. Saturación del login (denegación de servicio por cómputo)
+
+- **Categoría STRIDE:** D (denegación de servicio).
+- **Amenaza:** cada verificación de credenciales (argon2id) usa unos 19 MiB de memoria y un hilo del threadpool de libuv durante decenas de milisegundos. Un flujo de logins desde muchas IP, cada una dentro de su rate limit, ocupa todos los hilos y la memoria, y deja al sistema entero sin responder: también se traban las ventas, porque el mismo threadpool lo usan `fs`, `dns` y `crypto`.
+- **Medido (04/11/2026):** argon2id de `@node-rs/argon2` corre en el threadpool de libuv. 8 hashes tardan 108 ms con `UV_THREADPOOL_SIZE=1` y 49 ms con 4 (el valor por defecto). Un límite mayor que el pool no agrega paralelismo, solo cola.
+- **Controles actuales (0B.3/0B.3b):** rate limit de ráfagas por IP (20 cada 10 s); los intentos rechazados "no antes de" no verifican nada (ADR-023). No alcanza contra muchas IP.
+- **Riesgo residual:** **alto** hasta 0B.9. Mitigado por la regla de no exponer ningún entorno a internet antes de 0B.5 (`ESTADO.md`).
+- **Propuesta para 0B.9 (sin implementar):** semáforos por proceso para las verificaciones, con **dos pools separados**:
+
+  | Pool | Qué verifica | Variable | Por defecto [SUPUESTO] |
+  |---|---|---|---|
+  | Contraseña | login, cambio de contraseña, contraseña del actor en el reset | `AUTH_PASSWORD_VERIFY_CONCURRENCY` | 2 |
+  | PIN | verificación de PIN en estaciones (0B.8) | `AUTH_PIN_VERIFY_CONCURRENCY` | 1 |
+
+  - **La suma de los dos pools no puede superar `UV_THREADPOOL_SIZE`**. Así siempre queda al menos un hilo libre para `fs`, `dns` y el resto del servidor. Si la configuración lo viola, **la API no arranca**; hay un test de arranque con esa combinación.
+  - **`UV_THREADPOOL_SIZE` queda fijado en 4** en el `Dockerfile` de la API y en `docker-compose.yml` (fijado el 04/11/2026). Si la variable no está definida, como al correr la API fuera de Docker, la validación y el test de arranque asumen **4**, el valor por defecto de libuv.
+  - Separar los pools evita que una avalancha de logins desde internet deje sin turno al PIN de las estaciones del mostrador, y al revés.
+  - Cada pool tiene una cola corta (`*_QUEUE`, por ejemplo 50) con un tiempo de espera de 2 s. Fuera de eso responde **503 `AUTH_BUSY` con `Retry-After`**.
+  - El hash de relleno ocupa un lugar igual que una verificación real: la cola no revela si la cuenta existe.
+  - Los intentos rechazados "no antes de" no ocupan lugar.
+  - El uso de memoria queda acotado: (contraseña + PIN) × 19 MiB.
+  - Cada rechazo por saturación queda en el log, con métrica.
+  - El límite es por proceso. Uno global entre instancias necesitaría Redis, fuera del MVP.
+- **Tests propuestos para 0B.9:**
+  - con N + cola + 1 verificaciones simultáneas, las que sobran reciben 503;
+  - saturar el pool de contraseña no frena al de PIN;
+  - el lugar se libera también cuando la verificación falla o lanza un error;
+  - los intentos rechazados "no antes de" no ocupan lugar;
+  - la espera en cola no distingue cuentas existentes de inexistentes;
+  - la API no arranca si la suma de los pools supera `UV_THREADPOOL_SIZE`.

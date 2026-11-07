@@ -1,6 +1,6 @@
 # ADR-020: Segundo factor TOTP para administradores
 
-- **Estado**: Aceptado (2026-10-30, 0B.0).
+- **Estado**: Aceptado (2026-10-30, 0B.0). **§5 (códigos de recuperación) reemplazada por [ADR-025](025-codigos-de-recuperacion-y-paso-reciente.md)** (aceptado el 06/11/2026): 16 caracteres guardados con HMAC-SHA256 con clave del servidor, en lugar de argon2id. ADR-025 suma además el paso reciente con TOTP para el reset y los cambios de roles.
 - **Relacionado**: ADR-005, ADR-006, ADR-019, ADR-021; tablas `user_mfa`, `user_mfa_recovery_code` (0A.3); `docs/inventario-implementacion.md` AUTH-07, SEC-03; pregunta E-23 de `docs/auditoria-flujos.md`
 
 ## Contexto

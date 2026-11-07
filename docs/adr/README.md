@@ -23,7 +23,9 @@ Cada ADR ocupa una página y sigue esta estructura: **Contexto → Decisión →
 | 017 | [Política de margen mínimo y aprobación de precios (F13)](017-politica-de-margen-y-precio.md) | Aceptado (HITO 1) |
 | 018 | [Estaciones compartidas y PIN por vendedor](018-estaciones-y-pin.md) | Aceptado (HITO 1) |
 | 019 | [Hash de contraseñas y PIN con argon2id](019-hash-de-credenciales.md) | Aceptado (0A.5) |
-| 020 | [Segundo factor TOTP para administradores](020-2fa-totp-admin.md) | Aceptado (0B.0) |
+| 020 | [Segundo factor TOTP para administradores](020-2fa-totp-admin.md) | Aceptado (0B.0); §5 reemplazada por ADR-025 |
 | 021 | [Eventos de auditoría y lista permitida de campos](021-eventos-de-auditoria.md) | Aceptado (0B.0); complementa ADR-007 |
 | 022 | [Margen de gracia en la rotación del refresh token](022-margen-de-gracia-del-refresh.md) | Propuesto; no implementado |
 | 023 | [Retraso "no antes de" por cuenta en lugar del bloqueo duro](023-retraso-por-cuenta-sin-bloqueo.md) | Propuesto (0B.3b); reemplaza ADR-005 §4 |
+| 024 | [Cambio y reset de contraseña, y rutas por alcance del token](024-cambio-y-reset-de-contrasena.md) | Aceptado (0B.4); complementa ADR-005 §1 y §6 |
+| 025 | [Códigos de recuperación con HMAC-SHA256 y paso reciente con TOTP](025-codigos-de-recuperacion-y-paso-reciente.md) | Aceptado (para 0B.5); reemplaza ADR-020 §5 |
