@@ -34,6 +34,7 @@ Formato de cada riesgo: amenaza, impacto, controles actuales (con su test), ries
 
 ## R-02. Toma de una cuenta ADMIN antes de que enrole su 2FA
 
+- **Estado: revisado (2026-11-07), corrección pendiente hasta probar.** La revisión con el 2FA de 0B.5 encontró R-04, que afecta a este riesgo: el login por contraseña de un ADMIN sin 2FA (alcance `mfa_enroll`) reiniciaba los contadores y hacía conocida la IP. La corrección de R-04 está en la rama `fase-0/0b-4`, con tests de integración en verde en local. Cuenta como probada cuando pase el CI de GitHub y se revise el PR; hasta entonces este riesgo sigue abierto. La corrección **no** resuelve el núcleo de R-02: quien tenga la contraseña de un ADMIN sin enrolar todavía puede enrolar su propio TOTP (ver "Qué falta").
 - **Categoría STRIDE:** S (suplantación), E (elevación de privilegios).
 - **Amenaza:** un ADMIN sin 2FA que inicia sesión recibe el alcance `mfa_enroll` (ADR-005 §1, ADR-020 §6). Quien adivine o robe su contraseña antes del enrolamiento puede enrolar **su propio** TOTP y quedarse con la cuenta.
 - **Controles actuales:** el retraso de ADR-023 frena adivinar la contraseña. `create-admin` deja la cuenta en `PENDING_PASSWORD_CHANGE` con una contraseña temporal de unos 120 bits, que se muestra una sola vez.
@@ -70,3 +71,33 @@ Formato de cada riesgo: amenaza, impacto, controles actuales (con su test), ries
   - los intentos rechazados "no antes de" no ocupan lugar;
   - la espera en cola no distingue cuentas existentes de inexistentes;
   - la API no arranca si la suma de los pools supera `UV_THREADPOOL_SIZE`.
+
+## R-04. El login por contraseña reiniciaba el freno del 2FA
+
+- **Categoría STRIDE:** S (suplantación), E (elevación de privilegios).
+- **Origen:** revisión automática de seguridad del push de `fase-0/0b-4` (2026-11-07), confirmada a mano en el código de 0B.5.
+- **Amenaza:** quien ya conoce la contraseña de una cuenta con 2FA (justo el caso contra el que protege el segundo factor) alterna: login con la contraseña, unos pocos códigos TOTP sin espera, otro login, y así. Antes de la corrección:
+  1. los fallos del 2FA se contaban en el mismo contador que los de contraseña (`login_attempt`);
+  2. el login por contraseña quedaba como acierto (`SUCCESS`) aunque faltara el 2FA, así que **reiniciaba ese contador**;
+  3. y además **hacía conocida la IP** del atacante, con lo que dejaba de regir el retraso por cuenta.
+  El freno de ADR-023 dejaba de limitar los códigos probados. Con muchas IP, acertar uno de los ~3 códigos válidos de cada momento (de 10⁶) pasaba de impracticable a cuestión de horas o días [especulando, sin medir].
+- **Impacto:** alto: toma de una cuenta ADMIN con 2FA a partir de su contraseña.
+- **Corrección (rama `fase-0/0b-4`, sin fusionar):**
+  1. **Contador propio del 2FA** por usuario (`mfa_attempt`, migración 0008), también para ADMIN: "no antes de" exponencial desde el 3.er fallo (1, 2, 4… s) con tope de 60 s, sin ventana. Solo un 2FA correcto lo reinicia; un login por contraseña no lo toca.
+  2. **Acierto parcial:** con 2FA pendiente (verificarlo, o enrolarlo si es ADMIN), la contraseña correcta queda como `PARTIAL`: no reinicia contadores ni hace conocida la IP. Lo hace recién el login completo (2FA correcto), que deja su propia fila `SUCCESS`.
+  3. **Límite absoluto de 5 códigos incorrectos por sesión parcial** (`mfa_verify` o `mfa_enroll`), no configurable. Al 5.º, la sesión se revoca (`MFA_ATTEMPTS`), la respuesta es 401 `MFA_ATTEMPTS_EXCEEDED` y hay que volver a entrar con la contraseña.
+  4. **Cada fallo deja `auth.mfa_failed`**, y cada 10 fallos sin reinicio, `auth.mfa_suspicious_attempts` (configurable con `mfaAlertThreshold`). Un login por contraseña no reinicia esa cuenta.
+  5. **Mismo contador** para el TOTP y los códigos de recuperación del login, el enrolamiento, el paso reciente y la regeneración de códigos.
+  6. **`unlock-user`** reinicia también el contador del 2FA.
+- **Tests (`mfa.int.test.ts`, 20–24):**
+  - el ciclo "login, 5 códigos malos, otro login" acumula la espera (1 y 2 s; luego 4 s; luego el tope de 60 s) y termina en 429; el 5.º fallo revoca la sesión parcial; cada fallo deja su evento y a los 10 sale la alerta;
+  - un login parcial no hace conocida la IP ni reinicia el contador de contraseña;
+  - la IP de un login completo sigue conocida y exenta del retraso por cuenta;
+  - `unlock-user` reinicia el contador del 2FA;
+  - códigos de recuperación, paso reciente y regeneración cuentan igual que el TOTP del login, y ninguno toca el contador de contraseña.
+- **Riesgo residual:** **bajo** cuando se fusione: a lo sumo un código por minuto por cuenta tras los primeros fallos, sin reinicio por login, y 5 por sesión. Hasta fusionarlo, **alto**, y rige la condición de no exponer ningún entorno a internet (`ESTADO.md`).
+- **Qué falta:**
+  1. Que el CI de GitHub pase con la corrección y se revise el PR de 0B.4 + 0B.5.
+  2. Retención de `mfa_attempt`: la misma que `login_attempt` (90 días), con la purga de 0B.10.
+  3. Mostrar `auth.mfa_suspicious_attempts` al admin (visor de auditoría, HITO 3).
+- **Responsable de decidir:** equipo (diseño). La corrección se aprobó el 2026-11-07.

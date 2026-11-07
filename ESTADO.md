@@ -167,6 +167,7 @@ Requisitos de la API para cualquier entorno que no sea un desarrollo local. La c
 
 Además, en cada entorno:
 - **Retención de `login_attempt`: 90 días**, nunca menos que `knownIpDays` (30): la "IP conocida" de ADR-023 depende de ella. La purga automática llega con los backups (0B.10); hasta entonces no se borra nada.
+- **Retención de `mfa_attempt` (R-04): la misma, 90 días**, con la misma purga de 0B.10.
 - La API no debe ser alcanzable sin pasar por el proxy. Aunque lo fuera, una petición directa conserva su IP real, porque solo cuenta el `X-Forwarded-For` del proxy de confianza.
 - Primera vez con la red nueva de Compose (subred `172.30.0.0/24`): `docker compose down` (sin `-v`) antes de `up`.
 - Después de migrar una base existente a 0003: volver a correr `pnpm db:seed -- --yes-dev-seed` en desarrollo, o `create-admin` en una instalación nueva (`user_branch_role` no se migró).
