@@ -145,7 +145,13 @@ Conocido y no resuelto: los commits 0A.1–0A.3 no pasan lint en una copia limpi
 
 ## Notas de despliegue (desde 0B.3)
 
-> **Ningún entorno alcanzable desde internet antes de 0B.5.** Hasta que exista el 2FA de ADMIN (0B.5), una contraseña de administrador adivinada o robada da acceso al enrolamiento de su 2FA (R-02). Hasta entonces el sistema corre solo en desarrollo local o en redes cerradas, sin puertos abiertos a internet.
+> **Ningún entorno alcanzable desde internet** hasta que se cumplan **las cuatro** condiciones:
+> 1. el PR #15 (0B.3b, retraso "no antes de") está fusionado en `main`;
+> 2. 0B.4 (cambio y reset de contraseña) está fusionado en `main`;
+> 3. 0B.5 (2FA de ADMIN, códigos de recuperación y paso reciente) está fusionado en `main`;
+> 4. R-02 de `docs/seguridad/modelo-amenazas.md` está revisado con el 2FA ya en `main`, y las llaves `MFA_ENCRYPTION_KEY` y `MFA_RECOVERY_HMAC_KEY` de ese entorno tienen un respaldo aparte de la base, verificado (ADR-025, anexo).
+>
+> Hasta entonces el sistema corre solo en desarrollo local o en redes cerradas, sin puertos abiertos a internet. Motivo (R-02): sin el 2FA de ADMIN, una contraseña de administrador adivinada o robada da acceso al enrolamiento de su 2FA.
 
 Requisitos de la API para cualquier entorno que no sea un desarrollo local. La configuración se valida al arrancar: si falta algo, la API no arranca y dice qué variable falta, sin mostrar valores.
 
