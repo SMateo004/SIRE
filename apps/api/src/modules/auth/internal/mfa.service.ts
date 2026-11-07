@@ -161,8 +161,8 @@ export class MfaService {
     });
   }
 
-  // Desafío del login (alcance mfa_verify): un TOTP o un código de recuperación. Ambos cuentan en
-  // ADR-023. Con éxito, la sesión queda verificada y el login con TOTP vale como paso reciente.
+  // Desafío del login (alcance mfa_verify): un TOTP o un código de recuperación, cada uno con su
+  // contador (R-04). Con éxito, la sesión queda verificada y el login con TOTP vale como paso reciente.
   async verify(
     auth: RequestAuth,
     input: { code?: string | undefined; recoveryCode?: string | undefined },
@@ -256,7 +256,7 @@ export class MfaService {
     );
   }
 
-  // Todo código del 2FA pasa por el contador propio del 2FA (R-04), no por el de contraseña.
+  // Todo código del 2FA pasa por el contador de su tipo (R-04), no por el de contraseña.
   private async reserve(
     auth: RequestAuth,
     meta: ClientMeta,
@@ -280,7 +280,7 @@ export class MfaService {
     return this.mfaAttempts.fail(attempt.id, attempt.ctx, policy);
   }
 
-  // 2FA correcto: reinicia el contador del 2FA. Si completa una sesión parcial, es el login completo
+  // 2FA correcto: reinicia los dos contadores del 2FA. Si completa una sesión parcial, es el login completo
   // (R-04): reinicia el contador de contraseña y la IP queda conocida.
   private async succeed(tx: Transaction, attempt: MfaAttempt): Promise<void> {
     await this.mfaAttempts.succeed(tx, attempt.id);
