@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { appUser, type Database, loginAttempt, type Transaction } from '@sisrep/db';
 import { LOGIN_FAILED_MESSAGE, LOGIN_THROTTLED_MESSAGE } from '@sisrep/shared';
-import { eq, sql } from 'drizzle-orm';
+import { eq, type SQL, sql } from 'drizzle-orm';
 import { AuditService } from '../../../infra/audit/index.js';
 import { DATABASE } from '../../../infra/database/index.js';
 import { PublicHttpError } from '../../../infra/http/index.js';
@@ -57,12 +57,23 @@ export interface AttemptKey {
 }
 
 // Intentos de verificar una credencial (contraseña, y en 0B.5 TOTP y códigos de recuperación), con el
+// Reloj de ADR-023: por defecto, el de la base (now()), el mismo que fija occurred_at. Los tests de
+// integración lo detienen y lo avanzan a mano, así las esperas de 1 s no dependen de lo que tarde la
+// máquina ni hace falta esperar de verdad.
+@Injectable()
+export class AttemptClock {
+  now(): SQL {
+    return sql`now()`;
+  }
+}
+
 // "no antes de" de ADR-023. Lo usan el login, el cambio de contraseña y el reset por el admin.
 @Injectable()
 export class CredentialAttempts {
   constructor(
     @Inject(DATABASE) private readonly db: Database,
     private readonly audit: AuditService,
+    private readonly clock: AttemptClock,
   ) {}
 
   // Reserva del turno: cuenta, decide y registra el intento como PENDING bajo un bloqueo por cuenta,
@@ -85,6 +96,7 @@ export class CredentialAttempts {
           ip: key.ip,
           success: false,
           reason: LOGIN_ATTEMPT_REASONS.throttled,
+          occurredAt: this.clock.now(),
         });
         return { throttled: Math.ceil(counters.retryAfterMs / 1000) };
       }
@@ -96,6 +108,7 @@ export class CredentialAttempts {
           ip: key.ip,
           success: false,
           reason: LOGIN_ATTEMPT_REASONS.pending,
+          occurredAt: this.clock.now(),
         })
         .returning({ id: loginAttempt.id });
       return { attemptId: attempt!.id };
@@ -178,6 +191,7 @@ export class CredentialAttempts {
   ): Promise<FailureCounters> {
     const { username, organizationId, ip } = key;
     const { throttled, success } = LOGIN_ATTEMPT_REASONS;
+    const now = this.clock.now();
     const result = await db.execute<{
       pair: string;
       account: string;
@@ -190,7 +204,7 @@ export class CredentialAttempts {
     }>(sql`
       with since as (
         select greatest(
-          now() - make_interval(mins => ${policy.windowMinutes}),
+          ${now} - make_interval(mins => ${policy.windowMinutes}),
           coalesce(
             (select max(occurred_at) from ${loginAttempt}
              where lower(username_attempted) = lower(${username})
@@ -207,13 +221,13 @@ export class CredentialAttempts {
           and ip is not null
           and lower(username_attempted) = lower(${username})
           and organization_id is not distinct from ${organizationId}::uuid
-          and occurred_at > now() - make_interval(days => ${policy.knownIpDays})
+          and occurred_at > ${now} - make_interval(days => ${policy.knownIpDays})
       ),
       failures as (
         select * from ${loginAttempt}
         where not success
           and reason is distinct from ${throttled}
-          and occurred_at > now() - make_interval(mins => ${policy.windowMinutes})
+          and occurred_at > ${now} - make_interval(mins => ${policy.windowMinutes})
       ),
       account as (
         select * from failures
@@ -234,15 +248,15 @@ export class CredentialAttempts {
         (select extract(epoch from max(occurred_at)) * 1000 from account_unknown) as account_last_ms,
         (select extract(epoch from max(occurred_at)) * 1000 from failures
           where ip is not distinct from ${ip}::inet) as ip_last_ms,
-        extract(epoch from now()) * 1000 as now_ms
+        extract(epoch from ${now}) * 1000 as now_ms
     `);
     const row = result.rows[0]!;
     const pair = Number(row.pair);
     const account = Number(row.account);
     const ipCount = Number(row.ip);
-    const now = Number(row.now_ms);
+    const nowMs = Number(row.now_ms);
     const waitFor = (last: string | null, seconds: number) =>
-      last === null || seconds === 0 ? 0 : Math.max(0, Number(last) + seconds * 1000 - now);
+      last === null || seconds === 0 ? 0 : Math.max(0, Number(last) + seconds * 1000 - nowMs);
     const retryAfterMs = Math.max(
       waitFor(
         row.pair_last_ms,

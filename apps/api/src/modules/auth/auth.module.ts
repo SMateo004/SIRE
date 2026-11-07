@@ -4,7 +4,7 @@ import { PasswordHasher } from '../../infra/crypto/index.js';
 import { AuthController } from './internal/auth.controller.js';
 import { AuthGuard } from './internal/auth.guard.js';
 import { AuthPolicyService } from './internal/auth-policy.js';
-import { CredentialAttempts } from './internal/credential-attempts.js';
+import { AttemptClock, CredentialAttempts } from './internal/credential-attempts.js';
 import { LoginService } from './internal/login.service.js';
 import { MfaController, UserMfaController } from './internal/mfa.controller.js';
 import { MfaKeys, MfaService } from './internal/mfa.service.js';
@@ -21,6 +21,7 @@ import { UserPasswordController } from './internal/user-password.controller.js';
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: PasswordHasher, useValue: new PasswordHasher() },
     AuthPolicyService,
+    AttemptClock,
     CredentialAttempts,
     // Con fábrica: su constructor recibe la ruta de la lista, que Nest no sabría inyectar.
     { provide: PasswordPolicy, useFactory: () => new PasswordPolicy() },
