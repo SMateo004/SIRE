@@ -1,0 +1,4 @@
+#!/bin/sh
+# Antes de cada push: gitleaks sobre los commits que se empujan y sobre el árbol (pnpm check:secrets).
+# Lo instala scripts/install-hooks.mjs (core.hooksPath = .githooks) al correr pnpm install.
+exec node scripts/check-secrets.mjs --push
