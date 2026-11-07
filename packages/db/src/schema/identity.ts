@@ -38,6 +38,8 @@ export const appUser = pgTable(
     passwordHash: text().notNull(),
     status: userStatus().notNull().default('PENDING_PASSWORD_CHANGE'),
     failedLoginCount: integer().notNull().default(0),
+    // Vencimiento de la contraseña temporal (ADR-024 §3). Solo con estado PENDING_PASSWORD_CHANGE.
+    passwordExpiresAt: timestamp({ withTimezone: true }),
     lastLoginAt: timestamp({ withTimezone: true }),
     // Se incrementa al cambiar roles o permisos: invalida tokens emitidos antes (AUTH-09).
     permVersion: integer().notNull().default(1),
