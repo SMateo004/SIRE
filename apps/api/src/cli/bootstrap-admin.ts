@@ -12,6 +12,7 @@ import { ADMIN_ROLE_KEY } from '@sisrep/shared';
 import { and, eq, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { recordAuditEvent, systemAuditContext } from '../infra/audit/index.js';
+import { readAuthPolicy } from '../modules/auth/index.js';
 import { generateTemporaryPassword, PasswordHasher } from '../infra/crypto/index.js';
 
 // USR-02: crea el primer administrador de una instalación nueva. Es el único camino para dar
@@ -42,6 +43,7 @@ export interface BootstrapAdminResult {
   organizationId: string;
   userId: string;
   temporaryPassword: string;
+  expiresAt: Date;
   branchCodes: string[];
 }
 
@@ -157,6 +159,7 @@ export async function bootstrapAdmin(
       )
       .onConflictDoNothing();
 
+    const temporaryHours = (await readAuthPolicy(tx, organizationId)).temporaryPasswordHours;
     const [user] = await tx
       .insert(appUser)
       .values({
@@ -165,8 +168,10 @@ export async function bootstrapAdmin(
         fullName: input.fullName,
         passwordHash,
         status: 'PENDING_PASSWORD_CHANGE',
+        // ADR-024 §3: la temporal vence como cualquier otra.
+        passwordExpiresAt: sql`now() + make_interval(hours => ${temporaryHours})`,
       })
-      .returning({ id: appUser.id });
+      .returning({ id: appUser.id, passwordExpiresAt: appUser.passwordExpiresAt });
     const userId = user!.id;
 
     // ADMIN es de organización: una sola asignación sin sucursal, que vale también para las futuras.
@@ -197,6 +202,12 @@ export async function bootstrapAdmin(
       systemAuditContext(organizationId, 'create-admin'),
     );
 
-    return { organizationId, userId, temporaryPassword, branchCodes };
+    return {
+      organizationId,
+      userId,
+      temporaryPassword,
+      expiresAt: user!.passwordExpiresAt!,
+      branchCodes,
+    };
   });
 }
