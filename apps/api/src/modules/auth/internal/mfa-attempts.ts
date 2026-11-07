@@ -10,16 +10,22 @@ import type { AccountState } from './account-state.js';
 import { type AuthPolicy, mfaDelaySecondsFor } from './auth-policy.js';
 import { AttemptClock, LoginThrottledError } from './credential-attempts.js';
 
-// Contador del 2FA (R-04, nota de estado de ADR-023). Va aparte del de contraseña, por usuario, y
-// también vale para ADMIN:
-// - "no antes de" exponencial: desde mfaDelayThreshold fallos, 1, 2, 4… s, con tope de 60 s; con
-//   20 fallos acumulados, 15 min; con 50, 1 h (mfaDelaySecondsFor);
-// - solo un 2FA correcto (SUCCESS) o unlock-user (UNLOCKED) lo reinician; un login por contraseña
-//   no lo toca, así entrar de nuevo no da intentos nuevos;
-// - sin ventana: los fallos se acumulan hasta el reinicio;
+// Contadores del 2FA (R-04, nota de estado de ADR-023). Van aparte del de contraseña, por usuario, y
+// también valen para ADMIN. Hay dos, uno por tipo de código, para que la espera de uno no bloquee al
+// otro:
+// - TOTP: "no antes de" exponencial; desde mfaDelayThreshold fallos, 1, 2, 4… s, con tope de 60 s;
+//   con 20 fallos acumulados, 15 min; con 50, 1 h (mfaDelaySecondsFor);
+// - códigos de recuperación: a lo sumo recoveryCodeMaxFailures fallos por ventana; con 5 fallos en
+//   la última hora, "no antes de" que el más viejo de esos 5 cumpla la hora. Así un atacante que
+//   renueva el tope del TOTP no impide entrar con un código de recuperación válido.
+// Comunes a los dos:
+// - un 2FA correcto de cualquier tipo (SUCCESS) o unlock-user (UNLOCKED) reinician los dos; un
+//   login por contraseña no toca ninguno, así entrar de nuevo no da intentos nuevos;
+// - los fallos se acumulan hasta el reinicio (el de recuperación, además, mira la ventana);
 // - PENDING cuenta como fallo (los intentos en paralelo lo ven); THROTTLED no.
 // Además, una sesión parcial (mfa_verify o mfa_enroll) admite a lo sumo MFA_SESSION_MAX_FAILURES
-// códigos incorrectos: al llegar ahí se revoca y hay que volver a entrar con la contraseña.
+// códigos incorrectos de cualquier tipo: al llegar ahí se revoca y hay que volver a entrar con la
+// contraseña.
 export const MFA_ATTEMPT_REASONS = {
   pending: 'PENDING',
   success: 'SUCCESS',
@@ -75,10 +81,7 @@ export class MfaAttempts {
         await this.revokeSession(tx, ctx.sessionId);
         return { exceeded: true as const };
       }
-      const { failures, lastMs, nowMs } = await this.counter(tx, ctx.account.id);
-      const delay = mfaDelaySecondsFor(failures, policy);
-      const retryAfterMs =
-        lastMs === null || delay === 0 ? 0 : Math.max(0, lastMs + delay * 1000 - nowMs);
+      const { retryAfterMs } = await this.state(tx, ctx.account.id, ctx.kind, policy);
       const reason = retryAfterMs > 0 ? MFA_ATTEMPT_REASONS.throttled : MFA_ATTEMPT_REASONS.pending;
       const [attempt] = await tx
         .insert(mfaAttempt)
@@ -103,7 +106,7 @@ export class MfaAttempts {
     return outcome.attemptId;
   }
 
-  // 2FA correcto: reinicia el contador del usuario.
+  // 2FA correcto, de cualquier tipo: reinicia los dos contadores del usuario.
   async succeed(tx: Transaction, attemptId: string): Promise<void> {
     await tx
       .update(mfaAttempt)
@@ -119,7 +122,7 @@ export class MfaAttempts {
         .update(mfaAttempt)
         .set({ reason: MFA_ATTEMPT_REASONS.failed })
         .where(eq(mfaAttempt.id, attemptId));
-      const { failures } = await this.counter(tx, ctx.account.id);
+      const { failures, retryAfterMs } = await this.state(tx, ctx.account.id, ctx.kind, policy);
       const sessionRevoked =
         ctx.partial && (await this.sessionFailures(tx, ctx.sessionId)) >= MFA_SESSION_MAX_FAILURES;
       if (sessionRevoked) await this.revokeSession(tx, ctx.sessionId);
@@ -142,15 +145,15 @@ export class MfaAttempts {
             entityType: 'user_mfa',
             entityId: ctx.account.id,
             after: { failedCount: failures },
-            reason: `${failures} códigos del 2FA incorrectos desde el último acierto${ctx.account.isAdmin ? ' sobre una cuenta ADMIN' : ''}`,
+            reason: `${failures} ${ctx.kind === 'TOTP' ? 'códigos TOTP' : 'códigos de recuperación'} incorrectos desde el último acierto${ctx.account.isAdmin ? ' sobre una cuenta ADMIN' : ''}`,
           },
           context,
         );
       }
-      return { sessionRevoked, failures };
+      return { sessionRevoked, failures, retryAfterMs };
     });
     // Desde el umbral de alerta, cada fallo acumulado va también al log de errores, para que el
-    // monitoreo lo notifique (HITO 7). Sin usuario, IP ni código: solo ids y el conteo.
+    // monitoreo lo notifique (HITO 7). Sin usuario, IP ni código: solo ids, el tipo y el conteo.
     if (outcome.failures >= policy.mfaAlertThreshold) {
       this.logger.error(
         {
@@ -158,8 +161,9 @@ export class MfaAttempts {
           userId: ctx.account.id,
           organizationId: ctx.account.organizationId,
           admin: ctx.account.isAdmin,
+          kind: ctx.kind,
           failedCount: outcome.failures,
-          retryAfterSeconds: mfaDelaySecondsFor(outcome.failures, policy),
+          retryAfterSeconds: Math.ceil(outcome.retryAfterMs / 1000),
         },
         'Fallos del 2FA acumulados sobre el umbral de alerta',
       );
@@ -167,24 +171,37 @@ export class MfaAttempts {
     throw outcome.sessionRevoked ? mfaAttemptsExceeded() : mfaFailed();
   }
 
-  // Fallos del usuario desde su último acierto o desbloqueo, y la hora del último.
-  private async counter(db: Database | Transaction, userId: string) {
-    const { success, throttled } = MFA_ATTEMPT_REASONS;
+  // Estado del contador de un tipo de código: fallos desde el último acierto o desbloqueo y cuánto
+  // falta para el próximo intento.
+  private async state(
+    db: Database | Transaction,
+    userId: string,
+    kind: MfaKind,
+    policy: AuthPolicy,
+  ): Promise<{ failures: number; retryAfterMs: number }> {
+    const { failures, lastMs, nowMs } = await this.counter(db, userId, kind);
+    if (kind === 'TOTP') {
+      const delay = mfaDelaySecondsFor(failures, policy);
+      const retryAfterMs =
+        lastMs === null || delay === 0 ? 0 : Math.max(0, lastMs + delay * 1000 - nowMs);
+      return { failures, retryAfterMs };
+    }
+    // Recuperación: el n-ésimo fallo más reciente marca la hora "no antes de" (+ la ventana).
+    const nthMs = await this.nthRecentFailureMs(db, userId, kind, policy.recoveryCodeMaxFailures);
+    const windowMs = policy.recoveryCodeWindowMinutes * 60_000;
+    return { failures, retryAfterMs: nthMs === null ? 0 : Math.max(0, nthMs + windowMs - nowMs) };
+  }
+
+  // Fallos de un tipo de código desde el último acierto o desbloqueo (de cualquier tipo), y la hora
+  // del último.
+  private async counter(db: Database | Transaction, userId: string, kind: MfaKind) {
     const now = this.clock.now();
     const result = await db.execute<{ n: string; last_ms: string | null; now_ms: string }>(sql`
-      with since as (
-        select coalesce(max(occurred_at), '-infinity'::timestamptz) as t
-        from ${mfaAttempt} where user_id = ${userId} and success
-      )
       select count(*) as n,
         extract(epoch from max(occurred_at)) * 1000 as last_ms,
         extract(epoch from ${now}) * 1000 as now_ms
       from ${mfaAttempt}
-      where user_id = ${userId}
-        and not success
-        and reason is distinct from ${throttled}
-        and reason is distinct from ${success}
-        and occurred_at > (select t from since)
+      where ${this.failuresSinceReset(userId, kind)}
     `);
     const row = result.rows[0]!;
     return {
@@ -192,6 +209,36 @@ export class MfaAttempts {
       lastMs: row.last_ms === null ? null : Number(row.last_ms),
       nowMs: Number(row.now_ms),
     };
+  }
+
+  private async nthRecentFailureMs(
+    db: Database | Transaction,
+    userId: string,
+    kind: MfaKind,
+    n: number,
+  ): Promise<number | null> {
+    const result = await db.execute<{ at_ms: string }>(sql`
+      select extract(epoch from occurred_at) * 1000 as at_ms
+      from ${mfaAttempt}
+      where ${this.failuresSinceReset(userId, kind)}
+      order by occurred_at desc
+      offset ${n - 1} limit 1
+    `);
+    const row = result.rows[0];
+    return row ? Number(row.at_ms) : null;
+  }
+
+  private failuresSinceReset(userId: string, kind: MfaKind) {
+    const { success, throttled } = MFA_ATTEMPT_REASONS;
+    return sql`user_id = ${userId}
+      and kind = ${kind}
+      and not success
+      and reason is distinct from ${throttled}
+      and reason is distinct from ${success}
+      and occurred_at > (
+        select coalesce(max(occurred_at), '-infinity'::timestamptz)
+        from ${mfaAttempt} where user_id = ${userId} and success
+      )`;
   }
 
   // Códigos verificados y fallidos (o en curso) en una sesión.

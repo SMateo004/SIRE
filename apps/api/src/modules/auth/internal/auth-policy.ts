@@ -28,19 +28,26 @@ export const DEFAULT_AUTH_POLICY = {
   knownIpDays: 30,
   // Cada tantos fallos de una cuenta se registra auth.suspicious_attempts (cualquier cuenta).
   alertThreshold: 10,
-  // 2FA (R-04): contador por usuario, aparte del de contraseña, también para ADMIN. Desde el 3.er
-  // fallo, 1, 2, 4… s, con tope de 60 s. Solo un 2FA correcto o unlock-user lo reinician; un login
-  // por contraseña no. Cuentan el TOTP y los códigos de recuperación, en el login, el
-  // enrolamiento, el paso reciente y la regeneración de códigos.
+  // 2FA (R-04): dos contadores por usuario, aparte del de contraseña, también para ADMIN. Solo un
+  // 2FA correcto (TOTP o código de recuperación) o unlock-user reinician los dos; un login por
+  // contraseña no toca ninguno.
+  // TOTP (login, enrolamiento, paso reciente y regeneración de códigos): desde el 3.er fallo, 1, 2,
+  // 4… s, con tope de 60 s.
   mfaDelayThreshold: 3,
   maxMfaDelaySeconds: 60,
-  // Tope escalonado (R-04): con 20 fallos acumulados sin 2FA correcto, 15 min entre intentos;
-  // con 50, 1 h. Los mismos reinicios que el contador.
+  // Tope escalonado del TOTP (R-04): con 20 fallos acumulados sin 2FA correcto, 15 min entre
+  // intentos; con 50, 1 h.
   mfaLongDelayFailures: 20,
   mfaLongDelaySeconds: 15 * 60,
   mfaLongestDelayFailures: 50,
   mfaLongestDelaySeconds: 60 * 60,
-  // Cada tantos fallos del 2FA sin reinicio se registra auth.mfa_suspicious_attempts.
+  // Códigos de recuperación: contador propio, que la espera del TOTP no bloquea. A lo sumo 5
+  // fallos por hora: con 5 fallos en la última hora, el siguiente intento no antes de que el más
+  // viejo de esos 5 cumpla la hora.
+  recoveryCodeMaxFailures: 5,
+  recoveryCodeWindowMinutes: 60,
+  // Cada tantos fallos de un mismo contador del 2FA sin reinicio se registra
+  // auth.mfa_suspicious_attempts.
   mfaAlertThreshold: 10,
   // Paso reciente (ADR-025 §2): minutos desde el último TOTP verificado en la sesión.
   stepUpMinutes: 5,
@@ -69,6 +76,8 @@ export const authPolicyOverrides = z
     mfaLongDelaySeconds: positive(24 * 3600),
     mfaLongestDelayFailures: positive(10_000),
     mfaLongestDelaySeconds: positive(24 * 3600),
+    recoveryCodeMaxFailures: positive(100),
+    recoveryCodeWindowMinutes: positive(24 * 60),
     mfaAlertThreshold: positive(1_000),
     stepUpMinutes: positive(60),
     temporaryPasswordHours: positive(720),
@@ -87,7 +96,7 @@ export function delaySecondsFor(failures: number, threshold: number, maxSeconds:
   return Math.min(2 ** (failures - threshold), maxSeconds);
 }
 
-// Espera del 2FA (R-04) para una cantidad de fallos acumulados: exponencial hasta su tope, y luego
+// Espera del TOTP (R-04) para una cantidad de fallos acumulados: exponencial hasta su tope, y luego
 // los dos escalones largos.
 export function mfaDelaySecondsFor(failures: number, policy: AuthPolicy): number {
   if (failures >= policy.mfaLongestDelayFailures) return policy.mfaLongestDelaySeconds;
