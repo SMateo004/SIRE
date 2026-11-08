@@ -14,6 +14,8 @@ import { configureApp, createAdapter } from '../../app.js';
 import { AppModule } from '../../app.module.js';
 import { printTemporaryPassword, resetPassword } from '../../cli/reset-password-core.js';
 import { DEV_SEED, seedDev } from '../../cli/seed-dev.js';
+import { FrozenAttemptClock } from '../../testing/frozen-clock.js';
+import { AttemptClock } from './internal/credential-attempts.js';
 import { unlockUser } from '../../cli/unlock-user-core.js';
 import { AuditService } from '../../infra/audit/index.js';
 import { PasswordHasher } from '../../infra/crypto/index.js';
@@ -69,6 +71,19 @@ describe('cambio y reset de contraseña (ADR-024)', () => {
       headers: token ? { authorization: `Bearer ${token}` } : {},
       payload: payload as Record<string, unknown>,
     });
+  // Reloj de ADR-023: detenido, la espera de 1 s no depende de lo que tarde la máquina. Un acierto
+  // y los fallos que le siguen necesitan clock.advance: el contador mira lo posterior al acierto.
+  const clock = new FrozenAttemptClock();
+  async function withFrozenClock(body: () => Promise<void>): Promise<void> {
+    const [row] = await q<{ now: Date }>('select now() as now');
+    clock.freeze(row!.now);
+    try {
+      await body();
+    } finally {
+      clock.release();
+    }
+  }
+
   const login = (username: string, password: string, ip = nextIp()) =>
     post('/api/v1/auth/login', null, { username, password }, ip);
   const loginOk = async (username: string, password = PASSWORD, ip = nextIp()) => {
@@ -185,7 +200,10 @@ describe('cambio y reset de contraseña (ADR-024)', () => {
     const logger = createLogger(config, stream);
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule.forRoot(config, logger), MetaProbeModule],
-    }).compile();
+    })
+      .overrideProvider(AttemptClock)
+      .useValue(clock)
+      .compile();
     app = await configureApp(
       moduleRef.createNestApplication<NestFastifyApplication>(createAdapter(logger, config), {
         logger: new PinoNestLogger(logger),
@@ -315,17 +333,19 @@ describe('cambio y reset de contraseña (ADR-024)', () => {
       const user = await createUser();
       const { token } = await loginOk(user.username);
       const ip = nextIp();
-      for (let i = 0; i < 3; i++) {
-        const res = await changePassword(token, 'incorrecta', NEW_PASSWORD, ip);
-        expect(res.statusCode).toBe(401);
-        expect(res.json()).toMatchObject({
-          error: { code: 'LOGIN_FAILED', message: LOGIN_FAILED_MESSAGE },
-        });
-      }
-      const throttled = await changePassword(token, PASSWORD, NEW_PASSWORD, ip);
-      expect(throttled.statusCode).toBe(429);
-      expect(throttled.json()).toMatchObject({ error: { code: 'LOGIN_THROTTLED' } });
-      expect(throttled.headers['retry-after']).toBe('1');
+      await withFrozenClock(async () => {
+        for (let i = 0; i < 3; i++) {
+          const res = await changePassword(token, 'incorrecta', NEW_PASSWORD, ip);
+          expect(res.statusCode).toBe(401);
+          expect(res.json()).toMatchObject({
+            error: { code: 'LOGIN_FAILED', message: LOGIN_FAILED_MESSAGE },
+          });
+        }
+        const throttled = await changePassword(token, PASSWORD, NEW_PASSWORD, ip);
+        expect(throttled.statusCode).toBe(429);
+        expect(throttled.json()).toMatchObject({ error: { code: 'LOGIN_THROTTLED' } });
+        expect(throttled.headers['retry-after']).toBe('1');
+      });
     });
 
     it('9. cada regla de la política da 422 y no cambia nada', async () => {
@@ -430,10 +450,12 @@ describe('cambio y reset de contraseña (ADR-024)', () => {
       const token = await fullTokenFor(actor.username);
       const target = await createUser();
       const ip = nextIp();
-      for (let i = 0; i < 3; i++) {
-        expect((await reset(token, target.id, 'incorrecta', ip)).statusCode).toBe(401);
-      }
-      expect((await reset(token, target.id, PASSWORD, ip)).statusCode).toBe(429);
+      await withFrozenClock(async () => {
+        for (let i = 0; i < 3; i++) {
+          expect((await reset(token, target.id, 'incorrecta', ip)).statusCode).toBe(401);
+        }
+        expect((await reset(token, target.id, PASSWORD, ip)).statusCode).toBe(429);
+      });
     });
 
     it('17. objetivo de otra organización o inexistente: 404; sobre sí mismo: 409', async () => {
@@ -652,20 +674,24 @@ describe('cambio y reset de contraseña (ADR-024)', () => {
         "update app_user set password_expires_at = now() - interval '1 minute' where id = $1",
         [user.id],
       );
-      for (let i = 0; i < 5; i++) {
-        expect((await login(user.username, PASSWORD)).statusCode).toBe(401);
-      }
-      expect(await failedCount(user.id)).toBe(5);
-      expect((await login(user.username, PASSWORD)).statusCode).toBe(429);
+      await withFrozenClock(async () => {
+        for (let i = 0; i < 5; i++) {
+          expect((await login(user.username, PASSWORD)).statusCode).toBe(401);
+        }
+        expect(await failedCount(user.id)).toBe(5);
+        expect((await login(user.username, PASSWORD)).statusCode).toBe(429);
+      });
     });
 
     it('28. una cuenta DISABLED suma al freno aunque la contraseña sea correcta', async () => {
       const user = await createUser({ status: 'DISABLED' });
-      for (let i = 0; i < 5; i++) {
-        expect((await login(user.username, PASSWORD)).statusCode).toBe(401);
-      }
-      expect(await failedCount(user.id)).toBe(5);
-      expect((await login(user.username, PASSWORD)).statusCode).toBe(429);
+      await withFrozenClock(async () => {
+        for (let i = 0; i < 5; i++) {
+          expect((await login(user.username, PASSWORD)).statusCode).toBe(401);
+        }
+        expect(await failedCount(user.id)).toBe(5);
+        expect((await login(user.username, PASSWORD)).statusCode).toBe(429);
+      });
     });
 
     it('29. el éxito completo sin 2FA reinicia failed_login_count y la espera', async () => {
@@ -682,30 +708,35 @@ describe('cambio y reset de contraseña (ADR-024)', () => {
     it('30. pendiente de cambio: el acierto es parcial; no reinicia ni hace conocida la IP', async () => {
       const user = await createUser({ status: 'PENDING_PASSWORD_CHANGE' });
       const partialIp = nextIp();
-      await failTimes(user.username, 4);
-      const { token } = await loginOk(user.username, PASSWORD, partialIp);
-      expect(await failedCount(user.id)).toBe(4);
-      expect(await reasons(user.username)).toContainEqual({ reason: 'PARTIAL', ip: partialIp });
-      // Una contraseña nueva rechazada por la política tampoco reinicia.
-      expect((await changePassword(token, PASSWORD, 'corta', partialIp)).statusCode).toBe(422);
-      expect(await failedCount(user.id)).toBe(4);
-      // Un fallo más llega al umbral, y la IP del acierto parcial no quedó exenta.
-      await failTimes(user.username, 1);
-      expect((await login(user.username, PASSWORD, partialIp)).statusCode).toBe(429);
+      await withFrozenClock(async () => {
+        await failTimes(user.username, 4);
+        const { token } = await loginOk(user.username, PASSWORD, partialIp);
+        expect(await failedCount(user.id)).toBe(4);
+        expect(await reasons(user.username)).toContainEqual({ reason: 'PARTIAL', ip: partialIp });
+        // Una contraseña nueva rechazada por la política tampoco reinicia.
+        expect((await changePassword(token, PASSWORD, 'corta', partialIp)).statusCode).toBe(422);
+        expect(await failedCount(user.id)).toBe(4);
+        // Un fallo más llega al umbral, y la IP del acierto parcial no quedó exenta.
+        await failTimes(user.username, 1);
+        expect((await login(user.username, PASSWORD, partialIp)).statusCode).toBe(429);
+      });
     });
 
     it('31. sin 2FA, el cambio de contraseña exitoso cuenta como login completo', async () => {
       const user = await createUser({ status: 'PENDING_PASSWORD_CHANGE' });
       const homeIp = nextIp();
-      await failTimes(user.username, 3);
-      const { token } = await loginOk(user.username, PASSWORD, homeIp);
-      expect((await changePassword(token, PASSWORD, NEW_PASSWORD, homeIp)).statusCode).toBe(200);
-      expect(await failedCount(user.id)).toBe(0);
-      expect(await reasons(user.username)).toContainEqual({ reason: 'SUCCESS', ip: homeIp });
-      // La IP quedó conocida: con la cuenta frenada desde otras IP, desde ella se entra.
-      await failTimes(user.username, 5);
-      expect((await login(user.username, NEW_PASSWORD)).statusCode).toBe(429);
-      expect((await login(user.username, NEW_PASSWORD, homeIp)).statusCode).toBe(200);
+      await withFrozenClock(async () => {
+        await failTimes(user.username, 3);
+        const { token } = await loginOk(user.username, PASSWORD, homeIp);
+        expect((await changePassword(token, PASSWORD, NEW_PASSWORD, homeIp)).statusCode).toBe(200);
+        expect(await failedCount(user.id)).toBe(0);
+        expect(await reasons(user.username)).toContainEqual({ reason: 'SUCCESS', ip: homeIp });
+        // La IP quedó conocida: con la cuenta frenada desde otras IP, desde ella se entra.
+        clock.advance(1000);
+        await failTimes(user.username, 5);
+        expect((await login(user.username, NEW_PASSWORD)).statusCode).toBe(429);
+        expect((await login(user.username, NEW_PASSWORD, homeIp)).statusCode).toBe(200);
+      });
     });
 
     it('32. con 2FA pendiente, el cambio exitoso no cuenta como login completo', async () => {
@@ -776,8 +807,10 @@ describe('cambio y reset de contraseña (ADR-024)', () => {
 
     it('26. UNLOCKED reinicia la espera y la alerta, sin IP y sin hacer conocida ninguna IP', async () => {
       const user = await createUser();
-      for (let i = 0; i < 5; i++) await login(user.username, 'mala');
-      expect((await login(user.username, PASSWORD)).statusCode).toBe(429);
+      await withFrozenClock(async () => {
+        for (let i = 0; i < 5; i++) await login(user.username, 'mala');
+        expect((await login(user.username, PASSWORD)).statusCode).toBe(429);
+      });
       await unlockUser(conn.db, { username: user.username });
       const [row] = await q<{ failed_login_count: number }>(
         'select failed_login_count from app_user where id = $1',
@@ -790,8 +823,10 @@ describe('cambio y reset de contraseña (ADR-024)', () => {
       );
       expect(unlocked).toEqual({ ip: null });
       // Ninguna IP quedó conocida: cinco fallos más desde IP nuevas y el sexto espera.
-      for (let i = 0; i < 5; i++) await login(user.username, 'mala');
-      expect((await login(user.username, PASSWORD)).statusCode).toBe(429);
+      await withFrozenClock(async () => {
+        for (let i = 0; i < 5; i++) await login(user.username, 'mala');
+        expect((await login(user.username, PASSWORD)).statusCode).toBe(429);
+      });
     });
   });
 });
