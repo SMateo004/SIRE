@@ -34,7 +34,7 @@ La contraseña temporal se entrega **también por otro canal** distinto del del 
 
 ## 3. Camino A: con un segundo ADMIN (sin acceso al servidor)
 
-Sirve si hay otro ADMIN activo con su 2FA. Un empleado con `usuario.gestionar` no puede resetear a un ADMIN.
+Sirve si hay otro ADMIN activo con su 2FA (cómo crearlo: §4.4). Un empleado con `usuario.gestionar` no puede resetear a un ADMIN.
 
 | # | Quién | Paso | Evento de auditoría |
 |---|---|---|---|
@@ -83,9 +83,26 @@ Mismo efecto que el paso 4 del camino A. Falla si el usuario no tiene 2FA. Event
 
 Después, el ADMIN sigue los pasos 6 a 9 del camino A. Con varias organizaciones, agrega `--org <slug>` a cada comando.
 
+### 4.4 Crear el segundo ADMIN: `create-user --role ADMIN --confirm`
+
+> **Pendiente de 0B.6: este comando todavía no existe.** Hasta entonces, el único ADMIN de una instalación depende del servidor para recuperarse.
+
+Conviene que cada instalación tenga dos ADMIN desde el primer día: es lo que hace posible el camino A. El segundo se crea solo desde el servidor, nunca editando la base:
+
+```bash
+pnpm create-user -- --username <usuario> --full-name "<nombre>" --role ADMIN --confirm
+```
+
+- Sin `--confirm`, el comando no asigna ADMIN y no escribe nada.
+- `create-admin` no sirve para esto: solo crea el primer ADMIN y se niega si ya hay uno no deshabilitado.
+- Imprime la contraseña temporal **una sola vez**. Vence a las 72 h.
+- En el primer ingreso, el ADMIN nuevo cambia la contraseña y **enrola el 2FA obligatoriamente**; sin eso no llega a una sesión completa. Sigue los pasos 6 a 8 del camino A.
+
+Eventos: `user.created`, `role.assigned` y `user.admin_created`, con el sistema como actor y `request_id = cli:create-user`.
+
 ## 5. Eventos que conviene revisar
 
-Todos son de la categoría `security`. Hasta que exista el visor de auditoría (HITO 3), se leen en la base con esta consulta, **solo de lectura**. Va dentro de una transacción `read only`, así que la base rechaza cualquier escritura aunque el usuario de conexión pueda escribir, y termina con `rollback`:
+Todos son de la categoría `security`. Hasta que exista el visor de auditoría (HITO 3), se leen en la base con esta consulta, **solo de lectura**. Va dentro de una transacción `read only`, así que la base rechaza cualquier escritura aunque el usuario de conexión pueda escribir, y termina con `rollback`. 0B.10 agrega un rol de base de datos de solo lectura para estas consultas; cuando exista, se usa ese usuario de conexión:
 
 ```sql
 begin transaction read only;
@@ -105,6 +122,7 @@ rollback;
 | `auth.unlocked` | `unlock-user` | Que coincida con un pedido verificado |
 | `auth.password_reset` | Reset por la API o por `reset-password` | Actor y hora, contra lo anotado en §2 |
 | `mfa.reset` | `mfa-reset` o `reset-mfa` | Ídem |
+| `user.admin_created` | `create-user --role ADMIN --confirm` (§4.4) | Un ADMIN nuevo que nadie pidió es señal de servidor comprometido |
 | `auth.password_changed` | El ADMIN al cambiar la temporal | Que ocurra después del reset |
 | `mfa.enrolled` | El nuevo enrolamiento | Que ocurra después del reset del 2FA |
 | `auth.login_succeeded` | Cada login con contraseña correcta | Logins de horas o lugares raros antes del bloqueo |
