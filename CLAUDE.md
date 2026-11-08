@@ -132,6 +132,8 @@ Debe responder en **< 300 ms** con catálogo de decenas de miles de ítems. Requ
 - Decisiones relevantes → `docs/adr/NNN-titulo.md` (una página).
 - No inventar reglas de negocio. Si falta información, añadirla a "Preguntas abiertas" en `PLAN.md` y preguntar.
 - Seguridad: contraseñas con argon2/bcrypt, JWT de vida corta + refresh, validación de entrada en todos los endpoints, rate limiting en login.
+- **Ningún test contiene contraseñas, tokens ni llaves literales:** se generan en tiempo de ejecución (`randomBytes`, generadores de llaves) en cada corrida. No se renombra una variable para esquivar gitleaks ni se agregan entradas a `.gitleaksignore` para eso.
+- **`pnpm check:secrets`** corre gitleaks (la misma versión que CI) sobre el árbol: archivos versionados y nuevos no ignorados. El hook `pre-push` (`.githooks/pre-push`, que `pnpm install` activa con `core.hooksPath`) lo corre junto con los commits que se van a empujar; si falla, no se empuja.
 
 ## 9. Fuera de alcance del MVP (no construir aún)
 
