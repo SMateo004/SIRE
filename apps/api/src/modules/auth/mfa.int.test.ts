@@ -1144,6 +1144,51 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
     });
   });
 
+  it('32. el login completo con 2FA reinicia failed_login_count y la espera; el acierto parcial no', async () => {
+    const admin = await enrolledAdmin();
+    const ip = nextIp();
+    const failedCount = async () =>
+      (
+        await q<{ failed_login_count: number }>(
+          'select failed_login_count from app_user where id = $1',
+          [admin.id],
+        )
+      )[0]!.failed_login_count;
+    const failPassword = async (times: number) => {
+      for (let i = 0; i < times; i++) {
+        const res = await post('/api/v1/auth/login', null, {
+          username: admin.username,
+          password: wrongPassword(),
+        });
+        expect(res.statusCode).toBe(401);
+      }
+    };
+    await withFrozenClock(async () => {
+      await failPassword(4);
+      expect(await failedCount()).toBe(4);
+      clock.advance(1000);
+      const session = await login(admin.username, ip);
+      expect(session.scope).toBe('mfa_verify');
+      expect(await failedCount()).toBe(4);
+      clock.advance(1000);
+      await forgetLastStep(admin.id);
+      expect(
+        (await verify(session.accessToken, { code: totpNow(admin.secret) }, ip)).statusCode,
+      ).toBe(200);
+      expect(await failedCount()).toBe(0);
+      expect(
+        await q('select reason from login_attempt where user_id = $1 and ip = $2 and success', [
+          admin.id,
+          ip,
+        ]),
+      ).toEqual(expect.arrayContaining([{ reason: 'SUCCESS' }]));
+      // Sin el reinicio, serían 8 fallos y este login esperaría.
+      clock.advance(1000);
+      await failPassword(4);
+      expect((await login(admin.username)).scope).toBe('mfa_verify');
+    });
+  });
+
   it('16. ni el secreto, ni los TOTP, ni los códigos aparecen en el log ni en la auditoría', async () => {
     const before = logLines.length;
     const admin = await enrolledAdmin();
