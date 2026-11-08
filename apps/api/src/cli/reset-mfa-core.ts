@@ -38,7 +38,7 @@ export async function resetMfa(
       );
     if (!user) throw new ResetMfaError(`El usuario "${input.username}" no existe.`);
     if (!user.hasMfa) throw new ResetMfaError(`El usuario "${input.username}" no tiene 2FA.`);
-    await clearMfa(tx, user.id, (event) =>
+    await clearMfa(tx, { id: user.id, organizationId }, (event) =>
       recordAuditEvent(tx, event, systemAuditContext(organizationId, 'reset-mfa')),
     );
     return { userId: user.id };
