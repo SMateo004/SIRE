@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { configureApp, createAdapter } from '../../app.js';
 import { AppModule } from '../../app.module.js';
 import { ResetMfaError, resetMfa } from '../../cli/reset-mfa-core.js';
+import { resetPassword as resetPasswordCli } from '../../cli/reset-password-core.js';
 import { unlockUser } from '../../cli/unlock-user-core.js';
 import { DEV_SEED, seedDev } from '../../cli/seed-dev.js';
 import {
@@ -989,6 +990,157 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
         expect(ok.statusCode).toBe(200);
         expect(ok.json()).toMatchObject({ scope: 'full' });
       });
+    });
+  });
+
+  describe('los resets reinician los dos contadores del 2FA del usuario afectado (R-04)', () => {
+    const seedFailures = (userId: string, kind: 'TOTP' | 'RECOVERY_CODE', n: number, at: Date) =>
+      q(
+        `insert into mfa_attempt (organization_id, user_id, purpose, kind, success, reason, occurred_at)
+         select $1, $2, 'LOGIN', $3, false, 'FAILED', $4::timestamptz
+         from generate_series(1, $5)`,
+        [orgId, userId, kind, at, n],
+      );
+    // Deja los dos contadores en espera: 50 fallos de TOTP (1 h) y 5 de recuperación (5 por hora).
+    // Con la hora de la base, después del último acierto (el enrolamiento) y antes del reset.
+    async function lockBothCounters(userId: string) {
+      const [row] = await q<{ now: Date }>('select now() as now');
+      await seedFailures(userId, 'TOTP', 50, row!.now);
+      await seedFailures(userId, 'RECOVERY_CODE', 5, row!.now);
+      expect(await counters(userId)).toEqual({ totp: 50, recovery: 5 });
+    }
+    // Fallos de cada contador desde el último acierto o reinicio, como los cuenta MfaAttempts.
+    async function counters(userId: string) {
+      const [row] = await q<{ totp: string; recovery: string }>(
+        `select count(*) filter (where kind = 'TOTP') as totp,
+                count(*) filter (where kind = 'RECOVERY_CODE') as recovery
+         from mfa_attempt
+         where user_id = $1 and not success
+           and occurred_at > (select coalesce(max(occurred_at), '-infinity'::timestamptz)
+                              from mfa_attempt where user_id = $1 and success)`,
+        [userId],
+      );
+      return { totp: Number(row!.totp), recovery: Number(row!.recovery) };
+    }
+    const resetRows = (userId: string) =>
+      q<{ purpose: string; reason: string }>(
+        `select purpose, reason from mfa_attempt where user_id = $1 and success
+           and purpose not in ('LOGIN', 'ENROLL', 'STEP_UP', 'REGENERATE') order by occurred_at`,
+        [userId],
+      );
+    const newPassword = () => `Nueva-${randomBytes(12).toString('base64url')}`;
+    // Primer ingreso tras un reset de contraseña: la temporal da password_change y el cambio abre
+    // una sesión con el alcance que corresponda.
+    async function firstLoginAfterReset(username: string, temporaryPassword: string) {
+      const ip = nextIp();
+      const res = await post(
+        '/api/v1/auth/login',
+        null,
+        { username, password: temporaryPassword },
+        ip,
+      );
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ scope: 'password_change' });
+      const changed = await post(
+        '/api/v1/auth/password',
+        res.json<{ accessToken: string }>().accessToken,
+        { currentPassword: temporaryPassword, newPassword: newPassword() },
+        ip,
+      );
+      expect(changed.statusCode).toBe(200);
+      return { ip, ...changed.json<{ accessToken: string; scope: TokenScope }>() };
+    }
+
+    it('28. reset de contraseña (API y comando reset-password)', async () => {
+      const actor = await enrolledAdmin();
+      const target = await enrolledAdmin();
+
+      await lockBothCounters(target.id);
+      const res = await resetPassword(actor.token, target.id);
+      expect(res.statusCode).toBe(200);
+      expect(await counters(target.id)).toEqual({ totp: 0, recovery: 0 });
+      // Tras cambiar la temporal, su TOTP entra sin esperar.
+      const session = await firstLoginAfterReset(
+        target.username,
+        res.json<{ temporaryPassword: string }>().temporaryPassword,
+      );
+      expect(session.scope).toBe('mfa_verify');
+      await forgetLastStep(target.id);
+      expect(
+        (await verify(session.accessToken, { code: totpNow(target.secret) }, session.ip))
+          .statusCode,
+      ).toBe(200);
+
+      await lockBothCounters(target.id);
+      await resetPasswordCli(conn.db, { username: target.username }, hasher);
+      expect(await counters(target.id)).toEqual({ totp: 0, recovery: 0 });
+      expect(await resetRows(target.id)).toEqual([
+        { purpose: 'PASSWORD_RESET', reason: 'RESET' },
+        { purpose: 'PASSWORD_RESET', reason: 'RESET' },
+      ]);
+    });
+
+    it('29. reset del 2FA (API mfa-reset y comando reset-mfa)', async () => {
+      const actor = await enrolledAdmin();
+      const target = await enrolledAdmin();
+
+      await lockBothCounters(target.id);
+      expect((await resetMfaOf(actor.token, target.id)).statusCode).toBe(204);
+      expect(await counters(target.id)).toEqual({ totp: 0, recovery: 0 });
+      // El nuevo enrolamiento no espera: su TOTP de confirmación va por el contador en cero.
+      const ip = nextIp();
+      const session = await login(target.username, ip);
+      expect(session.scope).toBe('mfa_enroll');
+      const enrolled = await enrollMfa(app, session.accessToken, ip);
+
+      await lockBothCounters(target.id);
+      await resetMfa(conn.db, { username: target.username });
+      expect(await counters(target.id)).toEqual({ totp: 0, recovery: 0 });
+      expect(await resetRows(target.id)).toEqual([
+        { purpose: 'MFA_RESET', reason: 'RESET' },
+        { purpose: 'MFA_RESET', reason: 'RESET' },
+      ]);
+      expect(enrolled.recoveryCodes).toHaveLength(RECOVERY_CODE_COUNT);
+    });
+
+    it('30. unlock-user', async () => {
+      const target = await enrolledAdmin();
+      await lockBothCounters(target.id);
+      await unlockUser(conn.db, { username: target.username });
+      expect(await counters(target.id)).toEqual({ totp: 0, recovery: 0 });
+      expect(await resetRows(target.id)).toEqual([{ purpose: 'UNLOCK', reason: 'UNLOCKED' }]);
+    });
+
+    it('31. un ADMIN con paso reciente resetea contraseña y 2FA de otro ADMIN sin el servidor; este entra tras cambiar la contraseña y enrolar', async () => {
+      const first = await enrolledAdmin();
+      const second = await enrolledAdmin();
+      // El segundo está bloqueado: los dos contadores del 2FA en espera.
+      await lockBothCounters(second.id);
+      // El token de first viene de su enrolamiento: vale como paso reciente.
+      const pwd = await resetPassword(first.token, second.id);
+      expect(pwd.statusCode).toBe(200);
+      expect((await resetMfaOf(first.token, second.id)).statusCode).toBe(204);
+      expect(await activeSessions(second.id)).toBe(0);
+
+      // second: temporal → cambio de contraseña → enrolamiento nuevo → sesión full.
+      const session = await firstLoginAfterReset(
+        second.username,
+        pwd.json<{ temporaryPassword: string }>().temporaryPassword,
+      );
+      expect(session.scope).toBe('mfa_enroll');
+      const enrolled = await enrollMfa(app, session.accessToken, session.ip);
+      const me = await get('/api/v1/auth/me', enrolled.token);
+      expect(me.statusCode).toBe(200);
+      expect(enrolled.secret.equals(second.secret)).toBe(false);
+
+      // Cada paso quedó auditado con first como actor.
+      for (const action of ['auth.password_reset', 'mfa.reset']) {
+        expect(await auditOf(action, second.id)).toEqual([
+          expect.objectContaining({ actor_user_id: first.id }),
+        ]);
+      }
+      expect(await auditCount('auth.password_changed', second.id)).toBe(1);
+      expect(await auditCount('mfa.enrolled', second.id)).toBe(2);
     });
   });
 
