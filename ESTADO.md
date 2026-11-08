@@ -136,7 +136,7 @@ Reemplaza la numeración de `docs/arranque.md` §3. Un PR cada 2 o 3 pasos; 0B.3
 | 0B.7 | Filtrado de campos sensibles en los serializadores |
 | 0B.8 | Estaciones y PIN |
 | 0B.9 | Cabeceras (CSP, HSTS), CORS; **build Docker multietapa con solo dependencias de producción y usuario no root**; **semáforo de verificación de contraseñas, R-03** |
-| 0B.10 | Backups cifrados y restauración probada; **rol de base de datos de solo lectura** para las consultas de los runbooks (solo `SELECT` sobre `audit_event`) |
+| 0B.10 | Backups cifrados y restauración probada; **purga de `login_attempt` y `mfa_attempt` a los 90 días, con test** (condición del nivel 2); **rol de base de datos de solo lectura** para las consultas de los runbooks (solo `SELECT` sobre `audit_event`) |
 | 0B.11 | Modelo de amenazas STRIDE v0 |
 
 **Alcance congelado del HITO 2 (2026-11-08):** desde ahora, a 0B.6, 0B.9 y 0B.10 solo entra lo que cierre una vulnerabilidad concreta. Lo demás va a esta lista.
@@ -146,7 +146,6 @@ Reemplaza la numeración de `docs/arranque.md` §3. Un PR cada 2 o 3 pasos; 0B.3
 | Rate limit global | 0B.9 | El login ya tiene límite de ráfagas y el semáforo de R-03 protege lo caro; el resto de las rutas exige sesión |
 | `FSTWRN004` | 0B.9 | Aviso de Fastify en el arranque, sin efecto de seguridad |
 | Pool de verificación de PIN | 0B.9 | El PIN está pospuesto; vuelve con él |
-| Purga de `login_attempt` y `mfa_attempt` a los 90 días | 0B.10 | Retención, sin vulnerabilidad; **con datos reales debe estar antes del día 90** |
 
 Fuera de 0B: la subida de NestJS a 12.2.0 con el retiro de la excepción de fastify, en un PR propio desde el 02/11/2026; idempotencia (ADR-008), en los HITOS 5/6.
 
@@ -175,10 +174,11 @@ Conocido y no resuelto: los commits 0A.1–0A.3 no pasan lint en una copia limpi
 > 4. imagen Docker **multietapa, sin dependencias de desarrollo** y con usuario no root;
 > 5. **límite de verificaciones concurrentes de contraseña** (R-03);
 > 6. **respaldos de la base con restauración probada**, además del de las llaves;
-> 7. **los tests IDOR de 0B.6 corren en el CI** antes de abrir el piloto;
-> 8. **escaneo dinámico automatizado** (ZAP baseline u otro equivalente) contra ese entorno, con los hallazgos altos corregidos;
-> 9. **acta del dueño, firmada el primer día del piloto**: acepta que la prueba de penetración externa llega antes de abrir las demás sucursales y escribe ese día la fecha tope de calendario;
-> 10. **prueba de penetración externa**, con los hallazgos altos corregidos, **antes de abrir las demás sucursales** y a más tardar **60 días corridos después del primer día del piloto** [SUPUESTO]. El piloto en una sola ubicación puede empezar con los puntos 1 a 9 cumplidos.
+> 7. **purga de `login_attempt` y `mfa_attempt` a los 90 días, antes de cargar datos reales**, con un test que compruebe que borra lo que tiene más de 90 días y conserva lo demás;
+> 8. **los tests IDOR de 0B.6 corren en el CI** antes de abrir el piloto;
+> 9. **escaneo dinámico automatizado** (ZAP baseline u otro equivalente) contra ese entorno, con los hallazgos altos corregidos;
+> 10. **acta del dueño, firmada el primer día del piloto**: acepta que la prueba de penetración externa llega antes de abrir las demás sucursales y escribe ese día la fecha tope de calendario;
+> 11. **prueba de penetración externa**, con los hallazgos altos corregidos, **antes de abrir las demás sucursales** y a más tardar **60 días corridos después del primer día del piloto** [SUPUESTO]. El piloto en una sola ubicación puede empezar con los puntos 1 a 10 cumplidos.
 >
 > Hasta cumplir el nivel 1, el sistema corre solo en desarrollo local o en redes cerradas, sin puertos abiertos a internet. Motivo (R-02): sin el 2FA de ADMIN, una contraseña de administrador adivinada o robada da acceso al enrolamiento de su 2FA. Motivo del nivel 2: con datos reales o abierto a todos, un fallo de permisos o de transporte expone costos y márgenes del negocio.
 
@@ -195,7 +195,7 @@ Requisitos de la API para cualquier entorno que no sea un desarrollo local. La c
 | `TRUST_PROXY` | `172.30.0.10`, la IP fija de Caddy en la red de Compose | **La IP exacta del proxy de ese entorno.** Nunca `true` ni rangos. `false` solo si la API se expone directo. Con un valor equivocado, todas las peticiones comparten la IP del proxy: el retraso por IP y el rate limit afectarían a todos a la vez. |
 
 Además, en cada entorno:
-- **Retención de `login_attempt`: 90 días**, nunca menos que `knownIpDays` (30): la "IP conocida" de ADR-023 depende de ella. La purga automática está en la lista "después del piloto"; hasta entonces no se borra nada.
+- **Retención de `login_attempt`: 90 días**, nunca menos que `knownIpDays` (30): la "IP conocida" de ADR-023 depende de ella. La purga automática es condición del nivel 2 (antes de cargar datos reales); hasta entonces no se borra nada.
 - **Retención de `mfa_attempt` (R-04): la misma, 90 días**, con la misma purga.
 - **Requisito para el monitoreo del HITO 7 (R-04):** debe notificar a una persona cada línea del log de errores con el evento `auth.mfa_failures_accumulated`. La API la escribe con nivel `error` por cada fallo del 2FA desde el 10.º acumulado sin acierto en el mismo contador (TOTP o códigos de recuperación), sin datos sensibles. **Mientras no exista ese monitoreo, el riesgo residual de R-04 es medio**, aunque la corrección esté fusionada.
 - La API no debe ser alcanzable sin pasar por el proxy. Aunque lo fuera, una petición directa conserva su IP real, porque solo cuenta el `X-Forwarded-For` del proxy de confianza.
