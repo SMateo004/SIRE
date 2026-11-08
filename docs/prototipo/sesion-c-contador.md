@@ -18,6 +18,12 @@ Caso de ejemplo: un repuesto se compra **con factura** en 60 Bs y se vende **con
    - ¿Cuánto es IVA (débito fiscal) y cuánto es IT?
    - ¿El IVA de la factura de compra de 60 Bs se descuenta de ese débito? ¿Por qué monto y en qué período?
    - Con la compra y la venta juntas, ¿cuánto paga el negocio al fisco por este repuesto, y cuándo?
+   **Variante, compra sin factura formal:** el mismo repuesto se compra **sin factura formal** en 60 Bs y se vende **con factura** en 100 Bs.
+   - ¿Cuánto es IVA y cuánto es IT en esa venta? ¿Cambia algo respecto del caso anterior?
+   - ¿Hay algún crédito fiscal que descontar? Si no lo hay, ¿qué se hace con esos 60 Bs?
+   - Con la compra y la venta juntas, ¿cuánto paga el negocio al fisco por este repuesto, y cuándo?
+   - ¿Hay algún riesgo o límite en comprar así (respaldo del gasto, sanciones, documentos que deba guardar)?
+
 5. En ese mismo caso:
    - ¿Sobre qué monto se calcula cada impuesto? ¿Los 100 Bs ya incluyen el impuesto?
    - ¿El IT se compensa con algún otro impuesto del negocio?
