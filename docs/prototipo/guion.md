@@ -30,7 +30,7 @@ Abre la dirección que imprime (`http://localhost:5173`). Solo escucha en este e
 | | **Pedir autorización** → **Aprobar**. Cambia el precio en 1 | "La autorización vale solo para ese precio, cantidad y líneas. Si algo cambia, hay que pedirla de nuevo." | `07-autorizacion-simulada.png` |
 | | Vuelve a autorizar y **Confirmar venta simulada**. Mira que el stock baja de 24 a 23 | "Aquí se registraría la venta y bajaría el stock." | |
 | 27–30 | Cambia el perfil a **Empleado** | "El empleado vende y ve dónde está cada repuesto, pero no ve costos ni márgenes. En el ingreso, registra cantidad y ubicación sin ver lo que costó." | `05-empleado-sin-costos.png` |
-| 30–32 | Pestaña **Apuntes**. [Sesión A](sesion-a-demo-y-piloto.md), pregunta 1: tienda del piloto | Lee las opciones tal como están escritas, sin recomendar ninguna. Anota la respuesta y lo que se decide | `09-apuntes.png` |
+| 30–32 | Pestaña **Apuntes**. [Sesión A](sesion-a-demo-y-piloto.md), pregunta 1: ¿la central vende al público o solo es almacén? | Lee las opciones tal como están escritas, sin recomendar ninguna. Anota la respuesta y lo que se decide | `09-apuntes.png` |
 | 32–36 | Pregunta 2: quién queda registrado en cada venta | Primero pregunta cuánto se comparten las PC y las sesiones; después lee las dos opciones | |
 | 36–42 | Pregunta 3: crédito, cierre de caja y cotizaciones, unos 2 minutos cada tema | Primero cómo lo hace hoy; después las opciones | |
 | 42–48 | Preguntas 4 a 7, 1,5 minutos cada una | Un dato equivocado va en **Correcciones de datos**. Lo que no se resuelva en su tiempo se anota y sigue | |

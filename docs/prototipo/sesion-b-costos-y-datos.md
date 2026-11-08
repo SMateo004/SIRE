@@ -12,16 +12,21 @@ Con el dueño, en una reunión aparte. Conviene traer facturas de una importaci�
 6. ¿Quién autoriza una venta bajo el margen cuando usted no está? ¿Cuánto puede esperar el cliente?
 7. Si sube un costo, ¿a partir de qué porcentaje quiere revisar el precio antes de vender?
 
+## Doble moneda
+
+8. ¿Se cobra en dólares, o solo se muestra el equivalente?
+9. ¿Quién fija el tipo de cambio, y cada cuánto?
+
 ## Datos
 
-8. ¿Qué datos tiene hoy y en qué formato (Excel, cuaderno, otro sistema)? Productos, códigos, costos.
-9. ¿Quién hará el conteo físico inicial, con costo por repuesto, y cuándo?
+10. ¿Qué datos tiene hoy y en qué formato (Excel, cuaderno, otro sistema)? Productos, códigos, costos.
+11. ¿Quién hará el conteo físico inicial, con costo por repuesto, y cuándo?
 
 ## Cierre de la sesión
 
-10. ¿Qué fecha desea para el piloto? ¿Quién capacita a los empleados? Se anota la fecha deseada; la fecha posible sale del plan, con lo respondido en las sesiones A, B y C.
-11. ¿Qué dominio y qué servidor se usarían?
-12. **Aviso de la prueba de seguridad externa.** Es una revisión hecha por un tercero, que necesita presupuesto y tiempo.
+12. ¿Qué fecha desea para el piloto? ¿Quién capacita a los empleados? Se anota la fecha deseada; la fecha posible sale del plan, con lo respondido en las sesiones A, B y C.
+13. ¿Qué dominio y qué servidor se usarían?
+14. **Aviso de la prueba de seguridad externa.** Es una revisión hecha por un tercero, que necesita presupuesto y tiempo.
 
 > **Antes de plantear esta pregunta:** ten una cotización aproximada de la prueba externa.
 >

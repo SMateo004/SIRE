@@ -6,12 +6,12 @@ Con el dueño, en la reunión de la demostración. Anota las respuestas en la pe
 
 ## Piloto
 
-**1. ¿En qué tienda se haría el piloto? ¿Es la central?**
+**1. ¿La central vende al público o solo es almacén?**
 
-| Si la tienda… | Qué significa | Trabajo adicional |
+| Si la central… | Qué significa | Trabajo adicional |
 |---|---|---|
-| es la central, o solo recibe compras directas durante el piloto | Se empieza sin transferencias entre sucursales | Ninguno |
-| recibe mercadería de la central durante el piloto | Las transferencias tienen que estar desde el inicio | Medio |
+| vende al público | El piloto puede hacerse ahí, sin transferencias entre sucursales | Ninguno |
+| solo es almacén | El piloto va en una sucursal que recibe de ella, y las transferencias tienen que estar desde el inicio | Medio |
 
 **2. ¿Cómo debe quedar registrado quién hizo cada venta durante el piloto?** ¿Cuántos vendedores usan la misma PC? ¿Qué tan común es que un vendedor use la sesión abierta de otro?
 
