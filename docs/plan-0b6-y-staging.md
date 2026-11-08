@@ -16,15 +16,15 @@
 |---|---|---|---|
 | 1 | **Guard de permisos que deniega por defecto** (ADR-006 §4) | `PermissionGuard` global, después de `AuthGuard`. Cada ruta declara exactamente uno de estos: `@Public()` (login y refresh), `@Self()` (rutas sobre la cuenta propia: contraseña, sesiones, `me`, 2FA), o `@RequirePermission('clave')`. **`@Self()` no reemplaza a `@AllowScopes`:** exige sesión, no exige permiso, y el alcance de token se sigue comprobando igual (`full` si la ruta no declara otro). **Si una ruta no declara nada, la API no arranca** (se comprueba al iniciar), y además un meta-test lo hace fallar en CI. **Cada handler `@Self()` declara un esquema estricto** (`z.strictObject`) de body y de query, aunque esté vacío, así que un campo desconocido da 422. **Otro meta-test recorre esos handlers** y falla si: la ruta tiene cualquier parámetro de ruta; falta el esquema o no es estricto; el esquema tiene, a cualquier profundidad, un campo UUID o un campo cuyo nombre incluya una de las palabras `id`, `user`, `session`, `account`, `target` u `owner` (partido por palabras, para no marcar `valid`). Esos handlers solo actúan sobre la identidad que sale del token. Sin lista de excepciones: una ruta que necesite un id ajeno lleva `@RequirePermission`. El alcance O/S de cada clave sale del catálogo de `packages/shared` (se le agrega la columna de alcance de ADR-006 §5). | 1,25 – 1,5 |
 | 2 | **`PermissionService` completo** | Permisos efectivos cargados una vez por request (no una consulta por chequeo), con la sucursal activa de la sesión. Helper `requireInBranch(auth, clave, branchIdDelRecurso)`: **404** si el usuario no tiene el permiso en esa sucursal (ADR-006 §4), y **403** para permisos de organización. Test de que ADMIN tiene todo el catálogo (si no existe ya). | 0,5 – 0,75 |
-| 3 | **Migrar las rutas existentes** | `password-reset` y `mfa-reset` pasan a `@RequirePermission('usuario.gestionar')`; se mantienen la regla "a un ADMIN solo lo resetea otro ADMIN" y el paso reciente. `active-branch` valida que la sucursal sea una asignada al usuario (404 si no). | 0,25 |
+| 3 | **Migrar las rutas existentes** | `password-reset` y `mfa-reset` pasan a `@RequirePermission('usuario.gestionar')`; se mantienen la regla "a un ADMIN solo lo resetea otro ADMIN" y el paso reciente. **`POST /auth/active-branch` cambia su body de `branchId` a `branchCode`** (decidido el 2026-11-08): el servicio busca el código entre las sucursales asignadas al usuario y responde **404** si no la tiene asignada, igual que si no existe. Así la ruta queda como `@Self()` sin excepciones. | 0,25 – 0,5 |
 | 4 | **Barrido de campos `cost*` y `margin*`** | Hoy no hay campos sensibles; el barrido es la red que tiene que existir **antes del primer campo de costo** (HITO 4). Tres partes: (a) **estático**: genera el OpenAPI y falla si una propiedad de respuesta coincide con `/cost\|margin\|costo\|margen/i` en una ruta que no declara `@SensitiveFields('producto.ver_costo' \| 'margen.ver', [...campos])`; (b) **interceptor** que, sin el permiso, **quita** esos campos de la respuesta (no los manda nulos); (c) **dinámico**: un empleado sin `producto.ver_costo` ni `margen.ver` llama a todas las rutas GET con datos sembrados y el test recorre el JSON buscando esas claves. | 0,75 – 1 |
 | 5 | **Tests IDOR** | Con una **segunda organización y una segunda sucursal** sembradas en el test: reset de contraseña y de 2FA de un usuario de otra organización → 404, igual que un id inexistente; `active-branch` a una sucursal no asignada → 404; un controlador **solo de test** con `@RequirePermission('stock.ver')` y `:branchId` comprueba el 404 entre sucursales para un vendedor de SC1 que pide SC2, y el 200 para ADMIN; ruta sin declaración → la API no arranca. **Intento de actuar sobre otra cuenta:** un usuario llama a cada ruta `@Self()` con su token, agregando `userId`, `targetId` o `sessionId` de otra cuenta en el body o la query: da 422, y la contraseña, las sesiones y el 2FA de la otra cuenta no cambian. | 0,75 – 1 |
 | 6 | **Comando provisional `create-user`** (decidido el 2026-11-08) | `pnpm create-user -- --username <u> --full-name <n> --role <rol> [--branch <sucursal>] [--org <slug>] [--confirm]`. Solo desde el servidor. Asigna **un rol existente**: con alcance de sucursal exige `--branch`, y con alcance de organización la prohíbe. El usuario queda en `PENDING_PASSWORD_CHANGE` con **contraseña temporal de 72 h** (`temporaryPasswordHours`), que se imprime una sola vez por la salida estándar, como `reset-password`, y se **entrega en persona o por un canal cifrado, nunca por chat en claro**. Auditoría con el sistema como actor y `request_id = cli:create-user`: `user.created` y `role.assigned`. **Segundo ADMIN:** `--role ADMIN --confirm`. El rol se reconoce por `system_key`, no por el nombre, así que renombrarlo no esquiva la confirmación. Sin `--confirm` el comando falla sin escribir nada. Con una base sin ADMIN activo también falla y remite a `create-admin`. Deja además `user.admin_created`, acción nueva de categoría `security` (amplía ADR-021). El 2FA es obligatorio sin código nuevo: `scopeFor` da `password_change` y después `mfa_enroll`, y un ADMIN no llega a `full` sin enrolar. `create-admin` no cambia y sigue negándose si hay un ADMIN no deshabilitado; solo se corrige su mensaje, que hoy dice que los siguientes se crean "desde la aplicación". Lo reemplaza la API de usuarios del HITO 3. Tests: crea y audita; la temporal vence; rechaza un rol inexistente, una sucursal ajena o un alcance inválido; **sin `--confirm` no asigna ADMIN, tampoco con el rol renombrado**; sin ADMIN previo remite a `create-admin`; el ADMIN nuevo pasa por cambio de contraseña y enrolamiento antes de `full`. | 0,75 – 1 |
 | 7 | **Roles Vendedor y Almacenista por migración** (decidido el 2026-11-08) | Hoy existen solo en el seed de desarrollo. Una migración los crea, con alcance de sucursal, para cada organización existente, y `create-admin` los crea al crear una organización nueva. Se marcan **provisionales hasta E-28** con una columna `role.provisional` (ver decisión 3). Permisos mínimos para el piloto en una sola ubicación, que el admin puede editar después: **Vendedor**: `producto.ver`, `stock.ver`, `venta.crear`. **Almacenista**: `producto.ver`, `stock.ver`, `stock.reubicar`, `compra.recepcionar`. Quedan fuera los de transferencias (pospuestas) y `stock.ver_otras_sucursales` (una sola sucursal); se agregan cuando vuelvan esas funciones. Test: ADMIN conserva todo el catálogo y ninguno de los dos roles tiene `producto.ver_costo`, `margen.ver` ni `compra.registrar_costo`. | 0,5 |
 | 8 | Nota en ADR-006 y `ESTADO.md` | Qué quedó, qué se movió y los dos roles provisionales. | 0,25 |
-| | **Total** | | **5 – 6,25** |
+| | **Total** | | **5 – 6,5** |
 
-La ruta urgente estimaba 0B.6 en 1,5–2,5 dp y 0B.7 en 1–1,5 dp, en total 2,5–4. Este recorte junta el guard de 0B.6 con el barrido de 0B.7, agrega `create-user` y los dos roles, y saca la API de usuarios y roles: queda en 5–6,25 dp, unos 2,25–2,5 dp más que la estimación, por los puntos nuevos.
+La ruta urgente estimaba 0B.6 en 1,5–2,5 dp y 0B.7 en 1–1,5 dp, en total 2,5–4. Este recorte junta el guard de 0B.6 con el barrido de 0B.7, agrega `create-user` y los dos roles, y saca la API de usuarios y roles: queda en 5–6,5 dp, unos 2,5 dp más que la estimación, por los puntos nuevos.
 
 **Cuándo empieza:** no se escribe código de 0B.6 hasta que el #15, 0B.4 y 0B.5 estén fusionados en `main` y el plan esté aprobado.
 
@@ -36,22 +36,19 @@ La ruta urgente estimaba 0B.6 en 1,5–2,5 dp y 0B.7 en 1–1,5 dp, en total 2,5
 | `GET /audit-events` | HITO 3 (visor de auditoría) | La auditoría se lee con SQL (como dice el runbook de ADMIN bloqueado) |
 | Filtrado real de campos en serializadores de productos, compras y ventas | HITOS 4–6, cada uno con su ruta | Nada: no hay campos todavía. El barrido (punto 4) obliga a hacerlo al agregarlos |
 
-### Decisiones abiertas para 0B.6
+### Decisiones de 0B.6 (cerradas el 2026-11-08)
 
-Ya están tomadas la de usuarios y roles (puntos 6 y 7) y la del decorador: `@Self()`, con las condiciones del punto 1. Quedan estas tres:
+No queda ninguna abierta.
 
-1. **Qué pasa con una ruta que no declara permiso.**
-   - Opción A: la API **no arranca** y dice qué ruta es; además, un meta-test lo hace fallar en CI.
-   - Opción B: la ruta responde 403 y se registra un error.
-   - **Recomiendo A.** Con B, una ruta olvidada se descubre en producción, y un 403 es fácil de confundir con un permiso mal asignado. Con A, el error aparece antes de desplegar.
-2. **Cómo se marca "provisional hasta E-28"** en Vendedor y Almacenista.
-   - Opción A: una columna `role.provisional` (booleana, por migración), que la UI del HITO 3 muestra.
-   - Opción B: solo la descripción del rol.
-   - **Recomiendo A.** La descripción se puede editar y se pierde; la columna se puede consultar y quitar cuando E-28 se cierre.
-3. **`POST /auth/active-branch` no pasa el meta-test de `@Self()`:** su body es `branchId`, un UUID. Es la única ruta en esa situación.
-   - Opción A: cambiar el body a `branchCode` (el código de sucursal, único por organización). La ruta sigue siendo `@Self()`, sin excepciones, y el servicio busca el código entre las sucursales asignadas al usuario (404 si no está).
-   - Opción B: permitir esa ruta como excepción al meta-test.
-   - **Recomiendo A.** Una lista de excepciones es justo lo que el meta-test quiere evitar, y hoy ningún cliente usa esa ruta: la web todavía no tiene pantallas.
+1. **Usuarios y roles:** API al HITO 3; `create-user` provisional y roles por migración (puntos 6 y 7).
+2. **Ruta que no declara permiso:** la API **no arranca** y dice qué ruta es; además, un meta-test lo hace fallar en CI.
+3. **Rutas sobre la cuenta propia:** `@Self()`, con esquema estricto y meta-test, sin excepciones (punto 1).
+4. **Roles provisionales:** columna `role.provisional`, por migración, hasta E-28.
+5. **`POST /auth/active-branch`:** recibe `branchCode`; 404 si el usuario no tiene asignada esa sucursal (punto 3).
+
+### Alcance congelado del HITO 2 (2026-11-08)
+
+Desde ahora, a 0B.6, 0B.9 y 0B.10 solo entra lo que cierre una **vulnerabilidad concreta**. Lo demás va a la lista "después del piloto" de `ESTADO.md`.
 
 ## 2. Mínimo de 0B.9 y 0B.10 para un staging expuesto
 
@@ -124,10 +121,10 @@ Con la condición en dos niveles:
 
 | Paquete | dp |
 |---|---|
-| 0B.6 recortado, con `create-user` (también para el segundo ADMIN), los dos roles y los meta-tests de `@Self()` | 5 – 6,25 |
+| 0B.6 recortado, con `create-user` (también para el segundo ADMIN), los dos roles y los meta-tests de `@Self()` | 5 – 6,5 |
 | Respaldo verificado de las llaves del 2FA | 0,5 – 0,75 |
 | TLS en el staging privado (opción A) | 0,5 – 0,75 |
-| **Nivel 1, staging privado (VPN o lista de IP, solo datos de prueba)** | **6 – 7,75** |
+| **Nivel 1, staging privado (VPN o lista de IP, solo datos de prueba)** | **6 – 8** |
 | HSTS, cabeceras, CORS, imagen multietapa, límite de R-03 | 1,25 – 1,5 |
 | Respaldos de la base con restauración probada (0B.10 sin la purga) y rol de solo lectura | 1,25 – 2,25 |
 | ZAP baseline | 0,5 – 0,75, más las correcciones |
