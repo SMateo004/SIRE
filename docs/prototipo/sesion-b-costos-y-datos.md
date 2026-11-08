@@ -23,6 +23,10 @@ Con el dueño, en una reunión aparte. Conviene traer facturas de una importaci�
 11. ¿Qué dominio y qué servidor se usarían?
 12. **Aviso de la prueba de seguridad externa.** Es una revisión hecha por un tercero, que necesita presupuesto y tiempo.
 
+> **Antes de plantear esta pregunta:** ten una cotización aproximada de la prueba externa.
+>
+> Precio aproximado: ___________
+
 | Opción | Qué significa |
 |---|---|
 | Firmar el aviso el primer día del piloto, con la fecha tope escrita ese día | El piloto en una sola ubicación puede empezar antes de la prueba; las demás sucursales se abren recién después |
