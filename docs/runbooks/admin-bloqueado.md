@@ -85,14 +85,16 @@ Después, el ADMIN sigue los pasos 6 a 9 del camino A. Con varias organizaciones
 
 ## 5. Eventos que conviene revisar
 
-Todos son de la categoría `security`. Hasta que exista el visor de auditoría (HITO 3), se leen en la base:
+Todos son de la categoría `security`. Hasta que exista el visor de auditoría (HITO 3), se leen en la base con esta consulta, **solo de lectura**. Va dentro de una transacción `read only`, así que la base rechaza cualquier escritura aunque el usuario de conexión pueda escribir, y termina con `rollback`:
 
 ```sql
+begin transaction read only;
 select occurred_at, action, actor_user_id, request_id, reason, after
 from audit_event
 where entity_id = '<id del usuario>'
 order by occurred_at desc
 limit 50;
+rollback;
 ```
 
 | Evento | Lo deja | Qué buscar |
@@ -113,5 +115,5 @@ El log de errores de la API tiene además `auth.mfa_failures_accumulated`, una l
 
 - Resetear sin verificar por otro canal, aunque el pedido parezca urgente o venga "del dueño".
 - Mandar la temporal por el mismo chat del pedido.
-- Editar `app_user`, `user_mfa` o `mfa_attempt` a mano en la base: se pierde la auditoría y se rompen las invariantes. Para todo hay un comando.
+- **Editar a mano cualquier tabla de la base, nunca** (`app_user`, `user_mfa`, `mfa_attempt` ni ninguna otra): se pierde la auditoría y se rompen las invariantes. Para todo lo de este runbook hay un comando o un endpoint; la única consulta directa permitida es la de §5, de solo lectura.
 - Usar `unlock-user` cuando el ADMIN no reconoce los fallos: eso le da más intentos al atacante. Corresponde el reset de contraseña.
