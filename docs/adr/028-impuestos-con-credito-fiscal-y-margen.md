@@ -25,7 +25,7 @@ ADR-015 dejó como hipótesis la lectura A: `margen = (precio × (1 − cargas) 
 ## Decisión
 
 1. **Cada compra lleva `has_invoice`** (conceptual `compra_con_factura`), obligatorio, sin valor por defecto. Lo carga quien tiene `compra.registrar_costo`.
-2. **`tax_rule` cambia `base` por `kind`** (`IVA` | `IT`). Todas las reglas se aplican sobre el precio de venta, y `COST` solo existía para permitir la lectura B. `kind = IVA` es la tasa que además genera crédito fiscal. La tabla todavía no existe, así que no hay datos que migrar. Tasas de partida [SUPUESTO, pendiente de contador]: IVA 13 % incluido en el precio, IT 3 % sobre el precio; suman el 16 % de D-04.
+2. **`tax_rule` cambia `base` por `kind`** (`IVA` | `IT`) [SUPUESTO]. Todas las reglas se aplican sobre el precio de venta, y `COST` solo existía para permitir la lectura B. `kind = IVA` es la tasa que además genera crédito fiscal. La tabla todavía no existe, así que no hay datos que migrar. Tasas de partida [SUPUESTO, pendiente de contador]: IVA 13 % incluido en el precio, IT 3 % sobre el precio; suman el 16 % de D-04.
 3. **Cálculo**, solo en `PricingService`, con `decimal.js` y redondeo half-up solo al final (ADR-004):
 
    | Paso | Fórmula |
@@ -54,12 +54,14 @@ ADR-015 dejó como hipótesis la lectura A: `margen = (precio × (1 − cargas) 
 
 ## Pendiente de contador
 
-- El régimen tributario y las tasas.
-- La venta sin factura: si lleva débito fiscal e IT.
+**Definiciones de este ADR que no vienen de `docs/decisiones-piloto.md`, todas [SUPUESTO]:** `kind` en lugar de `base` (punto 2), promedio del crédito por unidad (punto 4) y costos de ingreso sin crédito fiscal (abajo).
+
+- El régimen tributario y las tasas (sesión C, preguntas 1 y 5).
+- La venta sin factura: si lleva débito fiscal e IT, y cómo queda el margen (sesión C, preguntas 12 y 13).
 - Si el IT se compensa con otro impuesto.
 - Cómo mezclar compras con y sin factura en el costo promedio.
 - Si los costos de ingreso con factura propia (flete, agencia) también generan crédito. Mientras no se confirme, no lo generan [SUPUESTO].
-- En una importación, si el IVA pagado en aduana cuenta como crédito fiscal y sobre qué importe, porque el proveedor extranjero no emite factura boliviana.
+- En una importación, si el IVA pagado en aduana cuenta como crédito fiscal y sobre qué importe, porque el proveedor extranjero no emite factura boliviana (sesión C, pregunta 8).
 
 ## Alternativas descartadas
 

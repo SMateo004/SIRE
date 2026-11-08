@@ -20,7 +20,7 @@ ADR-018 §6 sigue vigente y no se edita: ya dice que se usa el PIN de un usuario
 
 1. **Autoriza quien tenga `venta.bajo_margen`.** El admin lo asigna por rol desde la UI (ADR-006). No hay credencial ni excepción exclusiva del rol ADMIN.
 2. **Motivo obligatorio** en toda venta bajo el mínimo, también si quien vende ya tiene el permiso.
-3. **Cómo se identifica quien autoriza:** con su propio PIN en una estación registrada (ADR-018 §6), porque el PIN entra al piloto (decisión 2). Si quien vende tiene el permiso, su PIN de confirmación ya lo identifica.
+3. **Cómo se identifica quien autoriza** [SUPUESTO]: con su propio PIN en una estación registrada (ADR-018 §6), porque el PIN entra al piloto (decisión 2). Si quien vende tiene el permiso, su PIN de confirmación ya lo identifica.
 4. **Auditoría (ADR-007):** quién vendió, quién autorizó, cuándo, motivo, precio, margen resultante y margen mínimo aplicado.
 5. **Vale para esa venta:** si cambian el precio, la cantidad o las líneas, hay que autorizar de nuevo.
 

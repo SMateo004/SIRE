@@ -29,6 +29,7 @@ Valores por defecto para poder avanzar. **Todos son [SUPUESTO]** hasta que el du
 | Márgenes mínimos | Admin |
 | Monedas y tipo de cambio | Admin |
 | Roles y permisos | Admin |
+| Atributos de producto (`CLAUDE.md` §3 y ADR-027) | Admin |
 | Plantillas de impresión | Admin |
 
 **El flujo de las operaciones es fijo.** Compra, recepción, precio aprobado, venta, autorización bajo margen, anulación, devolución, cotización y cierre de caja siguen siempre los mismos pasos: se cambian con desarrollo, no con configuración.
