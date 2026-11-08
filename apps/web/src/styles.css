@@ -317,6 +317,8 @@ small {
 .sale {
   position: sticky;
   top: 12px;
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -482,6 +484,11 @@ th {
   align-items: center;
 }
 
+.notes-actions {
+  display: flex;
+  gap: 8px;
+}
+
 .notes-section {
   display: grid;
   gap: 8px;
@@ -536,6 +543,7 @@ th {
 
   .sale {
     position: static;
+    max-height: none;
   }
 }
 

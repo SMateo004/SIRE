@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { EXAMPLE_QUERIES, PRODUCTS, PRODUCT_BY_ID, type Product } from './proto/data';
+import { notesToMarkdown } from './proto/notes';
 import {
   formatAmount,
   formatBp,
@@ -657,6 +658,23 @@ function NotesTable({
   );
 }
 
+function downloadMarkdown(notes: NotesState) {
+  const date = new Date().toLocaleDateString('sv-SE');
+  const markdown = notesToMarkdown(
+    [
+      { title: 'Preguntas y decisiones', columns: QUESTION_COLUMNS, rows: notes.questions },
+      { title: 'Correcciones de datos', columns: CORRECTION_COLUMNS, rows: notes.corrections },
+    ],
+    date,
+  );
+  const url = URL.createObjectURL(new Blob([markdown], { type: 'text/markdown;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `apuntes-reunion-${date}.md`;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
 function Notes() {
   const [notes, setNotes] = useState<NotesState>(readNotes);
 
@@ -672,9 +690,10 @@ function Notes() {
     <main className="intake notes">
       <div className="notes-head">
         <h2>Apuntes de la reunión</h2>
-        <button className="no-print" onClick={() => window.print()}>
-          Imprimir
-        </button>
+        <div className="notes-actions no-print">
+          <button onClick={() => downloadMarkdown(notes)}>Exportar a Markdown</button>
+          <button onClick={() => window.print()}>Imprimir</button>
+        </div>
       </div>
       <p className="muted no-print">Se guardan solo en este navegador, y sobreviven a recargar.</p>
       <NotesTable
