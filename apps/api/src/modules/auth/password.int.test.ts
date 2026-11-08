@@ -626,6 +626,101 @@ describe('cambio y reset de contraseña (ADR-024)', () => {
     });
   });
 
+  describe('caminos de login: freno y contadores (ADR-023, ADR-024)', () => {
+    const wrongPassword = () => `mal-${randomBytes(6).toString('hex')}`;
+    const failedCount = async (id: string) =>
+      (
+        await q<{ failed_login_count: number }>(
+          'select failed_login_count from app_user where id = $1',
+          [id],
+        )
+      )[0]!.failed_login_count;
+    const reasons = (username: string) =>
+      q<{ reason: string; ip: string | null }>(
+        `select reason, ip from login_attempt where username_attempted = $1 order by occurred_at`,
+        [username],
+      );
+    const failTimes = async (username: string, times: number) => {
+      for (let i = 0; i < times; i++) {
+        expect((await login(username, wrongPassword())).statusCode).toBe(401);
+      }
+    };
+
+    it('27. una temporal vencida suma al freno de cuenta', async () => {
+      const user = await createUser({ status: 'PENDING_PASSWORD_CHANGE' });
+      await q(
+        "update app_user set password_expires_at = now() - interval '1 minute' where id = $1",
+        [user.id],
+      );
+      for (let i = 0; i < 5; i++) {
+        expect((await login(user.username, PASSWORD)).statusCode).toBe(401);
+      }
+      expect(await failedCount(user.id)).toBe(5);
+      expect((await login(user.username, PASSWORD)).statusCode).toBe(429);
+    });
+
+    it('28. una cuenta DISABLED suma al freno aunque la contraseña sea correcta', async () => {
+      const user = await createUser({ status: 'DISABLED' });
+      for (let i = 0; i < 5; i++) {
+        expect((await login(user.username, PASSWORD)).statusCode).toBe(401);
+      }
+      expect(await failedCount(user.id)).toBe(5);
+      expect((await login(user.username, PASSWORD)).statusCode).toBe(429);
+    });
+
+    it('29. el éxito completo sin 2FA reinicia failed_login_count y la espera', async () => {
+      const user = await createUser();
+      await failTimes(user.username, 4);
+      expect(await failedCount(user.id)).toBe(4);
+      await loginOk(user.username);
+      expect(await failedCount(user.id)).toBe(0);
+      // Sin el reinicio, serían 8 fallos y este login esperaría.
+      await failTimes(user.username, 4);
+      expect((await login(user.username, PASSWORD)).statusCode).toBe(200);
+    });
+
+    it('30. pendiente de cambio: el acierto es parcial; no reinicia ni hace conocida la IP', async () => {
+      const user = await createUser({ status: 'PENDING_PASSWORD_CHANGE' });
+      const partialIp = nextIp();
+      await failTimes(user.username, 4);
+      const { token } = await loginOk(user.username, PASSWORD, partialIp);
+      expect(await failedCount(user.id)).toBe(4);
+      expect(await reasons(user.username)).toContainEqual({ reason: 'PARTIAL', ip: partialIp });
+      // Una contraseña nueva rechazada por la política tampoco reinicia.
+      expect((await changePassword(token, PASSWORD, 'corta', partialIp)).statusCode).toBe(422);
+      expect(await failedCount(user.id)).toBe(4);
+      // Un fallo más llega al umbral, y la IP del acierto parcial no quedó exenta.
+      await failTimes(user.username, 1);
+      expect((await login(user.username, PASSWORD, partialIp)).statusCode).toBe(429);
+    });
+
+    it('31. sin 2FA, el cambio de contraseña exitoso cuenta como login completo', async () => {
+      const user = await createUser({ status: 'PENDING_PASSWORD_CHANGE' });
+      const homeIp = nextIp();
+      await failTimes(user.username, 3);
+      const { token } = await loginOk(user.username, PASSWORD, homeIp);
+      expect((await changePassword(token, PASSWORD, NEW_PASSWORD, homeIp)).statusCode).toBe(200);
+      expect(await failedCount(user.id)).toBe(0);
+      expect(await reasons(user.username)).toContainEqual({ reason: 'SUCCESS', ip: homeIp });
+      // La IP quedó conocida: con la cuenta frenada desde otras IP, desde ella se entra.
+      await failTimes(user.username, 5);
+      expect((await login(user.username, NEW_PASSWORD)).statusCode).toBe(429);
+      expect((await login(user.username, NEW_PASSWORD, homeIp)).statusCode).toBe(200);
+    });
+
+    it('32. con 2FA pendiente, el cambio exitoso no cuenta como login completo', async () => {
+      const admin = await createAdmin('PENDING_PASSWORD_CHANGE');
+      const ip = nextIp();
+      await failTimes(admin.username, 3);
+      const { token } = await loginOk(admin.username, PASSWORD, ip);
+      const changed = await changePassword(token, PASSWORD, NEW_PASSWORD, ip);
+      expect(changed.statusCode).toBe(200);
+      expect(changed.json()).toMatchObject({ scope: 'mfa_enroll' });
+      expect(await failedCount(admin.id)).toBe(3);
+      expect((await reasons(admin.username)).map((r) => r.reason)).not.toContain('SUCCESS');
+    });
+  });
+
   describe('transversales', () => {
     it('23. Cache-Control: no-store en reset, login, refresh, cambio y active-branch', async () => {
       const user = await createUser();
