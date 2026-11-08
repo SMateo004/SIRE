@@ -27,3 +27,4 @@ Cada ADR ocupa una página y sigue esta estructura: **Contexto → Decisión →
 | 021 | [Eventos de auditoría y lista permitida de campos](021-eventos-de-auditoria.md) | Aceptado (0B.0); complementa ADR-007 |
 | 022 | [Margen de gracia en la rotación del refresh token](022-margen-de-gracia-del-refresh.md) | Propuesto; no implementado |
 | 023 | [Retraso "no antes de" por cuenta en lugar del bloqueo duro](023-retraso-por-cuenta-sin-bloqueo.md) | Propuesto (0B.3b); reemplaza ADR-005 §4 |
+| 024 | [Cambio y reset de contraseña, y rutas por alcance del token](024-cambio-y-reset-de-contrasena.md) | Aceptado (0B.4); complementa ADR-005 §1 y §6 |

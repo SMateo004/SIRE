@@ -135,7 +135,7 @@ Reemplaza la numeración de `docs/arranque.md` §3. Un PR cada 2 o 3 pasos; 0B.3
 | 0B.6 | Guard RBAC, permisos por sucursal y organización, 404 entre sucursales, usuarios y roles, `GET /audit-events` |
 | 0B.7 | Filtrado de campos sensibles en los serializadores |
 | 0B.8 | Estaciones y PIN |
-| 0B.9 | Cabeceras (CSP, HSTS), CORS, rate limit global, `FSTWRN004`; **build Docker multietapa con solo dependencias de producción y usuario no root** |
+| 0B.9 | Cabeceras (CSP, HSTS), CORS, rate limit global, `FSTWRN004`; **build Docker multietapa con solo dependencias de producción y usuario no root**; **semáforos de verificación (contraseña y PIN en pools separados, suma ≤ `UV_THREADPOOL_SIZE`), R-03** |
 | 0B.10 | Backups cifrados y restauración probada |
 | 0B.11 | Modelo de amenazas STRIDE v0 |
 
