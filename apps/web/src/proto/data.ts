@@ -324,7 +324,7 @@ function build(): Product[] {
           stock,
           location: `${part.aisle}-${String(1 + (seed % 14)).padStart(2, '0')}-${1 + (seed % 5)}`,
           equivalents: [],
-          ...(seed % 19 === 0 ? { minMarginBp: 3000 } : {}),
+          ...(seed % 19 === 0 ? { minMarginBp: 2500 } : {}),
         });
       });
       // Equivalencia simétrica entre las dos marcas del mismo repuesto.

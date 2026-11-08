@@ -14,7 +14,7 @@ import {
 import { buildIndex, search } from './proto/search';
 
 type Role = 'admin' | 'empleado';
-type Tab = 'mostrador' | 'ingreso';
+type Tab = 'mostrador' | 'ingreso' | 'apuntes';
 
 interface Line {
   id: string;
@@ -59,7 +59,8 @@ export function App() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const typing = event.target instanceof HTMLInputElement;
+      const typing =
+        event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement;
       if (event.key === '/' && !typing) {
         event.preventDefault();
         setTab('mostrador');
@@ -141,6 +142,9 @@ export function App() {
           <button aria-pressed={tab === 'ingreso'} onClick={() => setTab('ingreso')}>
             Ingreso de mercadería
           </button>
+          <button aria-pressed={tab === 'apuntes'} onClick={() => setTab('apuntes')}>
+            Apuntes
+          </button>
         </nav>
         <div className="role" role="group" aria-label="Perfil">
           <span>Perfil</span>
@@ -153,7 +157,9 @@ export function App() {
         </div>
       </header>
 
-      {tab === 'ingreso' ? (
+      {tab === 'apuntes' ? (
+        <Notes />
+      ) : tab === 'ingreso' ? (
         <Intake isAdmin={isAdmin} />
       ) : (
         <main className="counter">
@@ -434,16 +440,16 @@ export function App() {
 }
 
 const INTAKE = [
-  { id: 'SR-00031', qty: 24, unitCents: 2600 },
-  { id: 'SR-00003', qty: 18, unitCents: 3900 },
-  { id: 'SR-00005', qty: 10, unitCents: 12800 },
-  { id: 'SR-00011', qty: 6, unitCents: 27500 },
+  { id: 'SR-00031', qty: 24, unitCents: 1900 },
+  { id: 'SR-00003', qty: 18, unitCents: 4500 },
+  { id: 'SR-00005', qty: 10, unitCents: 12100 },
+  { id: 'SR-00011', qty: 6, unitCents: 27100 },
 ];
 
 function Intake({ isAdmin }: { isAdmin: boolean }) {
-  const [freight, setFreight] = useState(40000);
-  const [customs, setCustoms] = useState(60000);
-  const [other, setOther] = useState(6000);
+  const [freight, setFreight] = useState(32000);
+  const [customs, setCustoms] = useState(46000);
+  const [other, setOther] = useState(4000);
   const additional = freight + customs + other;
   const shares = prorate(
     additional,
@@ -552,6 +558,137 @@ function Intake({ isAdmin }: { isAdmin: boolean }) {
         {formatAmount(purchase + additional)}. Costo real unit. = costo de compra + su parte de los
         adicionales ÷ cantidad.
       </p>
+    </main>
+  );
+}
+
+// Lo único que sobrevive a recargar: en la reunión, perder un apunte sería peor que cualquier fallo.
+const NOTES_KEY = 'sisrep-prototipo-apuntes';
+const BLANK_ROWS = 8;
+const blank = (columns: number, rows: number) =>
+  Array.from({ length: rows }, () => Array.from({ length: columns }, () => ''));
+
+const QUESTION_COLUMNS = ['Pregunta', 'Respuesta del dueño', 'Decisión'];
+const CORRECTION_COLUMNS = ['Producto o código', 'Qué está mal', 'Dato correcto'];
+
+interface NotesState {
+  questions: string[][];
+  corrections: string[][];
+}
+
+const isGrid = (value: unknown, columns: number) =>
+  Array.isArray(value) &&
+  value.every(
+    (row) =>
+      Array.isArray(row) && row.length === columns && row.every((c) => typeof c === 'string'),
+  );
+
+function readNotes(): NotesState {
+  const empty = {
+    questions: blank(QUESTION_COLUMNS.length, BLANK_ROWS),
+    corrections: blank(CORRECTION_COLUMNS.length, BLANK_ROWS),
+  };
+  try {
+    const parsed = JSON.parse(
+      localStorage.getItem(NOTES_KEY) ?? 'null',
+    ) as Partial<NotesState> | null;
+    if (
+      parsed &&
+      isGrid(parsed.questions, QUESTION_COLUMNS.length) &&
+      isGrid(parsed.corrections, CORRECTION_COLUMNS.length)
+    ) {
+      return parsed as NotesState;
+    }
+  } catch {
+    // Sin almacenamiento disponible, la página funciona igual, sin recordar.
+  }
+  return empty;
+}
+
+function NotesTable({
+  title,
+  columns,
+  rows,
+  onChange,
+}: {
+  title: string;
+  columns: string[];
+  rows: string[][];
+  onChange: (rows: string[][]) => void;
+}) {
+  return (
+    <section className="notes-section">
+      <h3>{title}</h3>
+      <table>
+        <thead>
+          <tr>
+            {columns.map((c) => (
+              <th key={c}>{c}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, r) => (
+            <tr key={r}>
+              {row.map((cell, c) => (
+                <td key={c}>
+                  <textarea
+                    aria-label={`${columns[c] ?? ''}, fila ${r + 1}`}
+                    rows={2}
+                    value={cell}
+                    onChange={(e) =>
+                      onChange(
+                        rows.map((current, i) =>
+                          i === r ? current.map((v, j) => (j === c ? e.target.value : v)) : current,
+                        ),
+                      )
+                    }
+                  />
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <button className="no-print" onClick={() => onChange([...rows, columns.map(() => '')])}>
+        Agregar fila
+      </button>
+    </section>
+  );
+}
+
+function Notes() {
+  const [notes, setNotes] = useState<NotesState>(readNotes);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(NOTES_KEY, JSON.stringify(notes));
+    } catch {
+      // Sin almacenamiento disponible: se puede imprimir antes de cerrar.
+    }
+  }, [notes]);
+
+  return (
+    <main className="intake notes">
+      <div className="notes-head">
+        <h2>Apuntes de la reunión</h2>
+        <button className="no-print" onClick={() => window.print()}>
+          Imprimir
+        </button>
+      </div>
+      <p className="muted no-print">Se guardan solo en este navegador, y sobreviven a recargar.</p>
+      <NotesTable
+        title="Preguntas y decisiones"
+        columns={QUESTION_COLUMNS}
+        rows={notes.questions}
+        onChange={(questions) => setNotes((n) => ({ ...n, questions }))}
+      />
+      <NotesTable
+        title="Correcciones de datos"
+        columns={CORRECTION_COLUMNS}
+        rows={notes.corrections}
+        onChange={(corrections) => setNotes((n) => ({ ...n, corrections }))}
+      />
     </main>
   );
 }

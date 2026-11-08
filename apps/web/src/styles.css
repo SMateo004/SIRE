@@ -476,6 +476,53 @@ th {
   font-weight: 700;
 }
 
+.notes-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.notes-section {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+
+.notes-section h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.notes td {
+  padding: 4px;
+}
+
+.notes textarea {
+  font: inherit;
+  width: 100%;
+  resize: vertical;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 4px 6px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+@media print {
+  .top,
+  .no-print {
+    display: none;
+  }
+
+  body {
+    background: #ffffff;
+  }
+
+  .notes-section {
+    break-inside: avoid;
+  }
+}
+
 @keyframes fade {
   from {
     opacity: 0;
