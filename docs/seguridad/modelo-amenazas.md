@@ -111,7 +111,7 @@ Formato de cada riesgo: amenaza, impacto, controles actuales (con su test), ries
   - Hasta fusionarlo, **alto**, y rige la condición de no exponer ningún entorno a internet (`ESTADO.md`).
 - **Qué falta:**
   1. Que el CI de GitHub pase con la corrección y se revise el PR de 0B.4 + 0B.5.
-  2. Purga de `login_attempt` y `mfa_attempt` a los 90 días (lista "después del piloto" de `ESTADO.md`; con datos reales, antes del día 90).
+  2. Purga de `login_attempt` y `mfa_attempt` a los 90 días, con test (condición del nivel 2 en `ESTADO.md`, antes de cargar datos reales).
   3. Mostrar `auth.mfa_suspicious_attempts` al admin (visor de auditoría, HITO 3).
   4. Que el monitoreo del HITO 7 notifique `auth.mfa_failures_accumulated` del log de errores.
 - **Responsable de decidir:** equipo (diseño). La corrección se aprobó el 2026-11-07.
