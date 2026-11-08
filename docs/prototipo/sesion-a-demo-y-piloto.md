@@ -24,7 +24,8 @@ Con el dueño, en la reunión de la demostración. Anota las respuestas en la pe
 
 | Función | Si entra en el piloto | Trabajo adicional | Si queda para después del piloto |
 |---|---|---|---|
-| Venta a crédito | Saldos y cobros salen del sistema | Mucho | El crédito se sigue llevando como hoy, fuera del sistema |
+| Venta a crédito: registro y saldo por cliente | La venta a crédito y lo que debe cada cliente salen del sistema | Medio | El crédito se sigue llevando como hoy, fuera del sistema |
+| Venta a crédito: abonos y vencimientos | Los pagos parciales y las fechas de vencimiento salen del sistema | Medio | Los abonos se siguen llevando como hoy, fuera del sistema |
 | Cierre de caja | El efectivo del día se concilia en el sistema | Medio | El cierre se sigue haciendo como hoy, fuera del sistema |
 | Cotizaciones | El sistema las emite y las convierte en venta | Medio | Las cotizaciones se siguen haciendo como hoy, fuera del sistema |
 

@@ -10,17 +10,19 @@ Con el contador del dueño. Conviene llevar un caso numérico y las respuestas d
 2. ¿El crédito fiscal del IVA de las compras con factura reduce la carga al vender? ¿Cómo debe reflejarse en el margen?
 3. ¿Cómo se trata una compra sin factura formal: en el costo, en el crédito fiscal y en el margen?
 
-## El 16 % (IVA + IT)
+## Cómo funcionan el IVA y el IT en una venta
 
-4. Las cargas de IVA e IT suman 16 %. ¿Cómo entran en el cálculo del margen?
+Caso de ejemplo: un repuesto se compra **con factura** en 60 Bs y se vende **con factura** en 100 Bs.
 
-| Lectura | Fórmula | Con costo 100 y margen 20 %, el precio es |
-|---|---|---|
-| A: se descuentan del precio | margen = (precio × (1 − 0,16) − costo) ÷ precio | 156,25 |
-| B: se suman al costo | las cargas forman parte del costo | 145,00 |
-
-5. ¿Sobre qué base se calcula cada carga? ¿Hay algún caso en que no se aplique el 16 % completo?
-6. ¿Puede validar tres o cuatro casos numéricos antes de que se construya la venta?
+4. En esa venta de 100 Bs:
+   - ¿Cuánto es IVA (débito fiscal) y cuánto es IT?
+   - ¿El IVA de la factura de compra de 60 Bs se descuenta de ese débito? ¿Por qué monto y en qué período?
+   - Con la compra y la venta juntas, ¿cuánto paga el negocio al fisco por este repuesto, y cuándo?
+5. En ese mismo caso:
+   - ¿Sobre qué monto se calcula cada impuesto? ¿Los 100 Bs ya incluyen el impuesto?
+   - ¿El IT se compensa con algún otro impuesto del negocio?
+   - ¿En qué casos no se aplica el 16 % completo?
+6. ¿Puede validar tres o cuatro casos numéricos como este antes de que se construya la venta?
 
 ## Costos de importación y su prorrateo
 
@@ -32,3 +34,7 @@ Con el contador del dueño. Conviene llevar un caso numérico y las respuestas d
 ## Venta sin factura
 
 11. En una venta sin factura, ¿se aplican igual IVA e IT para calcular el margen?
+
+---
+
+**Nota para quien conduce (no preguntar así):** con las respuestas de arriba se decide entre las dos lecturas que usa el proyecto. Con costo 100 y margen 20 %, la A (cargas descontadas del precio) da un precio de 156,25 y la B (cargas sumadas al costo) da 145,00.

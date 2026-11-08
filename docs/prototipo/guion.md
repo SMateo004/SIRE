@@ -12,7 +12,7 @@ Con el repositorio ya instalado, no hace falta internet ni Docker:
 pnpm --filter @sisrep/web dev
 ```
 
-Abre la dirección que imprime (`http://localhost:5173`). Solo escucha en este equipo. Ten a mano `docs/prototipo/capturas/` por si algo falla, y las [preguntas de la sesión A](sesion-a-demo-y-piloto.md). Imprime la [hoja para el dueño](hoja-sesion-a.html). Las [notas internas](notas-internas.md) son solo para ti.
+Abre la dirección que imprime (`http://localhost:5173`). Solo escucha en este equipo. Ten a mano `docs/prototipo/capturas/` por si algo falla, y las [preguntas de la sesión A](sesion-a-demo-y-piloto.md). Imprime la [hoja para el dueño](hoja-sesion-a.html). Lleva también la [versión de una página](guion-una-pagina.html). Las estimaciones detrás de "poco", "medio" y "mucho" están en `docs/notas-internas-sesion-a.md`, en la rama `docs/ruta-urgente`: no las traigas a la reunión.
 
 **Regla de toda la reunión:** es una maqueta. Enseña cómo trabajaría el sistema, no cuánto falta. Ningún precio, costo, código o compatibilidad de la pantalla es real.
 
@@ -32,7 +32,7 @@ Abre la dirección que imprime (`http://localhost:5173`). Solo escucha en este e
 | 27–30 | Cambia el perfil a **Empleado** | "El empleado vende y ve dónde está cada repuesto, pero no ve costos ni márgenes. En el ingreso, registra cantidad y ubicación sin ver lo que costó." | `05-empleado-sin-costos.png` |
 | 30–32 | Pestaña **Apuntes**. [Sesión A](sesion-a-demo-y-piloto.md), pregunta 1: tienda del piloto | Lee las opciones tal como están escritas, sin recomendar ninguna. Anota la respuesta y lo que se decide | `09-apuntes.png` |
 | 32–36 | Pregunta 2: quién queda registrado en cada venta | Primero pregunta cuánto se comparten las PC y las sesiones; después lee las dos opciones | |
-| 36–42 | Pregunta 3: crédito, cierre de caja y cotizaciones, unos 2 minutos cada una | Primero cómo lo hace hoy; después las opciones | |
+| 36–42 | Pregunta 3: crédito, cierre de caja y cotizaciones, unos 2 minutos cada tema | Primero cómo lo hace hoy; después las opciones | |
 | 42–48 | Preguntas 4 a 7, 1,5 minutos cada una | Un dato equivocado va en **Correcciones de datos**. Lo que no se resuelva en su tiempo se anota y sigue | |
 | 48–56 | **Holgura: preguntas del dueño** | "Ahora usted: ¿qué quiere preguntarme? ¿Qué le preocupa?" Lo que no se pueda responder hoy se anota | |
 | 56–60 | Lee en voz alta lo anotado, agenda las sesiones B y C y entrega la **hoja impresa**. Al terminar, **Exportar a Markdown** | "Esto es lo que entendí. ¿Es correcto? Esta hoja es para completarla con calma. Para la próxima necesito facturas de una importación y hablar con su contador." | |
