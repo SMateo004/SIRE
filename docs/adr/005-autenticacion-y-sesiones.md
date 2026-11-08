@@ -1,6 +1,6 @@
 # ADR-005: Autenticación y sesiones
 
-- **Estado**: Aceptado (2026-10-30, 0B.0).
+- **Estado**: Aceptado (2026-10-30, 0B.0). **§4 (intentos fallidos) reemplazada por [ADR-023](023-retraso-por-cuenta-sin-bloqueo.md)** (propuesto en 0B.3b): sin bloqueo duro, retraso "no antes de" por cuenta con tope de 60 s. La regla "Reutilización detectada" de §2 tiene un cambio propuesto en [ADR-022](022-margen-de-gracia-del-refresh.md), pendiente de aprobación.
 - **Relacionado**: `CLAUDE.md` §8 ("JWT de vida corta + refresh"); ADR-006, ADR-007, ADR-018, ADR-019, ADR-020; `docs/inventario-implementacion.md` AUTH-01..12, SEC-02, SEC-07, SEC-10
 
 ## Contexto

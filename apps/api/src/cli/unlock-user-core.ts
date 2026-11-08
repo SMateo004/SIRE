@@ -3,8 +3,8 @@ import { and, eq, sql } from 'drizzle-orm';
 import { recordAuditEvent, systemAuditContext } from '../infra/audit/index.js';
 import { LOGIN_ATTEMPT_REASONS } from '../modules/auth/index.js';
 
-// ADR-005 §4: desbloquea una cuenta desde el servidor. Borra locked_until y el contador, y deja un
-// acierto UNLOCKED en login_attempt para que el retraso progresivo también empiece de cero.
+// ADR-023 (reemplaza ADR-005 §4): no hay bloqueo duro. "Desbloquear" es reiniciar la espera: deja el
+// contador en cero y un acierto UNLOCKED en login_attempt, así el retraso empieza de cero.
 
 export class UnlockUserError extends Error {
   override readonly name = 'UnlockUserError';
@@ -12,7 +12,8 @@ export class UnlockUserError extends Error {
 
 export interface UnlockUserResult {
   userId: string;
-  wasLocked: boolean;
+  // Fallos acumulados desde el último acierto antes de reiniciar.
+  previousFailures: number;
 }
 
 export async function unlockUser(
@@ -35,7 +36,6 @@ export async function unlockUser(
       .select({
         id: appUser.id,
         username: appUser.username,
-        lockedUntil: appUser.lockedUntil,
         failedLoginCount: appUser.failedLoginCount,
       })
       .from(appUser)
@@ -47,10 +47,7 @@ export async function unlockUser(
       );
     if (!user) throw new UnlockUserError(`El usuario "${input.username}" no existe.`);
 
-    await tx
-      .update(appUser)
-      .set({ lockedUntil: null, failedLoginCount: 0 })
-      .where(eq(appUser.id, user.id));
+    await tx.update(appUser).set({ failedLoginCount: 0 }).where(eq(appUser.id, user.id));
     await tx.insert(loginAttempt).values({
       organizationId,
       usernameAttempted: user.username,
@@ -65,13 +62,12 @@ export async function unlockUser(
         action: 'auth.unlocked',
         entityType: 'app_user',
         entityId: user.id,
-        before: { lockedUntil: user.lockedUntil, failedLoginCount: user.failedLoginCount },
-        after: { lockedUntil: null, failedLoginCount: 0 },
-        reason: 'Desbloqueo desde el servidor (unlock-user)',
+        before: { failedLoginCount: user.failedLoginCount },
+        after: { failedLoginCount: 0 },
+        reason: 'Reinicio de la espera desde el servidor (unlock-user)',
       },
       systemAuditContext(organizationId, 'unlock-user'),
     );
-    const wasLocked = user.lockedUntil !== null && user.lockedUntil.getTime() > Date.now();
-    return { userId: user.id, wasLocked };
+    return { userId: user.id, previousFailures: user.failedLoginCount };
   });
 }

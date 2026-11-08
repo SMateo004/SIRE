@@ -3,10 +3,10 @@ import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
 import { createDatabase, type DatabaseConnection } from '@sisrep/db';
 import { startTestDatabase, type TestDatabase } from '@sisrep/db/testing';
-import { LOGIN_FAILED_MESSAGE } from '@sisrep/shared';
+import { LOGIN_FAILED_MESSAGE, LOGIN_THROTTLED_MESSAGE } from '@sisrep/shared';
 import { randomBytes } from 'node:crypto';
 import { Writable } from 'node:stream';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { configureApp, createAdapter } from '../../app.js';
 import { AppModule } from '../../app.module.js';
 import { unlockUser } from '../../cli/unlock-user-core.js';
@@ -14,10 +14,10 @@ import { DEV_SEED, seedDev } from '../../cli/seed-dev.js';
 import { ARGON2_PARAMS, PasswordHasher } from '../../infra/crypto/index.js';
 import { createLogger, PinoNestLogger } from '../../infra/logging/index.js';
 import { testAppConfig } from '../../testing/app-config.js';
-import { LOGIN_SLEEP, REFRESH_COOKIE } from './index.js';
+import { REFRESH_COOKIE } from './index.js';
 
-// ADR-005 contra PostgreSQL real, por HTTP y con el módulo completo. Cada caso usa su propia IP
-// (remoteAddress) para que los contadores de intentos y el rate limit no se mezclen.
+// ADR-005 y ADR-023 contra PostgreSQL real, por HTTP y con el módulo completo. Cada caso usa su
+// propia IP (remoteAddress) para que los contadores de intentos y el rate limit no se mezclen.
 
 // Contraseña de las cuentas de prueba: se genera en cada corrida, no queda escrita en el repo.
 const PASSWORD = `prueba-${randomBytes(12).toString('base64url')}`;
@@ -35,7 +35,6 @@ describe('autenticación (ADR-005)', () => {
   let conn: DatabaseConnection;
   let app: NestFastifyApplication;
   const hasher = new PasswordHasher();
-  const sleeps: number[] = [];
   const logLines: string[] = [];
 
   const q = async <T = Record<string, unknown>>(text: string, values: unknown[] = []) =>
@@ -82,6 +81,22 @@ describe('autenticación (ADR-005)', () => {
     ]);
     return { id: user!.id, username };
   }
+  // El servidor no duerme (ADR-023): para simular que pasó el tiempo, se corren hacia atrás los
+  // intentos registrados de una cuenta.
+  const ageAttempts = (username: string, seconds: number) =>
+    q(
+      `update login_attempt set occurred_at = occurred_at - make_interval(secs => $2)
+       where lower(username_attempted) = lower($1)`,
+      [username, seconds],
+    );
+  type Reply = Awaited<ReturnType<typeof login>>;
+  const expectThrottled = (res: Reply, retryAfter: number) => {
+    expect(res.statusCode).toBe(429);
+    expect(res.json()).toMatchObject({
+      error: { code: 'LOGIN_THROTTLED', message: LOGIN_THROTTLED_MESSAGE },
+    });
+    expect(Number(res.headers['retry-after'])).toBe(retryAfter);
+  };
   const auditActions = async (entityId: string) =>
     (
       await q<{ action: string }>(
@@ -110,13 +125,7 @@ describe('autenticación (ADR-005)', () => {
     const logger = createLogger(config, stream);
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule.forRoot(config, logger)],
-    })
-      .overrideProvider(LOGIN_SLEEP)
-      .useValue((ms: number) => {
-        sleeps.push(ms);
-        return Promise.resolve();
-      })
-      .compile();
+    }).compile();
     app = await configureApp(
       moduleRef.createNestApplication<NestFastifyApplication>(createAdapter(logger, config), {
         logger: new PinoNestLogger(logger),
@@ -130,10 +139,6 @@ describe('autenticación (ADR-005)', () => {
     await app?.close();
     await conn?.pool.end();
     await tdb?.container.stop();
-  });
-
-  beforeEach(() => {
-    sleeps.length = 0;
   });
 
   describe('login', () => {
@@ -185,20 +190,16 @@ describe('autenticación (ADR-005)', () => {
   });
 
   describe('no enumeración de usuarios', () => {
-    it('inexistente, contraseña incorrecta, desactivada y bloqueada: mismo código y mismo cuerpo', async () => {
+    // Ya no hay cuentas bloqueadas (ADR-023): la espera, que tampoco revela si la cuenta existe, se
+    // prueba en "una cuenta inexistente recibe la misma espera".
+    it('inexistente, contraseña incorrecta y desactivada: mismo código y mismo cuerpo', async () => {
       const wrong = await createSeller();
       const disabled = await createSeller('DISABLED');
-      const locked = await createSeller();
-      await q("update app_user set locked_until = now() + interval '10 minutes' where id = $1", [
-        locked.id,
-      ]);
 
       const cases = [
         { username: 'no-existe', password: PASSWORD },
         { username: wrong.username, password: 'otra-clave' },
         { username: disabled.username, password: PASSWORD },
-        // Bloqueada, aunque la contraseña sea correcta.
-        { username: locked.username, password: PASSWORD },
       ];
       const bodies = [];
       for (const body of cases) {
@@ -227,6 +228,8 @@ describe('autenticación (ADR-005)', () => {
       for (let i = 0; i < N; i++) {
         known.push(await timed(existing.username));
         unknown.push(await timed(`fantasma${i}`));
+        // Fuera de la ventana: este test mide tiempos, no el retraso por cuenta.
+        await ageAttempts(existing.username, 3600);
       }
       const a = median(known);
       const b = median(unknown);
@@ -259,80 +262,259 @@ describe('autenticación (ADR-005)', () => {
     });
   });
 
-  describe('retraso progresivo y bloqueo', () => {
-    it('el contador principal es el par cuenta + IP: desde el 3.er fallo espera 1, 2, 4… s', async () => {
+  describe('retraso progresivo "no antes de" (ADR-023)', () => {
+    it('por par cuenta + IP: desde el 3.er fallo, el siguiente intento antes de tiempo da 429', async () => {
       const user = await createSeller();
       const ip = nextIp();
+      for (let i = 0; i < 3; i++) {
+        expect((await login({ username: user.username, password: 'mala' }, ip)).statusCode).toBe(
+          401,
+        );
+      }
+      // Sin dormir: responde al instante, sin verificar la contraseña.
+      expectThrottled(await login({ username: user.username, password: PASSWORD }, ip), 1);
+      // Desde otra IP la cuenta todavía no llegó a su umbral (5): entra a verificar.
+      expect(
+        (await login({ username: user.username, password: 'mala' }, nextIp())).statusCode,
+      ).toBe(401);
+      // Pasado el segundo, el par vuelve a aceptar un intento; el siguiente espera 2 s.
+      await ageAttempts(user.username, 1.1);
+      expect((await login({ username: user.username, password: 'mala' }, ip)).statusCode).toBe(401);
+      expectThrottled(await login({ username: user.username, password: 'mala' }, ip), 2);
+    });
+
+    it('por cuenta, desde cualquier IP: desde el 5.º fallo, con tope de 60 s', async () => {
+      const user = await createSeller();
       for (let i = 0; i < 5; i++) {
-        await login({ username: user.username, password: 'mala' }, ip);
+        expect(
+          (await login({ username: user.username, password: 'mala' }, nextIp())).statusCode,
+        ).toBe(401);
       }
-      expect(sleeps).toEqual([0, 0, 0, 1000, 2000]);
-
-      // La misma cuenta desde otra IP no hereda la espera del par.
-      sleeps.length = 0;
-      await login({ username: user.username, password: 'mala' }, nextIp());
-      expect(sleeps).toEqual([0]);
-    });
-
-    it('por IP, el umbral es alto (50) y solo agrega espera: nunca bloquea', async () => {
-      const ip = nextIp();
+      expectThrottled(await login({ username: user.username, password: 'mala' }, nextIp()), 1);
+      // Con muchos fallos en la ventana, el retraso llega al tope y no lo pasa.
       await q(
-        `insert into login_attempt (username_attempted, ip, success, reason, occurred_at)
-         select 'otro' || g, $1::inet, false, 'BAD_CREDENTIALS', now() - interval '1 minute'
-         from generate_series(1, 50) g`,
-        [ip],
+        `insert into login_attempt (organization_id, username_attempted, ip, success, reason)
+         select $1, $2, ('10.77.0.' || g)::inet, false, 'BAD_CREDENTIALS' from generate_series(1, 15) g`,
+        [DEV_SEED.organization.id, user.username],
       );
-      const user = await createSeller();
-      // Una cuenta sin fallos propios, desde esa IP: espera, pero entra.
-      const res = await login({ username: user.username, password: PASSWORD }, ip);
-      expect(sleeps).toEqual([1000]);
-      expect(res.statusCode).toBe(200);
-    });
-
-    it('una cuenta que no es ADMIN se bloquea a los 10 fallos, y unlock-user la desbloquea', async () => {
-      const user = await createSeller();
-      for (let i = 0; i < 10; i++) {
-        await login({ username: user.username, password: 'mala' }, nextIp());
-      }
-      const [row] = await q<{ locked: boolean; failed_login_count: number }>(
-        'select locked_until > now() as locked, failed_login_count from app_user where id = $1',
-        [user.id],
-      );
-      expect(row).toEqual({ locked: true, failed_login_count: 10 });
-      expect(await auditActions(user.id)).toContain('auth.locked');
-      // Bloqueada: ni con la contraseña correcta.
+      expectThrottled(await login({ username: user.username, password: PASSWORD }, nextIp()), 60);
+      // Nunca bloquea: pasado el minuto, la contraseña correcta entra.
+      await ageAttempts(user.username, 61);
       expect(
         (await login({ username: user.username, password: PASSWORD }, nextIp())).statusCode,
-      ).toBe(401);
+      ).toBe(200);
+    });
 
+    it('un intento rechazado antes de tiempo no alarga la espera ni cuenta como fallo', async () => {
+      const user = await createSeller();
+      for (let i = 0; i < 5; i++)
+        await login({ username: user.username, password: 'mala' }, nextIp());
+      for (let i = 0; i < 10; i++) {
+        expectThrottled(await login({ username: user.username, password: 'mala' }, nextIp()), 1);
+      }
+      const [row] = await q<{ failed_login_count: number }>(
+        'select failed_login_count from app_user where id = $1',
+        [user.id],
+      );
+      expect(row!.failed_login_count).toBe(5);
+      await ageAttempts(user.username, 1.1);
+      expect(
+        (await login({ username: user.username, password: PASSWORD }, nextIp())).statusCode,
+      ).toBe(200);
+    });
+
+    it('una cuenta inexistente recibe la misma espera: el 429 no revela si existe', async () => {
+      const ghost = 'nadie-existe-aqui';
+      for (let i = 0; i < 5; i++) {
+        expect((await login({ username: ghost, password: 'x' }, nextIp())).statusCode).toBe(401);
+      }
+      expectThrottled(await login({ username: ghost, password: 'x' }, nextIp()), 1);
+    });
+
+    it('ADMIN: 20 intentos en paralelo desde 20 IP; solo pasan los del umbral, el resto 429 sin verificar', async () => {
+      const hasher = app.get(PasswordHasher, { strict: false });
+      const verify = vi.spyOn(hasher, 'verify');
+      try {
+        const results = await Promise.all(
+          Array.from({ length: 20 }, () =>
+            login({ username: 'admin', password: 'mala' }, nextIp()),
+          ),
+        );
+        const codes = results.map((r) => r.statusCode);
+        // El bloqueo por cuenta serializa la reserva del turno: exactamente 5 se verifican.
+        expect(codes.filter((c) => c === 401)).toHaveLength(5);
+        expect(codes.filter((c) => c === 429)).toHaveLength(15);
+        expect(verify).toHaveBeenCalledTimes(5);
+      } finally {
+        verify.mockRestore();
+      }
+      const [admin] = await q<{ failed_login_count: number }>(
+        "select failed_login_count from app_user where username = 'admin'",
+      );
+      // Sin bloqueo duro, tampoco para ADMIN: solo espera.
+      expect(admin).toEqual({ failed_login_count: 5 });
+      expectThrottled(await login({ username: 'admin', password: PASSWORD }, nextIp()), 1);
+      await ageAttempts('admin', 1.1);
+      expect((await login({ username: 'admin', password: PASSWORD }, nextIp())).statusCode).toBe(
+        200,
+      );
+    });
+
+    it('cada 10 fallos de una cuenta, ADMIN o no, deja auth.suspicious_attempts, aunque el ataque sea lento', async () => {
+      const user = await createSeller();
+      for (let i = 0; i < 10; i++) {
+        expect(
+          (await login({ username: user.username, password: 'mala' }, nextIp())).statusCode,
+        ).toBe(401);
+        // Ataque lento: cada fallo queda fuera de la ventana de 15 min antes del siguiente. El
+        // contador de la alerta no tiene ventana: solo vuelve a cero con un acierto.
+        await ageAttempts(user.username, 16 * 60);
+      }
+      expect(await auditActions(user.id)).toContain('auth.suspicious_attempts');
+      expect(await auditActions(user.id)).not.toContain('auth.locked');
+    });
+
+    it('unlock-user reinicia el contador: el siguiente intento no espera', async () => {
+      const user = await createSeller();
+      for (let i = 0; i < 5; i++)
+        await login({ username: user.username, password: 'mala' }, nextIp());
+      expectThrottled(await login({ username: user.username, password: PASSWORD }, nextIp()), 1);
       await expect(unlockUser(conn.db, { username: user.username })).resolves.toMatchObject({
-        wasLocked: true,
+        previousFailures: 5,
       });
-      expect(await auditActions(user.id)).toContain('auth.unlocked');
       const [unlockEvent] = await q<{ request_id: string; actor_user_id: string | null }>(
         "select request_id, actor_user_id from audit_event where action = 'auth.unlocked' and entity_id = $1",
         [user.id],
       );
       expect(unlockEvent).toEqual({ request_id: 'cli:unlock-user', actor_user_id: null });
-      sleeps.length = 0;
       expect(
         (await login({ username: user.username, password: PASSWORD }, nextIp())).statusCode,
       ).toBe(200);
-      expect(sleeps).toEqual([0]);
     });
 
-    it('una cuenta ADMIN nunca se bloquea: deja auth.suspicious_attempts cada 10 fallos', async () => {
-      for (let i = 0; i < 10; i++) {
-        await login({ username: 'admin', password: 'mala' }, nextIp());
+    it('los contadores son por organización: un acierto en otra no reinicia la espera', async () => {
+      const user = await createSeller();
+      const [other] = await q<{ id: string }>(
+        "insert into organization (name, slug) values ('Otra tienda', 'otra-3b') returning id",
+      );
+      try {
+        for (let i = 0; i < 5; i++) {
+          await login(
+            { username: user.username, password: 'mala', organization: 'demo' },
+            nextIp(),
+          );
+        }
+        // Un acierto del mismo nombre de usuario en otra organización (sin sesión ni auditoría,
+        // para poder borrar la organización después)…
+        await q(
+          `insert into login_attempt (organization_id, username_attempted, success, reason)
+           values ($1, $2, true, 'SUCCESS')`,
+          [other!.id, user.username],
+        );
+        // …no reinicia el contador de la cuenta de demo.
+        expectThrottled(
+          await login(
+            { username: user.username, password: PASSWORD, organization: 'demo' },
+            nextIp(),
+          ),
+          1,
+        );
+      } finally {
+        await q('delete from login_attempt where organization_id = $1', [other!.id]);
+        await q('delete from organization where id = $1', [other!.id]);
       }
-      const [admin] = await q<{ id: string; locked_until: Date | null }>(
-        "select id, locked_until from app_user where username = 'admin'",
-      );
-      expect(admin!.locked_until).toBeNull();
-      expect(await auditActions(admin!.id)).toContain('auth.suspicious_attempts');
-      expect((await login({ username: 'admin', password: PASSWORD }, nextIp())).statusCode).toBe(
-        200,
-      );
+    });
+
+    it('IP conocida: el atacante abre cada ventana durante 5 ciclos y el dueño entra sin 429', async () => {
+      const owner = await createSeller();
+      const ownerIp = nextIp();
+      // El dueño ya inició sesión desde su PC: esa IP queda conocida durante 30 días.
+      await loginOk(owner.username, ownerIp);
+
+      // El atacante llega al umbral (5) desde IP desconocidas…
+      for (let i = 0; i < 5; i++) {
+        expect(
+          (await login({ username: owner.username, password: 'mala' }, nextIp())).statusCode,
+        ).toBe(401);
+      }
+      // …y durante 5 ciclos dispara un fallo desde otra IP justo cuando se abre la ventana.
+      for (let cycle = 0; cycle < 5; cycle++) {
+        await ageAttempts(owner.username, 2 ** cycle + 0.1);
+        expect(
+          (await login({ username: owner.username, password: 'mala' }, nextIp())).statusCode,
+        ).toBe(401);
+        // Desde una IP desconocida la cuenta sigue limitada, y la espera crece: 2, 4, 8, 16, 32 s.
+        expectThrottled(
+          await login({ username: owner.username, password: PASSWORD }, nextIp()),
+          2 ** (cycle + 1),
+        );
+      }
+      // El dueño, desde su IP conocida, entra en ese mismo momento sin esperar.
+      const res = await login({ username: owner.username, password: PASSWORD }, ownerIp);
+      expect(res.statusCode).toBe(200);
+    });
+
+    it('IP conocida: sus fallos no cuentan para la cuenta, pero sí para el par', async () => {
+      const owner = await createSeller();
+      const ownerIp = nextIp();
+      await loginOk(owner.username, ownerIp);
+      // Tres fallos desde la IP conocida: el par (3) la frena a ella…
+      for (let i = 0; i < 3; i++) {
+        expect(
+          (await login({ username: owner.username, password: 'mala' }, ownerIp)).statusCode,
+        ).toBe(401);
+      }
+      expectThrottled(await login({ username: owner.username, password: PASSWORD }, ownerIp), 1);
+      // …pero no sumaron al contador por cuenta: desde una IP desconocida no hay espera.
+      expect(
+        (await login({ username: owner.username, password: PASSWORD }, nextIp())).statusCode,
+      ).toBe(200);
+    });
+
+    it('un PENDING de más de 30 s (el proceso cayó a mitad del login) cuenta como fallo', async () => {
+      const crashed = await createSeller();
+      const control = await createSeller();
+      const seed = async (username: string, withPending: boolean) => {
+        await q(
+          `insert into login_attempt (organization_id, username_attempted, ip, success, reason)
+           select $1, $2, ('10.88.0.' || g)::inet, false, 'BAD_CREDENTIALS' from generate_series(1, 4) g`,
+          [DEV_SEED.organization.id, username],
+        );
+        if (withPending) {
+          await q(
+            `insert into login_attempt (organization_id, username_attempted, ip, success, reason, occurred_at)
+             values ($1, $2, '10.88.1.1', false, 'PENDING', now() - interval '31 seconds')`,
+            [DEV_SEED.organization.id, username],
+          );
+        }
+      };
+      await seed(crashed.username, true);
+      await seed(control.username, false);
+      // 4 fallos + 1 PENDING viejo = 5: llega al umbral de la cuenta.
+      expectThrottled(await login({ username: crashed.username, password: PASSWORD }, nextIp()), 1);
+      // Sin el PENDING, 4 fallos no alcanzan.
+      expect(
+        (await login({ username: control.username, password: PASSWORD }, nextIp())).statusCode,
+      ).toBe(200);
+    });
+
+    it('el lock por cuenta se toma igual para un usuario inexistente: 20 en paralelo, solo 5 verifican', async () => {
+      const hasher = app.get(PasswordHasher, { strict: false });
+      const verify = vi.spyOn(hasher, 'verify');
+      try {
+        const results = await Promise.all(
+          Array.from({ length: 20 }, () =>
+            login({ username: 'fantasma-en-paralelo', password: 'x' }, nextIp()),
+          ),
+        );
+        const codes = results.map((r) => r.statusCode);
+        // Mismo resultado que con ADMIN: el atacante no distingue una cuenta inexistente.
+        expect(codes.filter((c) => c === 401)).toHaveLength(5);
+        expect(codes.filter((c) => c === 429)).toHaveLength(15);
+        expect(verify).toHaveBeenCalledTimes(5);
+      } finally {
+        verify.mockRestore();
+      }
     });
   });
 
@@ -530,13 +712,15 @@ describe('autenticación (ADR-005)', () => {
     it('un X-Forwarded-For falseado sin pasar por el proxy no cambia la IP del retraso', async () => {
       const user = await createSeller();
       const attacker = nextIp();
+      const codes: number[] = [];
       for (let i = 0; i < 4; i++) {
-        await login({ username: user.username, password: 'mala' }, attacker, {
+        const res = await login({ username: user.username, password: 'mala' }, attacker, {
           'x-forwarded-for': `203.0.113.${i + 1}`,
         });
+        codes.push(res.statusCode);
       }
-      // Cada intento cuenta para el mismo par (cuenta + IP real): la espera crece igual.
-      expect(sleeps).toEqual([0, 0, 0, 1000]);
+      // Cada intento cuenta para el mismo par (cuenta + IP real): el 4.º tiene que esperar.
+      expect(codes).toEqual([401, 401, 401, 429]);
       expect(new Set(await attemptIps(user.username))).toEqual(new Set([attacker]));
     });
 
@@ -544,7 +728,7 @@ describe('autenticación (ADR-005)', () => {
       const attacker = nextIp();
       const codes: number[] = [];
       for (let i = 0; i < 21; i++) {
-        const res = await login({ username: 'nadie', password: 'x' }, attacker, {
+        const res = await login({ username: `nadie-xff-${i}`, password: 'x' }, attacker, {
           'x-forwarded-for': `198.51.100.${i + 1}`,
         });
         codes.push(res.statusCode);
@@ -567,8 +751,9 @@ describe('autenticación (ADR-005)', () => {
     it('más de 20 solicitudes en 10 s desde una IP: 429 con el formato de error de la API', async () => {
       const ip = nextIp();
       const codes: number[] = [];
+      // Un usuario distinto en cada intento: este test mide las ráfagas, no el retraso por cuenta.
       for (let i = 0; i < 21; i++) {
-        codes.push((await login({ username: 'nadie', password: 'x' }, ip)).statusCode);
+        codes.push((await login({ username: `nadie-rl-${i}`, password: 'x' }, ip)).statusCode);
       }
       expect(codes.slice(0, 20).every((c) => c === 401)).toBe(true);
       expect(codes[20]).toBe(429);

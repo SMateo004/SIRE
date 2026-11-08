@@ -38,7 +38,6 @@ export const appUser = pgTable(
     passwordHash: text().notNull(),
     status: userStatus().notNull().default('PENDING_PASSWORD_CHANGE'),
     failedLoginCount: integer().notNull().default(0),
-    lockedUntil: timestamp({ withTimezone: true }),
     lastLoginAt: timestamp({ withTimezone: true }),
     // Se incrementa al cambiar roles o permisos: invalida tokens emitidos antes (AUTH-09).
     permVersion: integer().notNull().default(1),
