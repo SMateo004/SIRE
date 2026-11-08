@@ -1189,6 +1189,47 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
     });
   });
 
+  // Cuatro fallos de contraseña y un acierto que no termina de entrar: queda PARTIAL y no reinicia.
+  async function expectPartialLogin(
+    user: { id: string; username: string },
+    scope: 'mfa_verify' | 'mfa_enroll',
+  ) {
+    const ip = nextIp();
+    await withFrozenClock(async () => {
+      for (let i = 0; i < 4; i++) {
+        const res = await post('/api/v1/auth/login', null, {
+          username: user.username,
+          password: wrongPassword(),
+        });
+        expect(res.statusCode).toBe(401);
+      }
+      clock.advance(1000);
+      expect((await login(user.username, ip)).scope).toBe(scope);
+      expect(
+        await q('select reason, success from login_attempt where user_id = $1 and ip = $2', [
+          user.id,
+          ip,
+        ]),
+      ).toEqual([{ reason: 'PARTIAL', success: true }]);
+      const [row] = await q<{ failed_login_count: number }>(
+        'select failed_login_count from app_user where id = $1',
+        [user.id],
+      );
+      expect(row!.failed_login_count).toBe(4);
+    });
+  }
+
+  it('33. sin ser ADMIN, con 2FA por verificar: el acierto de la contraseña es parcial', async () => {
+    const user = await enrolledAdmin();
+    await q('delete from user_role_assignment where user_id = $1', [user.id]);
+    await expectPartialLogin(user, 'mfa_verify');
+  });
+
+  it('34. ADMIN sin enrolar: el acierto de la contraseña es parcial', async () => {
+    const admin = await createUser(adminRoleId);
+    await expectPartialLogin(admin, 'mfa_enroll');
+  });
+
   it('16. ni el secreto, ni los TOTP, ni los códigos aparecen en el log ni en la auditoría', async () => {
     const before = logLines.length;
     const admin = await enrolledAdmin();
