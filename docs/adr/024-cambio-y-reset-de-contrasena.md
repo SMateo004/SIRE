@@ -1,6 +1,7 @@
 # ADR-024: Cambio y reset de contraseña, y rutas por alcance del token
 
 - **Estado**: Aceptado (2026-11-06, 0B.4). **Complementa ADR-005 §1 y §6 sin modificarlos:** agrega normalización, lista de contraseñas comunes, contraseñas temporales con vencimiento, las reglas del reset (por el admin y por comando de servidor), la invariante de ADMIN y qué rutas acepta cada alcance.
+- **Nota de estado (2026-11-08).** El acierto de una cuenta `PENDING_PASSWORD_CHANGE` es **parcial** (`PARTIAL` en `login_attempt`): no reinicia contadores ni hace conocida la IP. Lo hace el cambio exitoso, si la cuenta no tiene 2FA pendiente; con 2FA pendiente, el 2FA correcto.
 - **Relacionado**: ADR-005, ADR-006, ADR-019, ADR-021, ADR-023, ADR-025; `docs/seguridad/modelo-amenazas.md` R-02
 
 ## Contexto

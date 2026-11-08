@@ -106,17 +106,27 @@ export class LoginService implements OnModuleInit {
       : null;
 
     return this.db.transaction(async (tx) => {
-      await this.attempts.close(tx, attemptId, user.id, reason, true);
-      await tx
-        .update(appUser)
-        .set({
-          failedLoginCount: 0,
-          lastLoginAt: sql`now()`,
-          ...(newHash !== null && { passwordHash: newHash }),
-        })
-        .where(eq(appUser.id, user.id));
-
       const account = (await loadAccountState(tx, user.id))!;
+      // Una cuenta pendiente de cambio de contraseña todavía no terminó de entrar: el acierto es
+      // parcial. No reinicia contadores ni hace conocida la IP; eso lo hace el cambio exitoso.
+      const partial = account.status === 'PENDING_PASSWORD_CHANGE';
+      await this.attempts.close(
+        tx,
+        attemptId,
+        user.id,
+        partial ? LOGIN_ATTEMPT_REASONS.partial : reason,
+        true,
+      );
+      if (!partial || newHash !== null) {
+        await tx
+          .update(appUser)
+          .set({
+            ...(!partial && { failedLoginCount: 0, lastLoginAt: sql`now()` }),
+            ...(newHash !== null && { passwordHash: newHash }),
+          })
+          .where(eq(appUser.id, user.id));
+      }
+
       const branchId = await defaultBranchId(tx, account);
       const tokens = await this.sessions.create(tx, account, branchId, meta);
       await this.audit.record(

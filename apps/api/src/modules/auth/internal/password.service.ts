@@ -21,7 +21,7 @@ import { generateTemporaryPassword, PasswordHasher } from '../../../infra/crypto
 import { DATABASE } from '../../../infra/database/index.js';
 import { ValidationError } from '../../../infra/http/index.js';
 import { PermissionService } from '../../access/index.js';
-import { type AccountState, defaultBranchId, loadAccountState } from './account-state.js';
+import { type AccountState, defaultBranchId, loadAccountState, scopeFor } from './account-state.js';
 import { AuthPolicyService } from './auth-policy.js';
 import type { RequestAuth } from './auth.guard.js';
 import { CredentialAttempts, LOGIN_ATTEMPT_REASONS, loginFailed } from './credential-attempts.js';
@@ -153,7 +153,9 @@ export class PasswordService {
       this.db,
       attemptId,
       account.id,
-      LOGIN_ATTEMPT_REASONS.confirmed,
+      account.status === 'PENDING_PASSWORD_CHANGE'
+        ? LOGIN_ATTEMPT_REASONS.partial
+        : LOGIN_ATTEMPT_REASONS.confirmed,
       true,
     );
     return row!.passwordHash;
@@ -201,7 +203,6 @@ export class PasswordService {
           passwordHash: newHash,
           status: sql`case when ${appUser.status} = 'PENDING_PASSWORD_CHANGE' then 'ACTIVE'::user_status else ${appUser.status} end`,
           passwordExpiresAt: null,
-          failedLoginCount: 0,
         })
         .where(and(eq(appUser.id, auth.account.id), eq(appUser.passwordHash, verifiedHash)))
         .returning({ id: appUser.id });
@@ -209,6 +210,11 @@ export class PasswordService {
 
       await this.sessions.revokeAllInTx(tx, auth.account.id, 'PASSWORD_CHANGED');
       const account = (await loadAccountState(tx, auth.account.id))!;
+      // Sin 2FA pendiente, el cambio exitoso es el login completo: reinicia contadores y la IP queda
+      // conocida. Con 2FA pendiente, eso lo hace el 2FA correcto.
+      if (scopeFor(account) === 'full') {
+        await this.attempts.recordFullLogin(tx, account, meta.ip);
+      }
       const branchId = auth.branchId ?? (await defaultBranchId(tx, account));
       const tokens = await this.sessions.create(tx, account, branchId, meta);
       await this.audit.record(
