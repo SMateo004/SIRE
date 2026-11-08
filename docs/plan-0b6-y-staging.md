@@ -88,7 +88,7 @@ Al pie de la letra, la condición deja exponer un staging **sin HTTPS, sin CORS 
 **Lo que no hace falta para un staging con datos de prueba:**
 
 - **Backup de la base con restauración probada:** sí hace falta antes del piloto con datos reales (0B.10 completo).
-- **Purga de `login_attempt` y `mfa_attempt` a 90 días:** un staging de pocas semanas no llega a ese volumen.
+- **Purga de `login_attempt` y `mfa_attempt` a 90 días:** no hace falta en el nivel 1; es condición del nivel 2, antes de cargar datos reales.
 - **Rate limit global y `FSTWRN004`:** el rate limit de ráfagas del login ya existe.
 
 ### TLS en el staging privado: cómo se obtienen los certificados
@@ -127,8 +127,9 @@ Con la condición en dos niveles:
 | **Nivel 1, staging privado (VPN o lista de IP, solo datos de prueba)** | **6 – 8** |
 | HSTS, cabeceras, CORS, imagen multietapa, límite de R-03 | 1,25 – 1,5 |
 | Respaldos de la base con restauración probada (0B.10 sin la purga) y rol de solo lectura | 1,25 – 2,25 |
+| Purga de `login_attempt` y `mfa_attempt` a 90 días, con test | 0,25 – 0,5 |
 | ZAP baseline | 0,5 – 0,75, más las correcciones |
 | Prueba de penetración externa | La hace un tercero; el trabajo interno es preparar el entorno y corregir lo que encuentre, sin estimar hasta ver el alcance |
-| **Nivel 2, exposición pública o datos reales, además del nivel 1** | **3 – 4,5**, más las correcciones y la prueba externa |
+| **Nivel 2, exposición pública o datos reales, además del nivel 1** | **3,25 – 5**, más las correcciones y la prueba externa |
 
 Además, ningún entorno se puede exponer hasta que se fusionen el #15 y la rama `fase-0/0b-4`, que dependen de tu decisión. Este plan no toca ninguno de los dos.
