@@ -40,6 +40,8 @@ pnpm test        # unitarios
 pnpm test:int    # integración con PostgreSQL real (requiere Docker)
 ```
 
+El hook `pre-push` revisa secretos con gitleaks: `pnpm setup:gitleaks` instala una vez el binario, y así no depende de Docker.
+
 El CI (`.github/workflows/ci.yml`) corre lo mismo en cada PR, más gitleaks, `pnpm audit` y osv-scanner. Las vulnerabilidades aceptadas temporalmente están en `osv-scanner.toml`, con motivo y fecha de vencimiento.
 
 Con recarga automática, fuera de Docker (la base del compose tiene que estar arriba; `DATABASE_URL` va en `.env`):

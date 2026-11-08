@@ -3,15 +3,17 @@
 //   node scripts/check-secrets.mjs --push   (lo llama el hook pre-push) además, los commits que se
 //                                           van a empujar, leídos de la entrada estándar de git.
 //
-// Usa la misma imagen y versión de gitleaks que CI (.github/workflows/ci.yml). Con GITLEAKS_BIN se
-// usa en cambio un binario local de gitleaks. Los archivos ignorados (.env, *.pem…) no se revisan:
-// nunca llegan al repositorio, y ahí viven las llaves reales de desarrollo.
+// Usa la misma versión de gitleaks que CI (.github/workflows/ci.yml). No hace falta Docker: busca, en
+// este orden, GITLEAKS_BIN, el binario de pnpm setup:gitleaks, un gitleaks de esa versión en el PATH y,
+// solo si el motor de Docker responde, la imagen ya descargada. Si no encuentra ninguno, falla: sin
+// revisión no se empuja. Los archivos ignorados (.env, *.pem…) no se revisan: nunca llegan al
+// repositorio, y ahí viven las llaves reales de desarrollo.
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { GITLEAKS_IMAGE, GITLEAKS_VERSION, localGitleaksPath } from './gitleaks-path.mjs';
 
-const IMAGE = 'zricethezav/gitleaks:v8.30.1';
 const ZERO = /^0+$/;
 
 function git(args, cwd = process.cwd()) {
@@ -21,21 +23,44 @@ function git(args, cwd = process.cwd()) {
 }
 const root = git(['rev-parse', '--show-toplevel']).trim();
 
-// Corre gitleaks con la ruta montada en /scan (Docker) o directo (GITLEAKS_BIN).
+function pathHasExpectedVersion() {
+  const res = spawnSync('gitleaks', ['version'], { encoding: 'utf8' });
+  return res.status === 0 && res.stdout.trim().replace(/^v/, '') === GITLEAKS_VERSION;
+}
+
+function imageIsAvailable() {
+  const res = spawnSync('docker', ['image', 'inspect', GITLEAKS_IMAGE], { stdio: 'ignore' });
+  return res.status === 0;
+}
+
+// Un binario, o null para usar la imagen. Sin ninguno de los dos, no hay con qué revisar.
+function resolveRunner() {
+  if (process.env.GITLEAKS_BIN) return process.env.GITLEAKS_BIN;
+  const local = localGitleaksPath();
+  if (existsSync(local)) return local;
+  if (pathHasExpectedVersion()) return 'gitleaks';
+  if (imageIsAvailable()) return null;
+  console.error(
+    `check:secrets: no hay gitleaks ${GITLEAKS_VERSION}. Instálalo con: pnpm setup:gitleaks`,
+  );
+  process.exit(1);
+}
+const runner = resolveRunner();
+
+// Corre gitleaks directo, o con la ruta montada en /scan si es la imagen.
 function gitleaks(args, path) {
-  const bin = process.env.GITLEAKS_BIN;
   const common = ['--redact', '--verbose', '--no-banner', '--exit-code', '1'];
-  const res = bin
-    ? spawnSync(bin, [...args.map((a) => (a === '/scan' ? path : a)), ...common], {
+  const res = runner
+    ? spawnSync(runner, [...args.map((a) => (a === '/scan' ? path : a)), ...common], {
         stdio: 'inherit',
       })
-    : spawnSync('docker', ['run', '--rm', '-v', `${path}:/scan`, IMAGE, ...args, ...common], {
-        stdio: 'inherit',
-      });
+    : spawnSync(
+        'docker',
+        ['run', '--rm', '--pull=never', '-v', `${path}:/scan`, GITLEAKS_IMAGE, ...args, ...common],
+        { stdio: 'inherit' },
+      );
   if (res.error || res.status === null) {
-    console.error(
-      'check:secrets: no se pudo ejecutar gitleaks (¿Docker está corriendo? o define GITLEAKS_BIN).',
-    );
+    console.error('check:secrets: no se pudo ejecutar gitleaks.');
     return false;
   }
   return res.status === 0;
