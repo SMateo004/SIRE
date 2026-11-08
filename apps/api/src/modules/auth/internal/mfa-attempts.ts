@@ -32,10 +32,29 @@ export const MFA_ATTEMPT_REASONS = {
   failed: 'FAILED',
   throttled: 'THROTTLED',
   unlocked: 'UNLOCKED',
+  // Lo dejan el reset de contraseña y el reset del 2FA (API y comandos): cuenta como acierto.
+  reset: 'RESET',
 } as const;
 
 export type MfaPurpose = 'LOGIN' | 'ENROLL' | 'STEP_UP' | 'REGENERATE';
 export type MfaKind = 'TOTP' | 'RECOVERY_CODE';
+
+// Reinicia los dos contadores del 2FA de un usuario con una fila de acierto sin código. La usan los
+// resets de contraseña y de 2FA: quien los hace ya verificó al usuario por otro canal, y sin esto el
+// usuario seguiría esperando hasta 1 h para su primer TOTP o su nuevo enrolamiento.
+export async function resetMfaCounters(
+  tx: Transaction,
+  user: { id: string; organizationId: string },
+  purpose: 'PASSWORD_RESET' | 'MFA_RESET',
+): Promise<void> {
+  await tx.insert(mfaAttempt).values({
+    organizationId: user.organizationId,
+    userId: user.id,
+    purpose,
+    success: true,
+    reason: MFA_ATTEMPT_REASONS.reset,
+  });
+}
 
 // Límite absoluto, no configurable.
 export const MFA_SESSION_MAX_FAILURES = 5;

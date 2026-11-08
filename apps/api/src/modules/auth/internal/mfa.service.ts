@@ -36,7 +36,7 @@ import { type AccountState, loadAccountState } from './account-state.js';
 import { AuthPolicyService } from './auth-policy.js';
 import type { RequestAuth } from './auth.guard.js';
 import { CredentialAttempts } from './credential-attempts.js';
-import { MfaAttempts, type MfaKind, type MfaPurpose } from './mfa-attempts.js';
+import { MfaAttempts, type MfaKind, type MfaPurpose, resetMfaCounters } from './mfa-attempts.js';
 import { type ClientMeta, type IssuedTokens, SessionService } from './session.service.js';
 
 // ADR-025 §1: 10 códigos de 16 caracteres del alfabeto de ADR-019 (~93 bits), en grupos de 4.
@@ -247,7 +247,7 @@ export class MfaService {
       throw new ConflictException('Tu propio 2FA se recupera con un código de recuperación.');
     }
     await this.db.transaction((tx) =>
-      clearMfa(tx, target.id, (event) =>
+      clearMfa(tx, target, (event) =>
         this.audit.record(tx, event, {
           organizationId: actor.organizationId,
           actorUserId: actor.id,
@@ -375,12 +375,14 @@ interface MfaAttempt {
 }
 
 // Efecto del reset del 2FA (ADR-020 §7), compartido entre el endpoint y el comando reset-mfa: borra
-// el secreto y los códigos, revoca las sesiones y deja el evento.
+// el secreto y los códigos, revoca las sesiones, reinicia los dos contadores del 2FA (R-04) y deja el
+// evento.
 export async function clearMfa(
   tx: Transaction,
-  userId: string,
+  user: { id: string; organizationId: string },
   audit: (event: AuditEventInput) => Promise<void>,
 ): Promise<void> {
+  const userId = user.id;
   await tx.delete(userMfaRecoveryCode).where(eq(userMfaRecoveryCode.userId, userId));
   await tx.delete(userMfa).where(eq(userMfa.userId, userId));
   const revoked = await tx
@@ -388,11 +390,12 @@ export async function clearMfa(
     .set({ revokedAt: sql`now()`, revokedReason: 'MFA_RESET' })
     .where(and(eq(authSession.userId, userId), isNull(authSession.revokedAt)))
     .returning({ id: authSession.id });
+  await resetMfaCounters(tx, user, 'MFA_RESET');
   await audit({
     action: 'mfa.reset',
     entityType: 'user_mfa',
     entityId: userId,
     after: { confirmedAt: null },
-    reason: `2FA borrado; ${revoked.length} sesiones revocadas`,
+    reason: `2FA borrado; ${revoked.length} sesiones revocadas; contadores del 2FA en cero`,
   });
 }
