@@ -1,4 +1,18 @@
 #!/bin/sh
-# Antes de cada push: gitleaks sobre los commits que se empujan y sobre el árbol (pnpm check:secrets).
+# Antes de cada push: rechaza el push directo a main y corre gitleaks sobre los commits que se empujan
+# y sobre el árbol (pnpm check:secrets).
 # Lo instala scripts/install-hooks.mjs (core.hooksPath = .githooks) al correr pnpm install.
-exec node scripts/check-secrets.mjs --push
+# El bloqueo de main es un freno local contra errores, no una protección: --no-verify lo salta, una
+# copia sin este hook no lo tiene, y no afecta lo que se fusiona desde GitHub.
+input=$(cat)
+
+while read -r _local_ref _local_sha remote_ref _remote_sha; do
+  if [ "$remote_ref" = "refs/heads/main" ]; then
+    echo "pre-push: push directo a main bloqueado. Abre un PR." >&2
+    exit 1
+  fi
+done <<EOF
+$input
+EOF
+
+printf '%s\n' "$input" | node scripts/check-secrets.mjs --push
