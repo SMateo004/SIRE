@@ -166,8 +166,6 @@ overrides:
   handlebars: 4.7.10
   '@fastify/deepmerge': 3.2.2
   set-cookie-parser@3: 3.1.4
-  set-cookie-parser@2: 2.7.2
-  ip-address: 10.7.4
 
 importers:
 
