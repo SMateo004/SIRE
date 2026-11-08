@@ -136,7 +136,7 @@ Reemplaza la numeración de `docs/arranque.md` §3. Un PR cada 2 o 3 pasos; 0B.3
 | 0B.7 | Filtrado de campos sensibles en los serializadores |
 | 0B.8 | Estaciones y PIN |
 | 0B.9 | Cabeceras (CSP, HSTS), CORS, rate limit global, `FSTWRN004`; **build Docker multietapa con solo dependencias de producción y usuario no root**; **semáforos de verificación (contraseña y PIN en pools separados, suma ≤ `UV_THREADPOOL_SIZE`), R-03** |
-| 0B.10 | Backups cifrados y restauración probada; **purga de `login_attempt` y `mfa_attempt` a los 90 días** (R-04) |
+| 0B.10 | Backups cifrados y restauración probada; **purga de `login_attempt` y `mfa_attempt` a los 90 días** (R-04); **rol de base de datos de solo lectura** para las consultas de los runbooks (solo `SELECT` sobre `audit_event`) |
 | 0B.11 | Modelo de amenazas STRIDE v0 |
 
 Fuera de 0B: la subida de NestJS a 12.2.0 con el retiro de la excepción de fastify, en un PR propio desde el 02/11/2026; idempotencia (ADR-008), en los HITOS 5/6.
@@ -145,13 +145,33 @@ Conocido y no resuelto: los commits 0A.1–0A.3 no pasan lint en una copia limpi
 
 ## Notas de despliegue (desde 0B.3)
 
-> **Ningún entorno alcanzable desde internet** hasta que se cumplan **las cuatro** condiciones:
+> **Condición de exposición en dos niveles** (enmienda del 2026-11-08; reemplaza la condición única de cuatro puntos). Ningún nivel se abre sin el anterior.
+>
+> **Base, para cualquier entorno fuera de un desarrollo local:**
 > 1. el PR #15 (0B.3b, retraso "no antes de") está fusionado en `main`;
 > 2. 0B.4 (cambio y reset de contraseña) está fusionado en `main`;
-> 3. 0B.5 (2FA de ADMIN, códigos de recuperación y paso reciente) está fusionado en `main`;
-> 4. R-02 de `docs/seguridad/modelo-amenazas.md` está revisado con el 2FA ya en `main`, y las llaves `MFA_ENCRYPTION_KEY` y `MFA_RECOVERY_HMAC_KEY` de ese entorno tienen un respaldo aparte de la base, verificado (ADR-025, anexo).
+> 3. 0B.5 (2FA de ADMIN, códigos de recuperación, paso reciente y la corrección de R-04) está fusionado en `main`;
+> 4. R-02 de `docs/seguridad/modelo-amenazas.md` está revisado con el 2FA ya en `main`.
 >
-> Hasta entonces el sistema corre solo en desarrollo local o en redes cerradas, sin puertos abiertos a internet. Motivo (R-02): sin el 2FA de ADMIN, una contraseña de administrador adivinada o robada da acceso al enrolamiento de su 2FA.
+> **Nivel 1 — staging privado:** alcanzable solo por VPN o por una lista de IP permitidas en el firewall o el proxy, nunca abierto a todo internet. Exige, además de la base:
+> 1. 0B.6 fusionado en `main` (guard que deniega por defecto, permisos por sucursal, barrido de campos de costo y margen, tests IDOR);
+> 2. las llaves `MFA_ENCRYPTION_KEY` y `MFA_RECOVERY_HMAC_KEY` de ese entorno tienen un respaldo aparte de la base, verificado (ADR-025, anexo);
+> 3. **TLS (HTTPS) en el proxy**, con redirección desde HTTP. Sin TLS el sistema no funciona fuera de `localhost`: la cookie de refresh (`__Secure-sisrep_rt`) lleva `Secure`, el navegador la descarta sobre HTTP y la sesión muere con el access token, a los 10 minutos. Además, una lista de IP no cifra las contraseñas ni los códigos;
+> 4. **solo datos de prueba**: ningún producto, costo, cliente ni usuario real.
+>
+> **Nivel 2 — exposición pública o con datos reales:** cualquier entorno alcanzable desde todo internet, o con datos reales del negocio aunque sea privado. Exige, además del nivel 1 (salvo su punto 4):
+> 1. **HSTS** en el proxy;
+> 2. cabeceras de seguridad (CSP, `X-Content-Type-Options`, `Referrer-Policy`, `frame-ancestors`);
+> 3. CORS limitado a `AUTH_ALLOWED_ORIGINS`;
+> 4. imagen Docker **multietapa, sin dependencias de desarrollo** y con usuario no root;
+> 5. **límite de verificaciones concurrentes de contraseña** (R-03);
+> 6. **respaldos de la base con restauración probada**, además del de las llaves;
+> 7. **los tests IDOR de 0B.6 corren en el CI** antes de abrir el piloto;
+> 8. **escaneo dinámico automatizado** (ZAP baseline u otro equivalente) contra ese entorno, con los hallazgos altos corregidos;
+> 9. **acta del dueño, firmada el primer día del piloto**: acepta que la prueba de penetración externa llega antes de abrir las demás sucursales y escribe ese día la fecha tope de calendario;
+> 10. **prueba de penetración externa**, con los hallazgos altos corregidos, **antes de abrir las demás sucursales** y a más tardar **60 días corridos después del primer día del piloto** [SUPUESTO]. El piloto en una sola ubicación puede empezar con los puntos 1 a 9 cumplidos.
+>
+> Hasta cumplir el nivel 1, el sistema corre solo en desarrollo local o en redes cerradas, sin puertos abiertos a internet. Motivo (R-02): sin el 2FA de ADMIN, una contraseña de administrador adivinada o robada da acceso al enrolamiento de su 2FA. Motivo del nivel 2: con datos reales o abierto a todos, un fallo de permisos o de transporte expone costos y márgenes del negocio.
 
 Requisitos de la API para cualquier entorno que no sea un desarrollo local. La configuración se valida al arrancar: si falta algo, la API no arranca y dice qué variable falta, sin mostrar valores.
 
