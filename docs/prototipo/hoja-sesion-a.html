@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="es-BO">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Para completar después de la reunión</title>
+    <style>
+      @page {
+        size: A4;
+        margin: 14mm;
+      }
+
+      body {
+        font-family: 'Segoe UI', Arial, sans-serif;
+        font-size: 11pt;
+        color: #000000;
+        margin: 0 auto;
+        max-width: 180mm;
+      }
+
+      h1 {
+        font-size: 15pt;
+        margin: 0 0 2mm;
+      }
+
+      p {
+        margin: 0 0 2mm;
+      }
+
+      .intro {
+        margin-bottom: 4mm;
+      }
+
+      section {
+        margin-bottom: 4mm;
+        break-inside: avoid;
+      }
+
+      h2 {
+        font-size: 11pt;
+        margin: 0 0 1.5mm;
+      }
+
+      .line {
+        border-bottom: 1px solid #000000;
+        height: 8mm;
+      }
+
+      table {
+        border-collapse: collapse;
+        width: 100%;
+      }
+
+      th,
+      td {
+        border: 1px solid #000000;
+        padding: 1mm 2mm;
+        height: 8mm;
+        text-align: left;
+        font-size: 10pt;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Para completar después de la reunión</h1>
+    <p class="intro">Conteste como trabaja hoy la tienda. Si algo no aplica, déjelo en blanco.</p>
+
+    <section>
+      <h2>1. En sus notas escribió "CRM". ¿Qué esperaba que hiciera?</h2>
+      <div class="line"></div>
+      <div class="line"></div>
+    </section>
+
+    <section>
+      <h2>
+        2. ¿Qué hace cada persona de la tienda? ¿Quién debe ver costos y márgenes, y quién no?
+      </h2>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 30%">Persona o puesto</th>
+            <th>Qué hace (vende, recibe, administra…)</th>
+            <th style="width: 20%">¿Ve costos y márgenes?</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td></td>
+            <td></td>
+            <td></td>
+          </tr>
+          <tr>
+            <td></td>
+            <td></td>
+            <td></td>
+          </tr>
+          <tr>
+            <td></td>
+            <td></td>
+            <td></td>
+          </tr>
+          <tr>
+            <td></td>
+            <td></td>
+            <td></td>
+          </tr>
+          <tr>
+            <td></td>
+            <td></td>
+            <td></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>
+        3. ¿Cómo manejan hoy una anulación? ¿Y una devolución, completa o de una parte de la venta?
+        ¿Quién la autoriza?
+      </h2>
+      <div class="line"></div>
+      <div class="line"></div>
+      <div class="line"></div>
+    </section>
+
+    <section>
+      <h2>4. Mostrador por mostrador: ¿qué equipo hay?</h2>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 30%">Mostrador</th>
+            <th>Equipo (PC, laptop, tablet)</th>
+            <th style="width: 20%">¿Tiene lector de código de barras?</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td></td>
+            <td></td>
+            <td></td>
+          </tr>
+          <tr>
+            <td></td>
+            <td></td>
+            <td></td>
+          </tr>
+          <tr>
+            <td></td>
+            <td></td>
+            <td></td>
+          </tr>
+          <tr>
+            <td></td>
+            <td></td>
+            <td></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>5. Muestra de datos</h2>
+      <p>
+        ¿Puede darnos una muestra de cómo lleva hoy sus productos, unos 20 o 30, en el formato que
+        tenga? Sirve para ver el formato; no se carga en el prototipo.
+      </p>
+      <p>¿En qué formato la tiene (Excel, cuaderno, otro sistema)?</p>
+      <div class="line"></div>
+    </section>
+    <script>
+      // También se puede llenar en la pantalla antes de imprimir.
+      document.querySelectorAll('td, .line').forEach((el) => {
+        el.contentEditable = 'true';
+      });
+    </script>
+  </body>
+</html>
