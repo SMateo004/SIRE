@@ -24,6 +24,7 @@ Respuestas del dueño del 2026-10-25: decisiones D-01…D-09 de `PLAN_DE_TRABAJO
 - [ ] ¿Qué costos de importación hay (flete, aduana, arancel, otros) y cómo se reparten (por valor, peso o unidad)? [bloquea HITO 4 y 5]
 - [ ] ¿El precio es único para todas las sucursales? ¿Existe precio mayorista y minorista? [bloquea HITO 6]
 - [ ] ¿Se vende a crédito, hay cotizaciones o cierre de caja diario? [bloquea HITO 6]
+- [ ] Contradicción: `docs/decisiones-piloto.md` limita lo configurable a seis cosas y no incluye los atributos de producto; `CLAUDE.md` §3 y ADR-027 sí los dejan al admin. Vale `CLAUDE.md` hasta decidirlo. ¿Los atributos configurables entran al piloto? [bloquea HITO 4]
 
 **Resto:**
 

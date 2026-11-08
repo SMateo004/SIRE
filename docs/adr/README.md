@@ -26,3 +26,5 @@ Cada ADR ocupa una página y sigue esta estructura: **Contexto → Decisión →
 | 020 | [Segundo factor TOTP para administradores](020-2fa-totp-admin.md) | Aceptado (0B.0) |
 | 021 | [Eventos de auditoría y lista permitida de campos](021-eventos-de-auditoria.md) | Aceptado (0B.0); complementa ADR-007 |
 | 027 | [Catálogo: productos, códigos, vehículos, compatibilidad, equivalencias y atributos](027-catalogo.md) | Propuesto (para el HITO 4) |
+| 028 | [Impuestos con crédito fiscal y fórmula de margen](028-impuestos-con-credito-fiscal-y-margen.md) | Propuesto, pendiente de contador; al aceptarse reemplaza partes de ADR-015 |
+| 029 | [Autorización de venta bajo margen por permiso](029-autorizacion-bajo-margen-por-permiso.md) | Propuesto, pendiente de dueño |

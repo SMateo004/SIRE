@@ -20,7 +20,7 @@ Estados del lote: `VALIDADO`, `CON_ERRORES`, `APLICADO`, `REVERTIDO`.
 | Código interno, OEM o proveedor | Al menos uno. El interno no se repite en el archivo ni contra la base |
 | Nombre | Obligatorio |
 | Marca, categoría | Si no existen, se listan para que el admin las cree o las acepte al confirmar |
-| Vehículos compatibles | Formato `Marca Modelo Año-Año`, separados por `;`. Si no se reconoce: advertencia, no error |
+| Vehículos compatibles | Formato exacto `Marca, Modelo, años`, con `años` como `AAAA` o `AAAA-AAAA`, y `;` entre vehículos. Si no se reconoce: advertencia, no error. También pueden venir en la hoja opcional `Compatibilidad` (código del producto, marca, modelo, año desde, año hasta), un vehículo por fila; las dos fuentes se suman y un repetido cuenta una vez |
 | Ubicación | **Obligatoria.** Sin ubicación no hay stock. Una sola por producto y sucursal |
 | Cantidad | Entero mayor o igual a 0 |
 | Costo unitario de compra | **Obligatorio y mayor que 0.** Sin costo no se carga stock |
