@@ -25,3 +25,4 @@ Cada ADR ocupa una página y sigue esta estructura: **Contexto → Decisión →
 | 019 | [Hash de contraseñas y PIN con argon2id](019-hash-de-credenciales.md) | Aceptado (0A.5) |
 | 020 | [Segundo factor TOTP para administradores](020-2fa-totp-admin.md) | Aceptado (0B.0) |
 | 021 | [Eventos de auditoría y lista permitida de campos](021-eventos-de-auditoria.md) | Aceptado (0B.0); complementa ADR-007 |
+| 027 | [Catálogo: productos, códigos, vehículos, compatibilidad, equivalencias y atributos](027-catalogo.md) | Propuesto (para el HITO 4) |
