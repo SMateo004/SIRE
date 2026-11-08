@@ -30,7 +30,7 @@ Un pedido de reset puede ser el ataque mismo: quien tiene la contraseña y quier
 4. **Anota quién verificó, cómo y a qué hora.** Va en el motivo del ticket o del cuaderno de soporte; el sistema no lo pide.
 5. **Si no puedes verificar, no resetees.** Un ADMIN que espera un día es mejor que una cuenta ADMIN tomada.
 
-La contraseña temporal se entrega **también por otro canal** distinto del del pedido, y nunca por escrito en un chat grupal.
+La contraseña temporal se entrega **en persona o por un canal cifrado**, distinto del canal del pedido, y **nunca por chat en claro**.
 
 ## 3. Camino A: con un segundo ADMIN (sin acceso al servidor)
 
@@ -95,7 +95,7 @@ pnpm create-user -- --username <usuario> --full-name "<nombre>" --role ADMIN --c
 
 - Sin `--confirm`, el comando no asigna ADMIN y no escribe nada.
 - `create-admin` no sirve para esto: solo crea el primer ADMIN y se niega si ya hay uno no deshabilitado.
-- Imprime la contraseña temporal **una sola vez**. Vence a las 72 h.
+- Imprime la contraseña temporal **una sola vez**. Vence a las 72 h. Se entrega **en persona o por un canal cifrado, nunca por chat en claro** (§2).
 - En el primer ingreso, el ADMIN nuevo cambia la contraseña y **enrola el 2FA obligatoriamente**; sin eso no llega a una sesión completa. Sigue los pasos 6 a 8 del camino A.
 
 Eventos: `user.created`, `role.assigned` y `user.admin_created`, con el sistema como actor y `request_id = cli:create-user`.
@@ -132,6 +132,6 @@ El log de errores de la API tiene además `auth.mfa_failures_accumulated`, una l
 ## 6. Qué no hacer
 
 - Resetear sin verificar por otro canal, aunque el pedido parezca urgente o venga "del dueño".
-- Mandar la temporal por el mismo chat del pedido.
+- Mandar la temporal por chat en claro, o por el mismo canal del pedido.
 - **Editar a mano cualquier tabla de la base, nunca** (`app_user`, `user_mfa`, `mfa_attempt` ni ninguna otra): se pierde la auditoría y se rompen las invariantes. Para todo lo de este runbook hay un comando o un endpoint; la única consulta directa permitida es la de §5, de solo lectura.
 - Usar `unlock-user` cuando el ADMIN no reconoce los fallos: eso le da más intentos al atacante. Corresponde el reset de contraseña.
