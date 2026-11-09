@@ -726,16 +726,42 @@ describe('autenticación (ADR-005)', () => {
       expect(await auditActions(user.id)).toContain('auth.logout_all');
     });
 
-    it('active-branch: una sucursal sin acceso da 404', async () => {
-      const user = await createSeller();
-      const { token } = await loginOk(user.username);
-      const res = await app.inject({
+    const activeBranch = (token: string, payload: Record<string, unknown>) =>
+      app.inject({
         method: 'POST',
         url: '/api/v1/auth/active-branch',
         headers: { authorization: `Bearer ${token}` },
-        payload: { branchId: DEV_SEED.branches[2].id },
+        payload,
       });
-      expect(res.statusCode).toBe(404);
+
+    it('active-branch: el código de una sucursal asignada la deja activa', async () => {
+      const user = await createSeller();
+      const { token } = await loginOk(user.username);
+      const res = await activeBranch(token, { branchCode: DEV_SEED.branches[1].code });
+      expect(res.statusCode).toBe(200);
+      const me = await get('/api/v1/auth/me', res.json<{ accessToken: string }>().accessToken);
+      expect(me.json()).toMatchObject({ activeBranchId: DEV_SEED.branches[1].id });
+    });
+
+    it('active-branch: una sucursal no asignada y una inexistente dan el mismo 404', async () => {
+      const user = await createSeller();
+      const { token } = await loginOk(user.username);
+      const unassigned = await activeBranch(token, { branchCode: DEV_SEED.branches[2].code });
+      const missing = await activeBranch(token, { branchCode: 'NO-EXISTE' });
+      expect(unassigned.statusCode).toBe(404);
+      expect(missing.statusCode).toBe(404);
+      const shape = (r: typeof missing) => {
+        const { code, message } = r.json<{ error: { code: string; message: string } }>().error;
+        return { code, message };
+      };
+      expect(shape(unassigned)).toEqual(shape(missing));
+    });
+
+    it('active-branch: ya no acepta un branchId', async () => {
+      const user = await createSeller();
+      const { token } = await loginOk(user.username);
+      const res = await activeBranch(token, { branchId: DEV_SEED.branches[1].id });
+      expect(res.statusCode).toBe(422);
     });
   });
 

@@ -14,7 +14,8 @@ export const loginBody = z.strictObject({
 });
 export type LoginBody = z.infer<typeof loginBody>;
 
-export const activeBranchBody = z.strictObject({ branchId: z.uuid() });
+// Por código, no por id: las rutas sobre la cuenta propia no reciben identificadores (ADR-006 §4).
+export const activeBranchBody = z.strictObject({ branchCode: z.string().trim().min(1).max(32) });
 
 // ADR-024. Las longitudes de la política se cuentan después de NFKC (en el servicio); aquí solo un
 // tope para no procesar textos enormes (el cuerpo entero ya está limitado a 8 KB).

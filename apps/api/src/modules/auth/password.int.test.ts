@@ -787,7 +787,9 @@ describe('cambio y reset de contraseña (ADR-024)', () => {
       const { res: loginRes, token, refresh: value } = await loginOk(user.username);
       expect(loginRes.headers['cache-control']).toBe('no-store');
       expect((await refresh(value)).headers['cache-control']).toBe('no-store');
-      const branch = await post('/api/v1/auth/active-branch', token, { branchId: sc1 });
+      const branch = await post('/api/v1/auth/active-branch', token, {
+        branchCode: DEV_SEED.branches[1].code,
+      });
       expect(branch.headers['cache-control']).toBe('no-store');
       const resetRes = await reset(
         await fullTokenFor((await createAdmin()).username),

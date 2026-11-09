@@ -27,7 +27,7 @@ import {
   ZodPipe,
 } from '../../../infra/http/index.js';
 import { ApiDoc } from '../../../infra/openapi/index.js';
-import { accessibleBranchIds } from './account-state.js';
+import { accessibleBranchIdByCode, accessibleBranchIds } from './account-state.js';
 import type { RequestAuth } from './auth.guard.js';
 import { LoginService } from './login.service.js';
 import { PasswordService } from './password.service.js';
@@ -246,12 +246,11 @@ export class AuthController {
   ): Promise<TokenResponse> {
     const { account, sessionId, mfaVerifiedAt } = authOf(request);
     // Sin acceso o inexistente: 404, para no revelar que existe (ADR-006 §4).
-    if (!(await accessibleBranchIds(this.db, account)).includes(body.branchId)) {
-      throw new NotFoundException();
-    }
-    await this.sessions.setActiveBranch(sessionId, body.branchId);
+    const branchId = await accessibleBranchIdByCode(this.db, account, body.branchCode);
+    if (!branchId) throw new NotFoundException();
+    await this.sessions.setActiveBranch(sessionId, branchId);
     return this.body(
-      await this.sessions.accessToken(account, sessionId, body.branchId, mfaVerifiedAt !== null),
+      await this.sessions.accessToken(account, sessionId, branchId, mfaVerifiedAt !== null),
     );
   }
 
