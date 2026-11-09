@@ -509,28 +509,35 @@ describe('autenticación (ADR-005)', () => {
     it('un PENDING de más de 30 s (el proceso cayó a mitad del login) cuenta como fallo', async () => {
       const crashed = await createSeller();
       const control = await createSeller();
-      const seed = async (username: string, withPending: boolean) => {
+      // Con la hora del reloj detenido: la espera de 1 s no depende de lo que tarde la máquina.
+      const seed = async (username: string, withPending: boolean, at: Date) => {
         await q(
-          `insert into login_attempt (organization_id, username_attempted, ip, success, reason)
-           select $1, $2, ('10.88.0.' || g)::inet, false, 'BAD_CREDENTIALS' from generate_series(1, 4) g`,
-          [DEV_SEED.organization.id, username],
+          `insert into login_attempt (organization_id, username_attempted, ip, success, reason, occurred_at)
+           select $1, $2, ('10.88.0.' || g)::inet, false, 'BAD_CREDENTIALS', $3::timestamptz
+           from generate_series(1, 4) g`,
+          [DEV_SEED.organization.id, username, at],
         );
         if (withPending) {
           await q(
             `insert into login_attempt (organization_id, username_attempted, ip, success, reason, occurred_at)
-             values ($1, $2, '10.88.1.1', false, 'PENDING', now() - interval '31 seconds')`,
-            [DEV_SEED.organization.id, username],
+             values ($1, $2, '10.88.1.1', false, 'PENDING', $3::timestamptz - interval '31 seconds')`,
+            [DEV_SEED.organization.id, username, at],
           );
         }
       };
-      await seed(crashed.username, true);
-      await seed(control.username, false);
-      // 4 fallos + 1 PENDING viejo = 5: llega al umbral de la cuenta.
-      expectThrottled(await login({ username: crashed.username, password: PASSWORD }, nextIp()), 1);
-      // Sin el PENDING, 4 fallos no alcanzan.
-      expect(
-        (await login({ username: control.username, password: PASSWORD }, nextIp())).statusCode,
-      ).toBe(200);
+      await withFrozenClock([crashed.username, control.username], async (frozenAt) => {
+        await seed(crashed.username, true, frozenAt);
+        await seed(control.username, false, frozenAt);
+        // 4 fallos + 1 PENDING viejo = 5: llega al umbral de la cuenta.
+        expectThrottled(
+          await login({ username: crashed.username, password: PASSWORD }, nextIp()),
+          1,
+        );
+        // Sin el PENDING, 4 fallos no alcanzan.
+        expect(
+          (await login({ username: control.username, password: PASSWORD }, nextIp())).statusCode,
+        ).toBe(200);
+      });
     });
 
     it('el lock por cuenta se toma igual para un usuario inexistente: 20 en paralelo, solo 5 verifican', async () => {
