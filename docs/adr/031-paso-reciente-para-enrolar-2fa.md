@@ -1,4 +1,4 @@
-# ADR-030: Paso reciente para enrolar el 2FA
+# ADR-031: Paso reciente para enrolar el 2FA
 
 - **Estado**: Aceptado (2026-11-08).
 - **Relacionado**: ADR-020; ADR-025 §2; `docs/guia-revision-0b5.md` ítem 5

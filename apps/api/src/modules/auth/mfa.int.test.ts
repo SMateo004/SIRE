@@ -1236,7 +1236,7 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
     await expectPartialLogin(admin, 'mfa_enroll');
   });
 
-  describe('paso reciente para enrolar (ADR-030)', () => {
+  describe('paso reciente para enrolar (ADR-031)', () => {
     it('35. una sesión full robada no activa el 2FA sin contraseña ni 2FA vigente', async () => {
       const victim = await createUser();
       const { accessToken, scope } = await login(victim.username);

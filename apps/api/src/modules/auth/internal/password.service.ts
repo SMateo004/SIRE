@@ -187,7 +187,7 @@ export class PasswordService {
     }
   }
 
-  // ADR-030: renueva el paso reciente de la sesión con la contraseña. No cuenta como TOTP: no
+  // ADR-031: renueva el paso reciente de la sesión con la contraseña. No cuenta como TOTP: no
   // habilita las acciones que exigen paso reciente con 2FA (ADR-025 §2).
   async reauthenticate(auth: RequestAuth, password: string, meta: ClientMeta): Promise<void> {
     await this.confirmCurrentPassword(auth.account, normalizePassword(password), meta);

@@ -240,7 +240,7 @@ export class MfaService {
     if (!recent) throw stepUpRequired();
   }
 
-  // ADR-030: activar el 2FA exige, a cualquier usuario, haber probado hace poco la contraseña o un
+  // ADR-031: activar el 2FA exige, a cualquier usuario, haber probado hace poco la contraseña o un
   // TOTP en esta sesión. Sin esto, una sesión robada activaría el 2FA y dejaría fuera a su dueño.
   private async requireRecentProof(auth: RequestAuth): Promise<void> {
     const policy = await this.policies.get(auth.account.organizationId);

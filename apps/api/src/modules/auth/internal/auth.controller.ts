@@ -152,7 +152,7 @@ export class AuthController {
   @HttpCode(204)
   @rateLimited
   @ApiDoc({
-    summary: 'Confirma la contraseña: renueva el paso reciente para enrolar el 2FA (ADR-030)',
+    summary: 'Confirma la contraseña: renueva el paso reciente para enrolar el 2FA (ADR-031)',
     tags: ['auth'],
     body: reauthBody,
     responses: {

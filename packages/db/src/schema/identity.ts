@@ -114,7 +114,7 @@ export const authSession = pgTable(
     revokedReason: text(),
     // Último TOTP verificado en esta sesión: el paso reciente de ADR-025 §2.
     mfaVerifiedAt: timestamp({ withTimezone: true }),
-    // Última contraseña verificada en esta sesión: el paso reciente para enrolar el 2FA (ADR-030).
+    // Última contraseña verificada en esta sesión: el paso reciente para enrolar el 2FA (ADR-031).
     passwordVerifiedAt: timestamp({ withTimezone: true }),
   },
   (t) => [index('auth_session_user_idx').on(t.userId)],
