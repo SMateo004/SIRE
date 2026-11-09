@@ -4,6 +4,7 @@ dist/
 build/
 coverage/
 .turbo/
+.tools/
 *.tsbuildinfo
 
 # Entorno y secretos (nunca al repo; ver SEC-14)
