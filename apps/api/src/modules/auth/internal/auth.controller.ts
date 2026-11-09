@@ -156,6 +156,7 @@ export class AuthController {
   }
 
   @Post('reauth')
+  @Self({ body: reauthBody, query: EMPTY_INPUT })
   @HttpCode(204)
   @rateLimited
   @ApiDoc({

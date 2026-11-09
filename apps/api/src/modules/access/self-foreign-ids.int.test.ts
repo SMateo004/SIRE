@@ -16,6 +16,8 @@ describe('una ruta @Self no acepta el id de otra cuenta (B6-17)', () => {
     switch (label) {
       case 'POST auth/password':
         return { currentPassword: f.password, newPassword: NEW_PASSWORD };
+      case 'POST auth/reauth':
+        return { currentPassword: f.password };
       case 'POST auth/active-branch':
         return { branchCode: SC1.code };
       case 'POST auth/mfa/enroll/confirm':
@@ -61,7 +63,7 @@ describe('una ruta @Self no acepta el id de otra cuenta (B6-17)', () => {
       f.app.get(DiscoveryService, { strict: false }),
       f.app.get(MetadataScanner, { strict: false }),
     ).filter((route) => readRouteAccess(route.handler, route.controller)?.kind === 'self');
-    expect(routes).toHaveLength(11);
+    expect(routes).toHaveLength(12);
 
     for (const route of routes) {
       const url = `/api/v1/${route.path}`;

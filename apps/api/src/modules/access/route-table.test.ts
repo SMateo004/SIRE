@@ -12,6 +12,7 @@ const EXPECTED = {
   'GET health/ready': 'public',
   'GET api/docs': 'public',
   'POST auth/password': 'self',
+  'POST auth/reauth': 'self',
   'POST auth/logout': 'self',
   'POST auth/logout-all': 'self',
   'GET auth/sessions': 'self',

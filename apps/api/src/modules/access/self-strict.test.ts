@@ -24,7 +24,7 @@ describe('esquema estricto en las rutas @Self', async () => {
   );
 
   it('hay rutas @Self que comprobar', () => {
-    expect(routes.length).toBe(11);
+    expect(routes.length).toBe(12);
   });
 
   it.each(routes.map((route) => [route.label, route] as const))(
