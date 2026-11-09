@@ -135,8 +135,46 @@ Sin código. Detalla `docs/plan-0b6-y-staging.md` §1 y `docs/plan-cascaron-web.
 
 **Suma de topes: 11 dp**, el extremo alto de la estimación vigente de 7 – 11 dp. Las estimaciones no están medidas.
 
+### Bloques y puertas de verificación
+
+Cada bloque es un PR en borrador. Un bloque empieza cuando el anterior está fusionado en `main`. La división respeta las dependencias de las tablas anteriores y no agrega tareas.
+
+**Línea revisable:** cada línea añadida o quitada, con tests incluidos, sin contar `pnpm-lock.yaml` ni imágenes.
+
+**Tope de 600 líneas:** antes de confirmar una tarea se suma el bloque hasta ese punto. Si con ella pasa de 600, esa tarea y las siguientes van a un bloque nuevo, con su parte de la puerta.
+
+**Puerta común a todos los bloques:**
+
+- Cada tarea cumple su "Hecho cuando", en un commit propio con CI verde.
+- Tests por tarea. Quien entrega comprueba que el test principal de la tarea falla al romper lo que protege.
+- Solo datos ficticios y etiquetados, y nada de catálogo real.
+- El PR trae tabla de grupos, capturas y lo que no se pudo verificar.
+- Toda dependencia nueva llega con versión exacta, 14 días publicada y motivo.
+
+**Cómo se ve lo que aún no tiene pantalla:** las capturas de componentes salen de una página temporal sin versionar, igual que la prueba de W-01.
+
+**API real antes de W-29:** las comprobaciones contra la API hasta el bloque 9 se hacen a mano, en local, con una base desechable y los usuarios ficticios del seed. El resultado se anota en el PR. Pasan a CI en los bloques 10 y 11.
+
+| Bloque | Tareas que lo cierran | Líneas | Se debe poder probar | Se debe poder ver |
+|---|---|---|---|---|
+| **1. Preparación** (PR #24) | W-01 a W-03 | 164 medidas | Test de ejemplo en CI; `--frozen-lockfile`, `pnpm audit` y osv-scanner con las versiones fijadas | Resultado de W-01 por navegador; pantalla provisional |
+| **2. Tokens y controles** | W-04 a W-07 | ~320 | Contraste AA calculado para cada par de tokens de texto y fondo; ninguna transición supera 200 ms y `prefers-reduced-motion` las anula; el error del campo se anuncia a lectores de pantalla | Botón en sus estados; campo con error; foco visible al recorrer con Tab |
+| **3. Formulario, diálogo y cuenta regresiva** | W-08 a W-10 | ~340 | Envío del formulario con teclado; el foco queda dentro del diálogo y vuelve al cerrar; cuenta regresiva con tiempo simulado hasta cero | Formulario con aviso; diálogo abierto; cuenta regresiva en curso |
+| **4. Cliente y rutas** | W-11 a W-14 | ~490 | 401, 422 y 429 con `Retry-After` llegan con forma única; ningún dato de sesión en almacenamiento persistente; test de los cuatro alcances; entrar por URL a la pantalla de otro alcance no la muestra | Pantalla de relleno por cada alcance y la redirección |
+| **5. Sesión** | W-15 a W-17 | ~280 | La sesión se recupera al recargar contra la API real; ante 401, un refresh y un reintento; si falla, vuelve al login; `MFA_FAILED` se muestra y `MFA_ATTEMPTS_EXCEEDED` vuelve al login | Registro de red: un solo `POST /refresh` al recargar |
+| **6. Refresh entre pestañas** | W-18 a W-20 | ~420 | Dos pestañas con el token vencido hacen un solo refresh y la sesión sigue activa; salir en una cierra la otra; sin Web Locks no refresca en paralelo y pide volver a entrar | Registro de red de dos pestañas reales contra la API real |
+| **7. Login y cambio de contraseña** | W-21 a W-24 | ~550 | Entra y dirige según `scope`; el mensaje es el mismo con usuario inexistente y con contraseña incorrecta; 429 con cuenta regresiva; el cambio avanza al siguiente alcance; 422 muestra cada motivo | Login, error, cuenta regresiva; cambio con sus motivos |
+| **8. Enrolamiento del 2FA** | W-25 a W-26 | ~370 | Una app autenticadora lee el QR y su código confirma el enrolamiento; la clave no aparece en almacenamiento, logs ni URL; dibujar el QR no hace peticiones de red; al volver, los códigos no se pueden ver | QR, clave y códigos, **tapados en la captura** aunque sean ficticios |
+| **9. Verificación e inicio** | W-27 a W-28 | ~340 | Entra con TOTP y con código de recuperación; errores visibles; salir revoca la sesión y el refresh anterior da 401 | Verificación con error; inicio vacío con `me` |
+| **10. E2E: camino completo** | W-29 a W-30 | ~300 | Corre en CI contra la API real: login, cambio de contraseña, enrolamiento y entrada | Informe de la corrida de CI |
+| **11. E2E y accesibilidad** | W-31 a W-33 | ~310 | En CI: 2FA incorrecto, 429, códigos y salir entre pestañas; axe sin fallos AA; recorrido por teclado; el test de almacenamiento falla si se guarda un token | Informe de axe y de la corrida de CI. **Cierra el cascarón** |
+
+Las líneas de los bloques 2 a 11 son [estimación, sin medir], unas 3.700 en total. El bloque 7 es el más cercano al tope, y el 6 conviene revisarlo solo porque un error ahí cierra la sesión del usuario (ADR-005).
+
+**Dependencias previstas, a justificar en su bloque:** `jsdom` y Testing Library en W-07 (primer test de componente), primitivas Radix a evaluar en W-09 (ADR-002), Playwright en W-29 y axe en W-32 (ADR-002).
+
 ## 3. Orden y decisiones
 
 0B.6 y el cascarón no dependen entre sí: el cascarón usa rutas de 0B.4 y 0B.5, y `active-branch`, la única que 0B.6 cambia de contrato, no está en su alcance. Pueden avanzar en paralelo si quien revisa puede con los dos.
 
-**Falta decidir:** la librería de QR (W-02). Recomiendo usar una, porque escribir la clave a mano en el mostrador es propenso a errores.
+**Librería de QR (W-02):** decidida en ADR-030, `qrcode.react` 4.2.0 (PR #24).
