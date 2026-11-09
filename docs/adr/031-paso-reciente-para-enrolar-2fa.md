@@ -1,6 +1,6 @@
 # ADR-031: Quién puede enrolar el 2FA
 
-- **Estado**: Aceptado (2026-11-09, opción C aprobada por el dueño).
+- **Estado**: Aceptado (2026-11-09, opción C aprobada por el responsable del proyecto, pendiente de confirmación del dueño).
 - **Relacionado**: ADR-020; ADR-024; ADR-025 §2; `docs/seguridad/modelo-amenazas.md` R-02; `docs/runbooks/codigo-activacion-2fa.md`
 
 ## Contexto
