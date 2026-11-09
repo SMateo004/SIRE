@@ -19,7 +19,7 @@ import { AttemptClock } from './internal/credential-attempts.js';
 import { unlockUser } from '../../cli/unlock-user-core.js';
 import { AuditService } from '../../infra/audit/index.js';
 import { PasswordHasher } from '../../infra/crypto/index.js';
-import { PUBLIC_ROUTE } from '../../infra/http/index.js';
+import { NO_INPUT, PUBLIC_ROUTE, Self } from '../../infra/http/index.js';
 import { createLogger, PinoNestLogger } from '../../infra/logging/index.js';
 import { routePath } from '../../infra/openapi/index.js';
 import { testAppConfig } from '../../testing/app-config.js';
@@ -46,10 +46,11 @@ const orgId = DEV_SEED.organization.id;
 let ipSeq = 0;
 const nextIp = () => `10.40.${Math.floor(++ipSeq / 250)}.${(ipSeq % 250) + 1}`;
 
-// Ruta de prueba sin decoradores: el meta-test prueba que una ruta nueva queda cubierta sola.
+// Ruta de prueba sin @AllowScopes: el meta-test prueba que una ruta nueva queda cubierta sola.
 @Controller('meta-probe')
 class MetaProbeController {
   @Get()
+  @Self(NO_INPUT)
   probe() {
     return { ok: true };
   }

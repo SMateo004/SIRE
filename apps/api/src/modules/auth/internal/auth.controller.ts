@@ -18,7 +18,14 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { z } from 'zod';
 import { APP_CONFIG, type AppConfig } from '../../../infra/config/index.js';
 import { DATABASE } from '../../../infra/database/index.js';
-import { AllowScopes, Public, ZodPipe } from '../../../infra/http/index.js';
+import {
+  AllowScopes,
+  EMPTY_INPUT,
+  NO_INPUT,
+  Public,
+  Self,
+  ZodPipe,
+} from '../../../infra/http/index.js';
 import { ApiDoc } from '../../../infra/openapi/index.js';
 import { accessibleBranchIds } from './account-state.js';
 import type { RequestAuth } from './auth.guard.js';
@@ -124,6 +131,7 @@ export class AuthController {
   }
 
   @Post('password')
+  @Self({ body: changePasswordBody, query: EMPTY_INPUT })
   @AllowScopes('password_change', 'full')
   @HttpCode(200)
   @ApiDoc({
@@ -147,6 +155,7 @@ export class AuthController {
   }
 
   @Post('logout')
+  @Self(NO_INPUT)
   @AllowScopes(...TOKEN_SCOPES)
   @HttpCode(204)
   @ApiDoc({
@@ -163,6 +172,7 @@ export class AuthController {
   }
 
   @Post('logout-all')
+  @Self(NO_INPUT)
   @AllowScopes(...TOKEN_SCOPES)
   @HttpCode(204)
   @ApiDoc({
@@ -179,6 +189,7 @@ export class AuthController {
   }
 
   @Get('sessions')
+  @Self(NO_INPUT)
   @ApiDoc({
     summary: 'Sesiones abiertas del usuario',
     tags: ['auth'],
@@ -199,6 +210,7 @@ export class AuthController {
 
   // ADR-024 §1: solo full. Los alcances restringidos solo cambian la contraseña o cierran sesión.
   @Get('me')
+  @Self(NO_INPUT)
   @ApiDoc({
     summary: 'Usuario y sesión actuales',
     tags: ['auth'],
@@ -217,6 +229,7 @@ export class AuthController {
   }
 
   @Post('active-branch')
+  @Self({ body: activeBranchBody, query: EMPTY_INPUT })
   @HttpCode(200)
   @ApiDoc({
     summary: 'Cambia la sucursal activa de la sesión',

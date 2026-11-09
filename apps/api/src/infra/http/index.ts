@@ -29,3 +29,4 @@ export {
   Self,
   type SelfSchemas,
 } from './route-access.js';
+export { type DeclaredRoute, listRoutes } from './route-inventory.js';

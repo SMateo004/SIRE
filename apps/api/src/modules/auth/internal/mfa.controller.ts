@@ -2,7 +2,14 @@ import { Body, Controller, HttpCode, Param, Post, Req, Res } from '@nestjs/commo
 import { RouteConfig } from '@nestjs/platform-fastify';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { z } from 'zod';
-import { AllowScopes, ZodPipe } from '../../../infra/http/index.js';
+import {
+  AllowScopes,
+  EMPTY_INPUT,
+  NO_INPUT,
+  RequirePermission,
+  Self,
+  ZodPipe,
+} from '../../../infra/http/index.js';
 import { ApiDoc } from '../../../infra/openapi/index.js';
 import { AUTH_BURST_LIMIT, authOf, clientMeta } from './auth.controller.js';
 import { MfaService } from './mfa.service.js';
@@ -40,6 +47,7 @@ export class MfaController {
   constructor(private readonly mfa: MfaService) {}
 
   @Post('enroll')
+  @Self(NO_INPUT)
   @AllowScopes('mfa_enroll', 'full')
   @HttpCode(200)
   @ApiDoc({
@@ -59,6 +67,7 @@ export class MfaController {
   }
 
   @Post('enroll/confirm')
+  @Self({ body: mfaCodeBody, query: EMPTY_INPUT })
   @AllowScopes('mfa_enroll', 'full')
   @HttpCode(200)
   @rateLimited
@@ -88,6 +97,7 @@ export class MfaController {
   }
 
   @Post('verify')
+  @Self({ body: mfaVerifyBody, query: EMPTY_INPUT })
   @AllowScopes('mfa_verify')
   @HttpCode(200)
   @rateLimited
@@ -109,6 +119,7 @@ export class MfaController {
   }
 
   @Post('step-up')
+  @Self({ body: mfaCodeBody, query: EMPTY_INPUT })
   @HttpCode(204)
   @rateLimited
   @ApiDoc({
@@ -125,6 +136,7 @@ export class MfaController {
   }
 
   @Post('recovery-codes')
+  @Self({ body: mfaCodeBody, query: EMPTY_INPUT })
   @HttpCode(200)
   @rateLimited
   @ApiDoc({
@@ -157,6 +169,7 @@ export class UserMfaController {
   constructor(private readonly mfa: MfaService) {}
 
   @Post(':id/mfa-reset')
+  @RequirePermission('usuario.gestionar')
   @HttpCode(204)
   @ApiDoc({
     summary: 'Borra el 2FA de otro usuario (ADMIN, usuario.gestionar y paso reciente)',

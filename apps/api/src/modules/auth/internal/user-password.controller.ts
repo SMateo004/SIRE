@@ -1,7 +1,7 @@
 import { Body, Controller, HttpCode, Param, Post, Req, Res } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { z } from 'zod';
-import { ZodPipe } from '../../../infra/http/index.js';
+import { RequirePermission, ZodPipe } from '../../../infra/http/index.js';
 import { ApiDoc } from '../../../infra/openapi/index.js';
 import { authOf, clientMeta } from './auth.controller.js';
 import { PasswordService } from './password.service.js';
@@ -14,6 +14,7 @@ export class UserPasswordController {
   constructor(private readonly passwords: PasswordService) {}
 
   @Post(':id/password-reset')
+  @RequirePermission('usuario.gestionar')
   @HttpCode(200)
   @ApiDoc({
     summary: 'Resetea la contraseña de otro usuario (ADMIN, usuario.gestionar y paso reciente)',
