@@ -35,6 +35,7 @@ describe('roles provisionales', () => {
       'cliente.gestionar',
       'producto.ver',
       'stock.ver',
+      'stock.ver_otras_sucursales',
       'venta.crear',
     ]);
     expect([...DEFAULT_ROLE_PERMISSIONS.warehouse].sort()).toEqual([
@@ -42,7 +43,16 @@ describe('roles provisionales', () => {
       'producto.ver',
       'stock.reubicar',
       'stock.ver',
+      'stock.ver_otras_sucursales',
     ]);
+  });
+
+  it('ninguno opera transferencias', () => {
+    expect(
+      Object.values(DEFAULT_ROLE_PERMISSIONS)
+        .flat()
+        .filter((key) => key.startsWith('transferencia.')),
+    ).toEqual([]);
   });
 
   it('ninguno ve costos ni márgenes', () => {

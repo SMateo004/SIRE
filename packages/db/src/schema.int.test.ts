@@ -450,8 +450,8 @@ describe('esquema base (migraciones 0000–0004)', () => {
     // Vendedor llega con 0 permisos por 0003 y recibe los suyos en 0012, que además crea Almacenista.
     expect(roles).toEqual([
       { name: 'Admin', scope: 'ORGANIZATION', system_key: 'ADMIN', permissions: 49 },
-      { name: 'Almacenista', scope: 'BRANCH', system_key: null, permissions: 4 },
-      { name: 'Vendedor', scope: 'BRANCH', system_key: null, permissions: 4 },
+      { name: 'Almacenista', scope: 'BRANCH', system_key: null, permissions: 5 },
+      { name: 'Vendedor', scope: 'BRANCH', system_key: null, permissions: 5 },
     ]);
   });
 
@@ -486,7 +486,7 @@ describe('esquema base (migraciones 0000–0004)', () => {
           ]);
         }
         await c.query(
-          "insert into role_permission (role_id, permission_key) values ($1, 'stock.ver_otras_sucursales')",
+          "insert into role_permission (role_id, permission_key) values ($1, 'transferencia.solicitar')",
           [otherId],
         );
         const branchId = await one(
@@ -512,8 +512,20 @@ describe('esquema base (migraciones 0000–0004)', () => {
             [organizationId, name],
           )
         ).rows.map((row) => row.permission_key);
-      const seller = ['cliente.gestionar', 'producto.ver', 'stock.ver', 'venta.crear'];
-      const warehouse = ['compra.recepcionar', 'producto.ver', 'stock.reubicar', 'stock.ver'];
+      const seller = [
+        'cliente.gestionar',
+        'producto.ver',
+        'stock.ver',
+        'stock.ver_otras_sucursales',
+        'venta.crear',
+      ];
+      const warehouse = [
+        'compra.recepcionar',
+        'producto.ver',
+        'stock.reubicar',
+        'stock.ver',
+        'stock.ver_otras_sucursales',
+      ];
 
       expect(await permissionsOf(orgA, 'vendedor')).toEqual(seller);
       expect(await permissionsOf(orgA, 'almacenista')).toEqual(warehouse);
@@ -536,7 +548,7 @@ describe('esquema base (migraciones 0000–0004)', () => {
         'select permission_key from role_permission where role_id = $1',
         [otherId],
       );
-      expect(other).toEqual([{ permission_key: 'stock.ver_otras_sucursales' }]);
+      expect(other).toEqual([{ permission_key: 'transferencia.solicitar' }]);
 
       // ADR-006 §4: quien perdió permisos ve el cambio desde el siguiente request.
       const { rows: users } = await c.query<{ perm_version: number }>(
