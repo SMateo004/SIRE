@@ -136,7 +136,7 @@ Sin código. Detalla `docs/plan-0b6-y-staging.md` §1 y `docs/plan-cascaron-web.
 
 **Suma de topes: 11,25 dp.** Son 11 dp originales más W-34, y quedan 0,25 dp por encima del extremo alto de la estimación vigente de 7 – 11 dp. Esa estimación no se cambió. Las estimaciones no están medidas.
 
-**Defecto pendiente (W-34):** el diálogo de W-09 usa `<dialog>` con `showModal()`, que no bloquea el desplazamiento de fondo. Comprobado en Chromium 152 sobre una página de 4.000 px con un `<dialog>` modal: la rueda sobre el fondo la movió 500 px y Av Pág 672 px. No afecta al foco ni a la inercia de los controles, y solo se nota en páginas más altas que la ventana. Va en el bloque 11 porque ahí ya existe Playwright para comprobarlo en CI.
+**Defecto pendiente (W-34):** el diálogo de W-09 usa `<dialog>` con `showModal()`, que no bloquea el desplazamiento de fondo. Comprobado en Chromium 152 sobre una página de 4.000 px con un `<dialog>` modal: la rueda sobre el fondo la movió 500 px y Av Pág 672 px. No afecta al foco, y solo se nota en páginas más altas que la ventana. Va en el bloque 11 porque ahí ya existe Playwright para comprobarlo en CI.
 
 ### Bloques y puertas de verificación
 
