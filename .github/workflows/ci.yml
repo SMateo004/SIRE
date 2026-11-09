@@ -67,10 +67,12 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:packages
-      # 50.000 productos (ADR-027, BUS-07). Mide SQL, no la API. La tabla sale en el resumen del job.
+      # 50.000 productos (ADR-027, BUS-07). Mide SQL, no la API. Tres corridas por clase; decide la
+      # mediana de sus p95 (docs/rendimiento-buscador.md). La tabla sale en el resumen del job.
       - run: pnpm test:perf
         env:
           PERF_PRODUCT_COUNT: '50000'
+          PERF_RUNS: '3'
 
   secrets:
     name: Secretos (gitleaks)

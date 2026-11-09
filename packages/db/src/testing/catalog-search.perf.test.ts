@@ -21,7 +21,13 @@ const SAMPLES_PER_CLASS = Number(process.env['PERF_SAMPLES_PER_CLASS'] ?? 300);
 const WARMUP_PER_CLASS = 30;
 // Vendedores buscando a la vez.
 const CONCURRENCY = Number(process.env['PERF_CONCURRENCY'] ?? 4);
+// Corridas por clase. Se evalúa la mediana de sus p95: un pico aislado del runner no decide.
+const RUNS = Number(process.env['PERF_RUNS'] ?? 3);
 const LIMIT = 20;
+// Umbral por palabra del operador <%, para tolerar errores de tipeo (BUS-02). La API tendrá que
+// fijarlo igual: con 0.4 "bugia platino" deja de encontrar "Bujía".
+const WORD_SIMILARITY_THRESHOLD = 0.3;
+const MIN_FUZZY_WORD_LENGTH = 3;
 
 const PRODUCT_COLUMNS = 'p.id, p.sku, p.name, b.name as brand, p.price_status, p.attributes';
 const TEXT_QUERY = "plainto_tsquery('spanish', immutable_unaccent($2))";
@@ -30,8 +36,23 @@ const TEXT_SCORE = `greatest(${TRIGRAM_SCORE}, ts_rank(p.name_tsv, ${TEXT_QUERY}
 
 // Forma que tiene que seguir el endpoint (docs/rendimiento-buscador.md): primero el texto exacto, y
 // el trigrama solo si eso no llena la página. Un OR entre los dos índices evalúa word_similarity
-// varias veces en cada coincidencia parcial, y con 50.000 productos no entra en 300 ms.
-const matchesCte = (extraFilter = '') => `
+// varias veces en cada coincidencia parcial, y con 50.000 productos no entra en 300 ms. El trigrama
+// exige que coincida cada palabra: con la frase entera, "filtro aseite" trae todos los filtros.
+const fuzzyWords = (term: string) => {
+  const words = term
+    .trim()
+    .split(/\s+/)
+    .filter((word) => word.length >= MIN_FUZZY_WORD_LENGTH);
+  return words.length > 0 ? words : [term];
+};
+
+const fuzzyCondition = (wordCount: number, firstParam: number) =>
+  Array.from(
+    { length: wordCount },
+    (_, i) => `lower(immutable_unaccent($${firstParam + i}::text)) <% p.name_search`,
+  ).join(' and ');
+
+const matchesCte = (fuzzyMatch: string, extraFilter: string) => `
   exact as materialized (
     select p.id, p.brand_id, ${TEXT_SCORE} as score
     from product p
@@ -43,7 +64,7 @@ const matchesCte = (extraFilter = '') => `
     from product p
     where (select count(*) from exact) < ${LIMIT}
       and p.organization_id = $1 and p.status = 'ACTIVE'
-      and lower(immutable_unaccent($2)) <% p.name_search ${extraFilter}
+      and ${fuzzyMatch} ${extraFilter}
   ),
   matches as (
     select * from exact
@@ -59,8 +80,55 @@ const PAGE_COLUMNS = `
   order by m.score desc, m.id`;
 const PAGE_CTE = `page as (select id, score from matches order by score desc, id limit ${LIMIT})`;
 
-const textPageSql = (extraFilter = '') =>
-  `with ${matchesCte(extraFilter)}, ${PAGE_CTE} ${PAGE_COLUMNS}`;
+const FACETS_CTE = `
+  facets as (
+    select brand_id, count(*)::int as total from matches
+    group by brand_id order by total desc limit 30
+  )`;
+
+interface TextFilter {
+  sql: string;
+  params: unknown[];
+}
+
+const NO_FILTER: TextFilter = { sql: '', params: [] };
+
+const vehicleFilter = (model: string, year: number): TextFilter => ({
+  sql: `
+  and exists (
+    select 1 from product_compatibility pc
+    join vehicle v on v.id = pc.vehicle_id
+    where pc.organization_id = $1 and pc.product_id = p.id
+      and v.natural_key ~ ('\\m' || lower($3) || '\\M')
+      and $4::smallint between v.year_from and v.year_to
+  )`,
+  params: [model, year],
+});
+
+const attributeFilter = (value: object): TextFilter => ({
+  sql: 'and p.attributes @> $3::jsonb',
+  params: [JSON.stringify(value)],
+});
+
+type Statement = readonly [sql: string, params: unknown[]];
+
+function textStatement(
+  org: string,
+  term: string,
+  filter: TextFilter = NO_FILTER,
+  withFacets = false,
+): Statement {
+  const words = fuzzyWords(term);
+  const cte = matchesCte(fuzzyCondition(words.length, 3 + filter.params.length), filter.sql);
+  // Con facetas, una sola lectura de coincidencias para la página y los conteos.
+  const sql = withFacets
+    ? `with ${cte}, ${PAGE_CTE}, ${FACETS_CTE}
+       select
+         (select json_agg(row_to_json(x)) from (${PAGE_COLUMNS}) x) as items,
+         (select json_agg(row_to_json(f)) from facets f) as facets`
+    : `with ${cte}, ${PAGE_CTE} ${PAGE_COLUMNS}`;
+  return [sql, [org, term, ...filter.params, ...words]];
+}
 
 const CODE_SQL = `
   select ${PRODUCT_COLUMNS}, c.type, c.code
@@ -71,31 +139,6 @@ const CODE_SQL = `
   order by (c.normalized_code = normalize_code($2)) desc, c.normalized_code
   limit ${LIMIT}`;
 
-const TEXT_SQL = textPageSql();
-
-const VEHICLE_SQL = textPageSql(`
-  and exists (
-    select 1 from product_compatibility pc
-    join vehicle v on v.id = pc.vehicle_id
-    where pc.organization_id = $1 and pc.product_id = p.id
-      and v.natural_key ~ ('\\m' || lower($3) || '\\M')
-      and $4::smallint between v.year_from and v.year_to
-  )`);
-
-const ATTRIBUTE_SQL = textPageSql('and p.attributes @> $3::jsonb');
-
-// Una sola lectura de coincidencias para la página y las facetas.
-const TEXT_WITH_FACETS_SQL = `
-  with ${matchesCte()}, ${PAGE_CTE},
-  facets as (
-    select brand_id, count(*)::int as total from matches
-    group by brand_id order by total desc limit 30
-  )
-  select
-    (select json_agg(row_to_json(x)) from (${PAGE_COLUMNS}) x) as items,
-    (select json_agg(row_to_json(f)) from facets f) as facets`;
-
-type Statement = readonly [sql: string, params: unknown[]];
 type QueryCase = readonly Statement[];
 
 interface QueryClass {
@@ -133,6 +176,13 @@ function buildClasses(fixture: CatalogFixture, org: string): QueryClass[] {
   const oem = fixture.codes.filter((c) => c.type === 'OEM');
   const supplier = fixture.codes.filter((c) => c.type === 'SUPPLIER');
   const statement = (sql: string, ...params: unknown[]): QueryCase => [[sql, [org, ...params]]];
+  const text = (term: string, filter?: TextFilter, withFacets?: boolean): QueryCase => [
+    textStatement(org, term, filter, withFacets),
+  ];
+  const vehicles = fixture.vehicles.slice(0, 40).map((v) => ({
+    model: v.model,
+    year: Math.floor((v.yearFrom + v.yearTo) / 2),
+  }));
 
   return [
     {
@@ -145,33 +195,33 @@ function buildClasses(fixture: CatalogFixture, org: string): QueryClass[] {
         statement(CODE_SQL, c.code.replace(/[\s./-]/g, '').slice(0, 5)),
       ),
     },
-    { name: 'texto', cases: TEXT_TERMS.map((t) => statement(TEXT_SQL, t)) },
-    { name: 'texto con errores de tipeo', cases: TYPO_TERMS.map((t) => statement(TEXT_SQL, t)) },
+    { name: 'texto', cases: TEXT_TERMS.map((t) => text(t)) },
+    { name: 'texto con errores de tipeo', cases: TYPO_TERMS.map((t) => text(t)) },
     {
       name: 'vehículo y año + texto',
-      cases: fixture.vehicles.slice(0, 40).map((v) => {
-        const year = Math.floor((v.yearFrom + v.yearTo) / 2);
-        return statement(VEHICLE_SQL, 'filtro de aceite', v.model, year);
-      }),
+      cases: vehicles.map((v) => text('filtro de aceite', vehicleFilter(v.model, v.year))),
+    },
+    {
+      name: 'vehículo con errores de tipeo',
+      cases: vehicles.map((v, i) =>
+        text(TYPO_TERMS[i % TYPO_TERMS.length]!, vehicleFilter(v.model, v.year)),
+      ),
     },
     {
       name: 'texto + atributo filtrable',
       cases: [
-        statement(ATTRIBUTE_SQL, 'amortiguador', JSON.stringify({ eje: 'Delantero' })),
-        statement(ATTRIBUTE_SQL, 'bujia', JSON.stringify({ rosca_mm: 14 })),
-        statement(ATTRIBUTE_SQL, 'alternador', JSON.stringify({ amperaje: 90 })),
+        text('amortiguador', attributeFilter({ eje: 'Delantero' })),
+        text('bujia', attributeFilter({ rosca_mm: 14 })),
+        text('alternador', attributeFilter({ amperaje: 90 })),
       ],
     },
     {
       name: 'texto + facetas',
-      cases: TEXT_TERMS.map((t) => statement(TEXT_WITH_FACETS_SQL, t)),
+      cases: TEXT_TERMS.map((t) => text(t, NO_FILTER, true)),
     },
     {
       name: 'sin resultados',
-      cases: [
-        ...statement(CODE_SQL, 'ZZZZ99999').map((s) => [s]),
-        ...statement(TEXT_SQL, 'qwxz vvkj').map((s) => [s]),
-      ],
+      cases: [statement(CODE_SQL, 'ZZZZ99999'), text('qwxz vvkj')],
     },
   ];
 }
@@ -179,6 +229,10 @@ function buildClasses(fixture: CatalogFixture, org: string): QueryClass[] {
 function percentile(values: number[], p: number): number {
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.max(0, Math.ceil((p / 100) * sorted.length) - 1)]!;
+}
+
+function median(values: number[]): number {
+  return [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
 }
 
 async function measure(pool: pg.Pool, cls: QueryClass, total: number): Promise<number[]> {
@@ -213,11 +267,10 @@ describe(`rendimiento del buscador con ${PRODUCT_COUNT} productos`, () => {
     } finally {
       await owner.end();
     }
-    // Umbral del operador <%, para tolerar errores de tipeo (BUS-02). La API tendrá que fijarlo igual.
     pool = new pg.Pool({
       connectionString: db.url('app_rw'),
       max: CONCURRENCY,
-      options: '-c pg_trgm.word_similarity_threshold=0.4',
+      options: `-c pg_trgm.word_similarity_threshold=${WORD_SIMILARITY_THRESHOLD}`,
     });
   });
 
@@ -235,45 +288,59 @@ describe(`rendimiento del buscador con ${PRODUCT_COUNT} productos`, () => {
     expect(fixture.sharedOemCount).toBeGreaterThan(0);
   });
 
-  it(`cada clase de consulta y el total quedan con p95 < ${P95_LIMIT_MS} ms`, async () => {
+  it(`la mediana del p95 de ${RUNS} corridas queda bajo ${P95_LIMIT_MS} ms en cada clase y en el total`, async () => {
     const classes = buildClasses(fixture, org);
-    const report: { clase: string; muestras: number; p50: number; p95: number; p99: number }[] = [];
-    const all: number[] = [];
+    const byClass = classes.map(() => ({
+      p50: [] as number[],
+      p95: [] as number[],
+      p99: [] as number[],
+    }));
+    const p95TotalByRun: number[] = [];
 
-    for (const cls of classes) {
-      await measure(pool, cls, WARMUP_PER_CLASS);
-      const latencies = await measure(pool, cls, SAMPLES_PER_CLASS);
-      all.push(...latencies);
-      report.push({
-        clase: cls.name,
-        muestras: latencies.length,
-        p50: Math.round(percentile(latencies, 50)),
-        p95: Math.round(percentile(latencies, 95)),
-        p99: Math.round(percentile(latencies, 99)),
-      });
+    // Cada corrida recorre todas las clases, para que un pico del runner no caiga siempre en la misma.
+    for (let run = 0; run < RUNS; run++) {
+      const all: number[] = [];
+      for (const [i, cls] of classes.entries()) {
+        await measure(pool, cls, WARMUP_PER_CLASS);
+        const latencies = await measure(pool, cls, SAMPLES_PER_CLASS);
+        all.push(...latencies);
+        byClass[i]!.p50.push(percentile(latencies, 50));
+        byClass[i]!.p95.push(percentile(latencies, 95));
+        byClass[i]!.p99.push(percentile(latencies, 99));
+      }
+      p95TotalByRun.push(percentile(all, 95));
     }
-    const p95Total = percentile(all, 95);
+
+    const report = classes.map((cls, i) => ({
+      clase: cls.name,
+      muestras: SAMPLES_PER_CLASS,
+      p50: Math.round(median(byClass[i]!.p50)),
+      'p95 por corrida': byClass[i]!.p95.map((value) => Math.round(value)).join(' / '),
+      p95: Math.round(median(byClass[i]!.p95)),
+      p99: Math.round(median(byClass[i]!.p99)),
+    }));
+    const p95Total = median(p95TotalByRun);
 
     console.table(report);
     console.log(
-      `Productos: ${PRODUCT_COUNT} · concurrencia: ${CONCURRENCY} · p95 total: ${p95Total.toFixed(1)} ms · límite: ${P95_LIMIT_MS} ms`,
+      `Productos: ${PRODUCT_COUNT} · corridas: ${RUNS} · concurrencia: ${CONCURRENCY} · mediana del p95 total: ${p95Total.toFixed(1)} ms · límite: ${P95_LIMIT_MS} ms`,
     );
 
     const summaryFile = process.env['GITHUB_STEP_SUMMARY'];
     if (summaryFile) {
       const lines = report.map(
         (row) =>
-          `| ${row.clase} | ${row.muestras} | ${row.p50} | ${row.p95} | ${P95_LIMIT_MS - row.p95} |`,
+          `| ${row.clase} | ${row.muestras} | ${row.p50} | ${row['p95 por corrida']} | ${row.p95} | ${row.p99} | ${P95_LIMIT_MS - row.p95} |`,
       );
       appendFileSync(
         summaryFile,
         [
           `### Buscador con ${PRODUCT_COUNT} productos (SQL de referencia)`,
           '',
-          `p95 total: **${p95Total.toFixed(1)} ms** · límite: ${P95_LIMIT_MS} ms · concurrencia: ${CONCURRENCY}`,
+          `Mediana del p95 total: **${p95Total.toFixed(1)} ms** · límite: ${P95_LIMIT_MS} ms · ${RUNS} corridas · concurrencia: ${CONCURRENCY}`,
           '',
-          '| Clase | Muestras | p50 (ms) | p95 (ms) | Margen (ms) |',
-          '|---|---|---|---|---|',
+          '| Clase | Muestras por corrida | p50 (ms, mediana) | p95 por corrida (ms) | p95 (ms, mediana) | p99 (ms, mediana) | Margen (ms) |',
+          '|---|---|---|---|---|---|---|',
           ...lines,
           '',
         ].join('\n'),
@@ -296,18 +363,26 @@ describe(`rendimiento del buscador con ${PRODUCT_COUNT} productos`, () => {
     expect(spaced.rows.map((row) => row.id)).toContain(pinned!.productId);
     expect(plain.rows.map((row) => row.id)).toEqual(spaced.rows.map((row) => row.id));
 
-    const typo = await pool.query<{ name: string }>(TEXT_SQL, [org, 'pastiya freno']);
+    const search = ([sql, params]: Statement) => pool.query<{ name: string }>(sql, params);
+
+    const typo = await search(textStatement(org, 'pastiya freno'));
     expect(typo.rows[0]?.name).toMatch(/^Pastilla de freno/);
 
-    const accent = await pool.query<{ name: string }>(TEXT_SQL, [org, 'bujia']);
+    const lowSimilarityTypo = await search(textStatement(org, 'bugia platino'));
+    expect(lowSimilarityTypo.rows[0]?.name).toMatch(/^Bujía/);
+
+    const accent = await search(textStatement(org, 'bujia'));
     expect(accent.rows[0]?.name).toMatch(/^Bujía/);
 
-    const byVehicle = await pool.query<{ id: string }>(VEHICLE_SQL, [
-      org,
-      'filtro de aceite',
-      'corolla',
-      2010,
-    ]);
+    const byVehicle = await search(
+      textStatement(org, 'filtro de aceite', vehicleFilter('corolla', 2010)),
+    );
     expect(byVehicle.rows.length).toBeGreaterThan(0);
+
+    const byVehicleWithTypo = await search(
+      textStatement(org, 'filtro aseite', vehicleFilter('corolla', 2010)),
+    );
+    expect(byVehicleWithTypo.rows.length).toBeGreaterThan(0);
+    expect(byVehicleWithTypo.rows[0]?.name).toMatch(/^Filtro de aceite/);
   });
 });
