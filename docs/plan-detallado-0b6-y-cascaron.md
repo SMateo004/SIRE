@@ -140,5 +140,3 @@ Sin código. Detalla `docs/plan-0b6-y-staging.md` §1 y `docs/plan-cascaron-web.
 0B.6 y el cascarón no dependen entre sí: el cascarón usa rutas de 0B.4 y 0B.5, y `active-branch`, la única que 0B.6 cambia de contrato, no está en su alcance. Pueden avanzar en paralelo si quien revisa puede con los dos.
 
 **Falta decidir:** la librería de QR (W-02). Recomiendo usar una, porque escribir la clave a mano en el mostrador es propenso a errores.
-
-**Corrección a `docs/plan-cascaron-web.md`:** ya no es cierto que `main` tenga el prototipo; lo quitó el #21.

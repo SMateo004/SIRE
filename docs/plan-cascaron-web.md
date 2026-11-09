@@ -1,6 +1,6 @@
 # Plan del cascarón de la web
 
-Sin código. Va sobre `pr/0b-5`: necesita sus rutas de 2FA. Empieza cuando 0B.4 y 0B.5 estén fusionados. Hoy `main` tiene el prototipo (PR #18) en `apps/web`: este cascarón lo reemplaza, y el prototipo sigue en la rama `proto/dueno`.
+Sin código. Va sobre `pr/0b-5`: necesita sus rutas de 2FA. Empieza cuando 0B.4 y 0B.5 estén fusionados. El prototipo está solo en la rama `proto/dueno`.
 
 ## Alcance
 
