@@ -5,7 +5,7 @@ import { ConfigError, loadCliConfig } from '../infra/config/index.js';
 import { CreateUserError, createUser, printCreatedUser } from './create-user-core.js';
 
 const USAGE =
-  'Uso: pnpm create-user -- --username <usuario> --full-name "<nombre>" --role <rol> [--branch <sucursal>] [--org <slug>]';
+  'Uso: pnpm create-user -- --username <usuario> --full-name "<nombre>" --role <rol> [--branch <sucursal>] [--org <slug>] [--confirm]';
 
 let exitCode = 0;
 try {
@@ -18,6 +18,7 @@ try {
       role: { type: 'string' },
       branch: { type: 'string' },
       org: { type: 'string' },
+      confirm: { type: 'boolean', default: false },
     },
     strict: true,
   });
@@ -30,6 +31,7 @@ try {
       role: values.role ?? '',
       ...(values.branch !== undefined && { branch: values.branch }),
       ...(values.org !== undefined && { organization: values.org }),
+      confirm: values.confirm,
     });
     printCreatedUser(values.username ?? '', result);
   } finally {

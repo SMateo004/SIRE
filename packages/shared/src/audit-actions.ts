@@ -25,6 +25,7 @@ export const AUDIT_ACTIONS = {
   'station.registered': 'security',
   'station.revoked': 'security',
   'user.bootstrap_admin': 'security',
+  'user.admin_created': 'security',
   'user.created': 'domain',
   'user.updated': 'domain',
   'user.deactivated': 'domain',

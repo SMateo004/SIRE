@@ -21,6 +21,8 @@ export const createUserInput = z.strictObject({
   role: z.string().trim().min(1).max(120),
   branch: z.string().trim().min(1).max(32).optional(),
   organization: z.string().trim().toLowerCase().optional(),
+  // Obligatorio para dar el rol ADMIN.
+  confirm: z.boolean().default(false),
 });
 export type CreateUserInput = z.input<typeof createUserInput>;
 
@@ -88,10 +90,16 @@ export async function createUser(
           sql`(lower(${role.name}) = lower(${input.role}) or ${role.systemKey} = ${input.role})`,
         ),
       )
+      // Primero la clave del sistema: si otro rol se llama igual, se exige la confirmación.
+      .orderBy(sql`${role.systemKey} = ${input.role} desc nulls last`)
       .limit(1);
     if (!target) throw new CreateUserError(`El rol "${input.role}" no existe.`);
-    if (target.systemKey === ADMIN_ROLE_KEY) {
-      throw new CreateUserError('Este comando todavía no crea administradores.');
+    // Por system_key, no por nombre: renombrar el rol no esquiva la confirmación.
+    const isAdmin = target.systemKey === ADMIN_ROLE_KEY;
+    if (isAdmin && !input.confirm) {
+      throw new CreateUserError(
+        'Dar el rol de administrador exige --confirm. No se escribió nada.',
+      );
     }
 
     let branchId: string | null = null;
@@ -171,6 +179,19 @@ export async function createUser(
       },
       context,
     );
+    if (isAdmin) {
+      await recordAuditEvent(
+        tx,
+        {
+          action: 'user.admin_created',
+          entityType: 'app_user',
+          entityId: userId,
+          after: { username: input.username, status: 'PENDING_PASSWORD_CHANGE' },
+          reason: 'Administrador adicional (create-user --confirm)',
+        },
+        context,
+      );
+    }
 
     return { userId, temporaryPassword, expiresAt: user!.passwordExpiresAt! };
   });

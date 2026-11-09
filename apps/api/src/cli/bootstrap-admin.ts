@@ -96,7 +96,7 @@ export async function bootstrapAdmin(
       .limit(1);
     if (existingAdmin.length > 0) {
       throw new BootstrapAdminError(
-        'Ya existe un administrador activo. Los siguientes se crean desde la aplicación.',
+        'Ya existe un administrador activo. Los siguientes se crean con create-user --role ADMIN --confirm.',
       );
     }
 
