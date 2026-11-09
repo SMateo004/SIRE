@@ -40,6 +40,7 @@ Formato de cada riesgo: amenaza, impacto, controles actuales (con su test), ries
 - **Controles actuales:** el retraso de ADR-023 frena adivinar la contraseña. `create-admin` deja la cuenta en `PENDING_PASSWORD_CHANGE` con una contraseña temporal de unos 120 bits, que se muestra una sola vez.
 - **Riesgo residual:** medio, mientras haya admins sin 2FA.
 - **Qué falta:** decidirlo en el plan de 0B.5. Una opción es que el enrolamiento solo sea posible en la misma sesión que cambió la contraseña temporal, o que exija la contraseña temporal original.
+- **Actualización (2026-11-09, ADR-031, PR en borrador, sin fusionar):** el dueño aprobó la opción C. Un ADMIN sin 2FA solo enrola desde la sesión que cambió su contraseña temporal, así que conocer la contraseña actual ya no alcanza. Riesgo residual al fusionarse: quien obtenga la contraseña temporal antes que su dueño. La alternativa con código de activación está en `docs/runbooks/codigo-activacion-2fa.md`, sin implementar.
 
 ## R-03. Saturación del login (denegación de servicio por cómputo)
 
