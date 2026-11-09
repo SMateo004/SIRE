@@ -118,6 +118,12 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
        where user_id = $1 and revoked_at is null`,
       [userId, seconds],
     );
+  const agePasswordProof = (userId: string, seconds: number) =>
+    q(
+      `update auth_session set password_verified_at = now() - make_interval(secs => $2)
+       where user_id = $1 and revoked_at is null`,
+      [userId, seconds],
+    );
   const activeSessions = async (userId: string) =>
     Number(
       (
@@ -1228,6 +1234,20 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
   it('34. ADMIN sin enrolar: el acierto de la contraseña es parcial', async () => {
     const admin = await createUser(adminRoleId);
     await expectPartialLogin(admin, 'mfa_enroll');
+  });
+
+  describe('paso reciente para enrolar (ADR-030)', () => {
+    it('35. una sesión full robada no activa el 2FA sin contraseña ni 2FA vigente', async () => {
+      const victim = await createUser();
+      const { accessToken, scope } = await login(victim.username);
+      expect(scope).toBe('full');
+      // La sesión sigue válida, pero nadie probó la contraseña hace más de 5 minutos.
+      await agePasswordProof(victim.id, 301);
+      const res = await post('/api/v1/auth/mfa/enroll', accessToken);
+      expect(res.statusCode).toBe(403);
+      expect(res.json()).toMatchObject({ error: { code: 'REAUTH_REQUIRED' } });
+      expect(await q('select 1 from user_mfa where user_id = $1', [victim.id])).toEqual([]);
+    });
   });
 
   it('16. ni el secreto, ni los TOTP, ni los códigos aparecen en el log ni en la auditoría', async () => {
