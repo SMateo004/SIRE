@@ -64,6 +64,13 @@
       "when": 1794080345986,
       "tag": "0008_mfa_attempt",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1794192221914,
+      "tag": "0009_auth_session_password_verified_at",
+      "breakpoints": true
     }
   ]
 }
