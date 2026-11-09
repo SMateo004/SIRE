@@ -116,12 +116,8 @@
           "name": "app_user_organization_id_organization_id_fk",
           "tableFrom": "app_user",
           "tableTo": "organization",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -246,12 +242,8 @@
           "name": "auth_session_user_id_app_user_id_fk",
           "tableFrom": "auth_session",
           "tableTo": "app_user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -259,12 +251,8 @@
           "name": "auth_session_active_branch_id_branch_id_fk",
           "tableFrom": "auth_session",
           "tableTo": "branch",
-          "columnsFrom": [
-            "active_branch_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["active_branch_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -272,12 +260,8 @@
           "name": "auth_session_workstation_id_workstation_id_fk",
           "tableFrom": "auth_session",
           "tableTo": "workstation",
-          "columnsFrom": [
-            "workstation_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workstation_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -392,12 +376,8 @@
           "name": "login_attempt_organization_id_organization_id_fk",
           "tableFrom": "login_attempt",
           "tableTo": "organization",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -405,12 +385,8 @@
           "name": "login_attempt_user_id_app_user_id_fk",
           "tableFrom": "login_attempt",
           "tableTo": "app_user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -531,12 +507,8 @@
           "name": "mfa_attempt_organization_id_organization_id_fk",
           "tableFrom": "mfa_attempt",
           "tableTo": "organization",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -544,12 +516,8 @@
           "name": "mfa_attempt_user_id_app_user_id_fk",
           "tableFrom": "mfa_attempt",
           "tableTo": "app_user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -557,12 +525,8 @@
           "name": "mfa_attempt_session_id_auth_session_id_fk",
           "tableFrom": "mfa_attempt",
           "tableTo": "auth_session",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["session_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -691,12 +655,8 @@
           "name": "refresh_token_session_id_auth_session_id_fk",
           "tableFrom": "refresh_token",
           "tableTo": "auth_session",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["session_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -813,12 +773,8 @@
           "name": "role_organization_id_organization_id_fk",
           "tableFrom": "role",
           "tableTo": "organization",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -861,12 +817,8 @@
           "name": "role_permission_role_id_role_id_fk",
           "tableFrom": "role_permission",
           "tableTo": "role",
-          "columnsFrom": [
-            "role_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["role_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -874,12 +826,8 @@
           "name": "role_permission_permission_key_permission_key_fk",
           "tableFrom": "role_permission",
           "tableTo": "permission",
-          "columnsFrom": [
-            "permission_key"
-          ],
-          "columnsTo": [
-            "key"
-          ],
+          "columnsFrom": ["permission_key"],
+          "columnsTo": ["key"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -887,10 +835,7 @@
       "compositePrimaryKeys": {
         "role_permission_role_id_permission_key_pk": {
           "name": "role_permission_role_id_permission_key_pk",
-          "columns": [
-            "role_id",
-            "permission_key"
-          ]
+          "columns": ["role_id", "permission_key"]
         }
       },
       "uniqueConstraints": {},
@@ -953,12 +898,8 @@
           "name": "user_mfa_user_id_app_user_id_fk",
           "tableFrom": "user_mfa",
           "tableTo": "app_user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -966,12 +907,8 @@
           "name": "user_mfa_enroll_session_id_auth_session_id_fk",
           "tableFrom": "user_mfa",
           "tableTo": "auth_session",
-          "columnsFrom": [
-            "enroll_session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["enroll_session_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1068,12 +1005,8 @@
           "name": "user_mfa_recovery_code_user_id_app_user_id_fk",
           "tableFrom": "user_mfa_recovery_code",
           "tableTo": "app_user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1134,12 +1067,8 @@
           "name": "user_pin_user_id_app_user_id_fk",
           "tableFrom": "user_pin",
           "tableTo": "app_user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1224,12 +1153,8 @@
           "name": "user_role_assignment_user_id_app_user_id_fk",
           "tableFrom": "user_role_assignment",
           "tableTo": "app_user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1237,12 +1162,8 @@
           "name": "user_role_assignment_role_id_role_id_fk",
           "tableFrom": "user_role_assignment",
           "tableTo": "role",
-          "columnsFrom": [
-            "role_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["role_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1250,12 +1171,8 @@
           "name": "user_role_assignment_branch_id_branch_id_fk",
           "tableFrom": "user_role_assignment",
           "tableTo": "branch",
-          "columnsFrom": [
-            "branch_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["branch_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1265,11 +1182,7 @@
         "user_role_assignment_uq": {
           "name": "user_role_assignment_uq",
           "nullsNotDistinct": true,
-          "columns": [
-            "user_id",
-            "role_id",
-            "branch_id"
-          ]
+          "columns": ["user_id", "role_id", "branch_id"]
         }
       },
       "policies": {},
@@ -1401,12 +1314,8 @@
           "name": "workstation_organization_id_organization_id_fk",
           "tableFrom": "workstation",
           "tableTo": "organization",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1414,12 +1323,8 @@
           "name": "workstation_branch_id_branch_id_fk",
           "tableFrom": "workstation",
           "tableTo": "branch",
-          "columnsFrom": [
-            "branch_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["branch_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1427,12 +1332,8 @@
           "name": "workstation_registered_by_app_user_id_fk",
           "tableFrom": "workstation",
           "tableTo": "app_user",
-          "columnsFrom": [
-            "registered_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["registered_by"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1489,12 +1390,8 @@
           "name": "workstation_user_workstation_id_workstation_id_fk",
           "tableFrom": "workstation_user",
           "tableTo": "workstation",
-          "columnsFrom": [
-            "workstation_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workstation_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -1502,12 +1399,8 @@
           "name": "workstation_user_user_id_app_user_id_fk",
           "tableFrom": "workstation_user",
           "tableTo": "app_user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1515,10 +1408,7 @@
       "compositePrimaryKeys": {
         "workstation_user_workstation_id_user_id_pk": {
           "name": "workstation_user_workstation_id_user_id_pk",
-          "columns": [
-            "workstation_id",
-            "user_id"
-          ]
+          "columns": ["workstation_id", "user_id"]
         }
       },
       "uniqueConstraints": {},
@@ -1700,12 +1590,8 @@
           "name": "audit_event_organization_id_organization_id_fk",
           "tableFrom": "audit_event",
           "tableTo": "organization",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1713,12 +1599,8 @@
           "name": "audit_event_branch_id_branch_id_fk",
           "tableFrom": "audit_event",
           "tableTo": "branch",
-          "columnsFrom": [
-            "branch_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["branch_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1726,12 +1608,8 @@
           "name": "audit_event_actor_user_id_app_user_id_fk",
           "tableFrom": "audit_event",
           "tableTo": "app_user",
-          "columnsFrom": [
-            "actor_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["actor_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1739,12 +1617,8 @@
           "name": "audit_event_approver_user_id_app_user_id_fk",
           "tableFrom": "audit_event",
           "tableTo": "app_user",
-          "columnsFrom": [
-            "approver_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["approver_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1845,12 +1719,8 @@
           "name": "idempotency_key_organization_id_organization_id_fk",
           "tableFrom": "idempotency_key",
           "tableTo": "organization",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1858,12 +1728,8 @@
           "name": "idempotency_key_user_id_app_user_id_fk",
           "tableFrom": "idempotency_key",
           "tableTo": "app_user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1871,11 +1737,7 @@
       "compositePrimaryKeys": {
         "idempotency_key_organization_id_user_id_key_pk": {
           "name": "idempotency_key_organization_id_user_id_key_pk",
-          "columns": [
-            "organization_id",
-            "user_id",
-            "key"
-          ]
+          "columns": ["organization_id", "user_id", "key"]
         }
       },
       "uniqueConstraints": {},
@@ -1987,12 +1849,8 @@
           "name": "notification_organization_id_organization_id_fk",
           "tableFrom": "notification",
           "tableTo": "organization",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -2000,12 +1858,8 @@
           "name": "notification_recipient_user_id_app_user_id_fk",
           "tableFrom": "notification",
           "tableTo": "app_user",
-          "columnsFrom": [
-            "recipient_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["recipient_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -2013,12 +1867,8 @@
           "name": "notification_branch_id_branch_id_fk",
           "tableFrom": "notification",
           "tableTo": "branch",
-          "columnsFrom": [
-            "branch_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["branch_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2131,12 +1981,8 @@
           "name": "branch_organization_id_organization_id_fk",
           "tableFrom": "branch",
           "tableTo": "organization",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2250,12 +2096,8 @@
           "name": "organization_setting_organization_id_organization_id_fk",
           "tableFrom": "organization_setting",
           "tableTo": "organization",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2263,10 +2105,7 @@
       "compositePrimaryKeys": {
         "organization_setting_organization_id_key_pk": {
           "name": "organization_setting_organization_id_key_pk",
-          "columns": [
-            "organization_id",
-            "key"
-          ]
+          "columns": ["organization_id", "key"]
         }
       },
       "uniqueConstraints": {},
@@ -2279,35 +2118,22 @@
     "public.access_scope": {
       "name": "access_scope",
       "schema": "public",
-      "values": [
-        "ORGANIZATION",
-        "BRANCH"
-      ]
+      "values": ["ORGANIZATION", "BRANCH"]
     },
     "public.user_status": {
       "name": "user_status",
       "schema": "public",
-      "values": [
-        "PENDING_PASSWORD_CHANGE",
-        "ACTIVE",
-        "DISABLED"
-      ]
+      "values": ["PENDING_PASSWORD_CHANGE", "ACTIVE", "DISABLED"]
     },
     "public.audit_category": {
       "name": "audit_category",
       "schema": "public",
-      "values": [
-        "domain",
-        "security"
-      ]
+      "values": ["domain", "security"]
     },
     "public.idempotency_status": {
       "name": "idempotency_status",
       "schema": "public",
-      "values": [
-        "IN_PROGRESS",
-        "COMPLETED"
-      ]
+      "values": ["IN_PROGRESS", "COMPLETED"]
     }
   },
   "schemas": {},
