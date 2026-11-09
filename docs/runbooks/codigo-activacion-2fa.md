@@ -50,7 +50,36 @@ Un código de un solo uso, emitido por consola en el servidor, que un ADMIN sin 
 | La persona dice que nunca recibió el código y aparece usado | Tratarlo como cuenta comprometida: reset de contraseña y del 2FA, y revisar los eventos (§5 del runbook de ADMIN bloqueado) |
 | El código se envió por un canal en claro | Invalidarlo emitiendo otro y entregarlo por un canal correcto |
 
-## 6. Qué no hacer
+## 6. ADMIN único que perdió el 2FA: qué se hace hoy, con la opción C
+
+Esta sección **sí describe el comportamiento vigente**; no depende del comando de la opción D. Sin un segundo ADMIN no hay camino por la API: la recuperación se hace **en el servidor**, por SSH y con el `.env` de ese entorno (`docs/runbooks/admin-bloqueado.md` §4). Si nadie tiene ese acceso, no hay forma de recuperar la cuenta desde el sistema, y por eso conviene tener dos ADMIN desde el primer día. Crear el segundo con `create-user --role ADMIN --confirm` depende de 0B.6.
+
+**Primero, descartar el reset:** si le queda un solo código de recuperación, entra con él. Un TOTP en espera no bloquea esos códigos. El reset es para quien perdió el teléfono **y** los códigos.
+
+**El reset del 2FA exige también un reset de contraseña.** Con `reset-mfa` solo, el ADMIN entra con su contraseña, pero al enrolar recibe 403 `ENROLL_SESSION_REQUIRED`: un ADMIN sin 2FA solo enrola desde la sesión que cambió su contraseña temporal (ADR-031).
+
+| # | Quién | Paso | Debe quedar registrado |
+|---|---|---|---|
+| 1 | Operador | Verifica a la persona por otro canal (§2 del runbook de ADMIN bloqueado) y anota quién verificó, cómo y a qué hora | En el cuaderno de soporte |
+| 2 | Operador | `pnpm reset-password -- --username <usuario>`. La temporal se imprime una sola vez | `auth.password_reset`, `request_id = cli:reset-password` |
+| 3 | Operador | `pnpm reset-mfa -- --username <usuario>` | `mfa.reset`, `request_id = cli:reset-mfa` |
+| 4 | Operador | Entrega la temporal **en persona o por un canal cifrado**, distinto del canal del pedido, nunca por chat en claro. Vence a las 72 h | — |
+| 5 | ADMIN | Entra con la temporal y la cambia | `auth.password_changed` |
+| 6 | ADMIN | **En esa misma sesión**, escanea el QR, confirma con un TOTP y guarda los 10 códigos de recuperación fuera del teléfono | `mfa.enrolled` |
+| 7 | Operador | Comprueba que los eventos ocurrieron en ese orden y revisa los eventos de la cuenta (§5 del runbook de ADMIN bloqueado) | — |
+
+Con varias organizaciones, agrega `--org <slug>` a cada comando.
+
+Los pasos 2 y 3 van antes de que el ADMIN entre, porque cada reset revoca todas las sesiones de la cuenta. Un reset hecho después del paso 5 le cierra la sesión desde la que debía enrolar.
+
+| Situación | Qué hacer |
+|---|---|
+| La sesión del paso 5 se cerró o venció antes de enrolar | Repetir el paso 1 y luego solo `reset-password`. El 2FA ya está reseteado, y `reset-mfa` falla si el usuario no tiene 2FA |
+| Ya se corrió `reset-mfa` solo y el enrolamiento da 403 | Lo mismo: repetir el paso 1 y correr `reset-password` |
+| La temporal venció sin usarse | Repetir el paso 1 y correr `reset-password` |
+| La persona no reconoce los fallos o el pedido | Tratar la cuenta como comprometida. Los dos resets siguen siendo el procedimiento, y conviene revisar los eventos antes de entregar la temporal |
+
+## 7. Qué no hacer
 
 - Emitir un código sin la verificación por otro canal, aunque el pedido venga "del dueño".
 - Crear o marcar el código a mano en la base.
