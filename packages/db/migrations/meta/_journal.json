@@ -43,6 +43,13 @@
       "when": 1793796330154,
       "tag": "0005_drop_app_user_locked_until",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1794021365047,
+      "tag": "0006_password_expires_at",
+      "breakpoints": true
     }
   ]
 }

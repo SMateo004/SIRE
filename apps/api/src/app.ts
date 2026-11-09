@@ -1,6 +1,7 @@
 import fastifyCookie from '@fastify/cookie';
 import fastifyRateLimit from '@fastify/rate-limit';
 import { NestFactory } from '@nestjs/core';
+import { Transform } from 'node:stream';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import type { Logger } from 'pino';
 import { AppModule } from './app.module.js';
@@ -15,6 +16,13 @@ import {
 } from './infra/http/index.js';
 import { createLogger, PinoNestLogger } from './infra/logging/index.js';
 import { GLOBAL_PREFIX, UNPREFIXED_ROUTES } from './infra/openapi/index.js';
+
+// Rutas que manejan contraseñas o tokens (ADR-024).
+const CREDENTIAL_BODY_LIMIT = 8 * 1024;
+function isCredentialRoute(url: string): boolean {
+  const path = url.split('?')[0] ?? '';
+  return path.startsWith(`/${GLOBAL_PREFIX}/auth/`) || /\/password-reset$/.test(path);
+}
 
 export function createAdapter(
   logger: Logger,
@@ -52,6 +60,41 @@ export async function configureApp(
   const fastify = app.getHttpAdapter().getInstance();
   fastify.addHook('onRequest', async (request, reply) => {
     void reply.header(REQUEST_ID_HEADER, request.id);
+  });
+  // ADR-024 §2 y §8: las rutas que manejan credenciales tienen un cuerpo máximo de 8 KB (antes de
+  // parsear) y sus respuestas nunca se guardan en caché.
+  fastify.addHook('onRequest', (request, _reply, done) => {
+    const length = Number(request.headers['content-length'] ?? 0);
+    if (isCredentialRoute(request.url) && length > CREDENTIAL_BODY_LIMIT) {
+      done(Object.assign(new Error('cuerpo demasiado grande'), { statusCode: 413 }));
+      return;
+    }
+    done();
+  });
+  fastify.addHook('preParsing', (request, _reply, payload, done) => {
+    if (!isCredentialRoute(request.url)) {
+      done(null, payload);
+      return;
+    }
+    // Sin Content-Length (envío por partes), se cuenta mientras llega.
+    let received = 0;
+    const limited = payload.pipe(
+      new Transform({
+        transform(chunk: Buffer, _encoding, done) {
+          received += chunk.length;
+          if (received > CREDENTIAL_BODY_LIMIT) {
+            done(Object.assign(new Error('cuerpo demasiado grande'), { statusCode: 413 }));
+            return;
+          }
+          done(null, chunk);
+        },
+      }),
+    );
+    done(null, limited);
+  });
+  fastify.addHook('onSend', (request, reply, payload, done) => {
+    if (isCredentialRoute(request.url)) void reply.header('cache-control', 'no-store');
+    done(null, payload);
   });
   // Contexto de la petición para la auditoría (ADR-021 §3). Con callback, no async: el resto del
   // manejo corre dentro de run() y hereda el contexto.

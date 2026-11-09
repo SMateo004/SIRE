@@ -9,6 +9,8 @@ import { Writable } from 'node:stream';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { configureApp, createAdapter } from '../../app.js';
 import { AppModule } from '../../app.module.js';
+import { FrozenAttemptClock } from '../../testing/frozen-clock.js';
+import { AttemptClock } from './internal/credential-attempts.js';
 import { unlockUser } from '../../cli/unlock-user-core.js';
 import { DEV_SEED, seedDev } from '../../cli/seed-dev.js';
 import { ARGON2_PARAMS, PasswordHasher } from '../../infra/crypto/index.js';
@@ -21,6 +23,8 @@ import { REFRESH_COOKIE } from './index.js';
 
 // Contraseña de las cuentas de prueba: se genera en cada corrida, no queda escrita en el repo.
 const PASSWORD = `prueba-${randomBytes(12).toString('base64url')}`;
+// Contraseña incorrecta de los intentos fallidos: también se genera en cada corrida.
+const WRONG = `incorrecta-${randomBytes(9).toString('base64url')}`;
 const ORIGIN = 'http://localhost:8080';
 // Única dirección de proxy de confianza (TRUST_PROXY): solo su X-Forwarded-For cuenta.
 const PROXY_IP = '10.99.0.1';
@@ -89,6 +93,22 @@ describe('autenticación (ADR-005)', () => {
        where lower(username_attempted) = lower($1)`,
       [username, seconds],
     );
+  // Detiene el reloj de ADR-023 en el instante actual de la base. Al soltarlo, corre hacia atrás los
+  // intentos de las cuentas del test, así ninguno queda con una hora futura para el reloj real.
+  const clock = new FrozenAttemptClock();
+  async function withFrozenClock(
+    usernames: string[],
+    body: (frozenAt: Date) => Promise<void>,
+  ): Promise<void> {
+    const [row] = await q<{ now: Date }>('select now() as now');
+    clock.freeze(row!.now);
+    try {
+      await body(row!.now);
+    } finally {
+      clock.release();
+      for (const username of usernames) await ageAttempts(username, 65);
+    }
+  }
   type Reply = Awaited<ReturnType<typeof login>>;
   const expectThrottled = (res: Reply, retryAfter: number) => {
     expect(res.statusCode).toBe(429);
@@ -125,7 +145,10 @@ describe('autenticación (ADR-005)', () => {
     const logger = createLogger(config, stream);
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule.forRoot(config, logger)],
-    }).compile();
+    })
+      .overrideProvider(AttemptClock)
+      .useValue(clock)
+      .compile();
     app = await configureApp(
       moduleRef.createNestApplication<NestFastifyApplication>(createAdapter(logger, config), {
         logger: new PinoNestLogger(logger),
@@ -167,7 +190,8 @@ describe('autenticación (ADR-005)', () => {
     it('un ADMIN sin 2FA solo obtiene el alcance mfa_enroll y no pasa de ahí', async () => {
       const { res, token } = await loginOk('admin');
       expect(res.json()).toMatchObject({ scope: 'mfa_enroll' });
-      expect((await get('/api/v1/auth/me', token)).statusCode).toBe(200);
+      // ADR-024 §1: /auth/me es solo de full.
+      expect((await get('/api/v1/auth/me', token)).statusCode).toBe(403);
       expect((await get('/api/v1/auth/sessions', token)).statusCode).toBe(403);
     });
 
@@ -198,7 +222,7 @@ describe('autenticación (ADR-005)', () => {
 
       const cases = [
         { username: 'no-existe', password: PASSWORD },
-        { username: wrong.username, password: 'otra-clave' },
+        { username: wrong.username, password: WRONG },
         { username: disabled.username, password: PASSWORD },
       ];
       const bodies = [];
@@ -217,7 +241,7 @@ describe('autenticación (ADR-005)', () => {
       const N = 15;
       const timed = async (username: string) => {
         const t0 = performance.now();
-        const res = await login({ username, password: 'clave-incorrecta' }, nextIp());
+        const res = await login({ username, password: WRONG }, nextIp());
         expect(res.statusCode).toBe(401);
         return performance.now() - t0;
       };
@@ -243,10 +267,10 @@ describe('autenticación (ADR-005)', () => {
       const hasher = app.get(PasswordHasher, { strict: false });
       const verify = vi.spyOn(hasher, 'verify');
       try {
-        await login({ username: 'no-existe-relleno', password: 'cualquiera' }, nextIp());
+        await login({ username: 'no-existe-relleno', password: WRONG }, nextIp());
         expect(verify).toHaveBeenCalledTimes(1);
         const [usedHash, usedPassword] = verify.mock.calls[0]!;
-        expect(usedPassword).toBe('cualquiera');
+        expect(usedPassword).toBe(WRONG);
         const { memoryCost, timeCost, parallelism } = ARGON2_PARAMS;
         expect(
           String(usedHash).startsWith(
@@ -266,105 +290,119 @@ describe('autenticación (ADR-005)', () => {
     it('por par cuenta + IP: desde el 3.er fallo, el siguiente intento antes de tiempo da 429', async () => {
       const user = await createSeller();
       const ip = nextIp();
-      for (let i = 0; i < 3; i++) {
-        expect((await login({ username: user.username, password: 'mala' }, ip)).statusCode).toBe(
+      await withFrozenClock([user.username], async () => {
+        for (let i = 0; i < 3; i++) {
+          expect((await login({ username: user.username, password: WRONG }, ip)).statusCode).toBe(
+            401,
+          );
+        }
+        // Sin dormir: responde al instante, sin verificar la contraseña.
+        expectThrottled(await login({ username: user.username, password: PASSWORD }, ip), 1);
+        // Desde otra IP la cuenta todavía no llegó a su umbral (5): entra a verificar.
+        expect(
+          (await login({ username: user.username, password: WRONG }, nextIp())).statusCode,
+        ).toBe(401);
+        // Pasado el segundo, el par vuelve a aceptar un intento; el siguiente espera 2 s.
+        clock.advance(1000);
+        expect((await login({ username: user.username, password: WRONG }, ip)).statusCode).toBe(
           401,
         );
-      }
-      // Sin dormir: responde al instante, sin verificar la contraseña.
-      expectThrottled(await login({ username: user.username, password: PASSWORD }, ip), 1);
-      // Desde otra IP la cuenta todavía no llegó a su umbral (5): entra a verificar.
-      expect(
-        (await login({ username: user.username, password: 'mala' }, nextIp())).statusCode,
-      ).toBe(401);
-      // Pasado el segundo, el par vuelve a aceptar un intento; el siguiente espera 2 s.
-      await ageAttempts(user.username, 1.1);
-      expect((await login({ username: user.username, password: 'mala' }, ip)).statusCode).toBe(401);
-      expectThrottled(await login({ username: user.username, password: 'mala' }, ip), 2);
+        expectThrottled(await login({ username: user.username, password: WRONG }, ip), 2);
+      });
     });
 
     it('por cuenta, desde cualquier IP: desde el 5.º fallo, con tope de 60 s', async () => {
       const user = await createSeller();
-      for (let i = 0; i < 5; i++) {
+      await withFrozenClock([user.username], async (frozenAt) => {
+        for (let i = 0; i < 5; i++) {
+          expect(
+            (await login({ username: user.username, password: WRONG }, nextIp())).statusCode,
+          ).toBe(401);
+        }
+        expectThrottled(await login({ username: user.username, password: WRONG }, nextIp()), 1);
+        // Con muchos fallos en la ventana, el retraso llega al tope y no lo pasa.
+        await q(
+          `insert into login_attempt (organization_id, username_attempted, ip, success, reason, occurred_at)
+           select $1, $2, ('10.77.0.' || g)::inet, false, 'BAD_CREDENTIALS', $3 from generate_series(1, 15) g`,
+          [DEV_SEED.organization.id, user.username, frozenAt],
+        );
+        expectThrottled(await login({ username: user.username, password: PASSWORD }, nextIp()), 60);
+        // Nunca bloquea: pasado el minuto, la contraseña correcta entra.
+        clock.advance(60_000);
         expect(
-          (await login({ username: user.username, password: 'mala' }, nextIp())).statusCode,
-        ).toBe(401);
-      }
-      expectThrottled(await login({ username: user.username, password: 'mala' }, nextIp()), 1);
-      // Con muchos fallos en la ventana, el retraso llega al tope y no lo pasa.
-      await q(
-        `insert into login_attempt (organization_id, username_attempted, ip, success, reason)
-         select $1, $2, ('10.77.0.' || g)::inet, false, 'BAD_CREDENTIALS' from generate_series(1, 15) g`,
-        [DEV_SEED.organization.id, user.username],
-      );
-      expectThrottled(await login({ username: user.username, password: PASSWORD }, nextIp()), 60);
-      // Nunca bloquea: pasado el minuto, la contraseña correcta entra.
-      await ageAttempts(user.username, 61);
-      expect(
-        (await login({ username: user.username, password: PASSWORD }, nextIp())).statusCode,
-      ).toBe(200);
+          (await login({ username: user.username, password: PASSWORD }, nextIp())).statusCode,
+        ).toBe(200);
+      });
     });
 
     it('un intento rechazado antes de tiempo no alarga la espera ni cuenta como fallo', async () => {
       const user = await createSeller();
-      for (let i = 0; i < 5; i++)
-        await login({ username: user.username, password: 'mala' }, nextIp());
-      for (let i = 0; i < 10; i++) {
-        expectThrottled(await login({ username: user.username, password: 'mala' }, nextIp()), 1);
-      }
-      const [row] = await q<{ failed_login_count: number }>(
-        'select failed_login_count from app_user where id = $1',
-        [user.id],
-      );
-      expect(row!.failed_login_count).toBe(5);
-      await ageAttempts(user.username, 1.1);
-      expect(
-        (await login({ username: user.username, password: PASSWORD }, nextIp())).statusCode,
-      ).toBe(200);
+      await withFrozenClock([user.username], async () => {
+        for (let i = 0; i < 5; i++)
+          await login({ username: user.username, password: WRONG }, nextIp());
+        // Con el reloj detenido, la espera es exactamente 1 s en cada uno de los 10 rechazos.
+        for (let i = 0; i < 10; i++) {
+          expectThrottled(await login({ username: user.username, password: WRONG }, nextIp()), 1);
+        }
+        const [row] = await q<{ failed_login_count: number }>(
+          'select failed_login_count from app_user where id = $1',
+          [user.id],
+        );
+        expect(row!.failed_login_count).toBe(5);
+        // A los 999 ms todavía espera; a los 1000 ms, entra.
+        clock.advance(999);
+        expectThrottled(await login({ username: user.username, password: PASSWORD }, nextIp()), 1);
+        clock.advance(1);
+        expect(
+          (await login({ username: user.username, password: PASSWORD }, nextIp())).statusCode,
+        ).toBe(200);
+      });
     });
 
     it('una cuenta inexistente recibe la misma espera: el 429 no revela si existe', async () => {
       const ghost = 'nadie-existe-aqui';
       for (let i = 0; i < 5; i++) {
-        expect((await login({ username: ghost, password: 'x' }, nextIp())).statusCode).toBe(401);
+        expect((await login({ username: ghost, password: WRONG }, nextIp())).statusCode).toBe(401);
       }
-      expectThrottled(await login({ username: ghost, password: 'x' }, nextIp()), 1);
+      expectThrottled(await login({ username: ghost, password: WRONG }, nextIp()), 1);
     });
 
     it('ADMIN: 20 intentos en paralelo desde 20 IP; solo pasan los del umbral, el resto 429 sin verificar', async () => {
       const hasher = app.get(PasswordHasher, { strict: false });
-      const verify = vi.spyOn(hasher, 'verify');
-      try {
-        const results = await Promise.all(
-          Array.from({ length: 20 }, () =>
-            login({ username: 'admin', password: 'mala' }, nextIp()),
-          ),
+      await withFrozenClock(['admin'], async () => {
+        const verify = vi.spyOn(hasher, 'verify');
+        try {
+          const results = await Promise.all(
+            Array.from({ length: 20 }, () =>
+              login({ username: 'admin', password: WRONG }, nextIp()),
+            ),
+          );
+          const codes = results.map((r) => r.statusCode);
+          // El bloqueo por cuenta serializa la reserva del turno: exactamente 5 se verifican.
+          expect(codes.filter((c) => c === 401)).toHaveLength(5);
+          expect(codes.filter((c) => c === 429)).toHaveLength(15);
+          expect(verify).toHaveBeenCalledTimes(5);
+        } finally {
+          verify.mockRestore();
+        }
+        const [admin] = await q<{ failed_login_count: number }>(
+          "select failed_login_count from app_user where username = 'admin'",
         );
-        const codes = results.map((r) => r.statusCode);
-        // El bloqueo por cuenta serializa la reserva del turno: exactamente 5 se verifican.
-        expect(codes.filter((c) => c === 401)).toHaveLength(5);
-        expect(codes.filter((c) => c === 429)).toHaveLength(15);
-        expect(verify).toHaveBeenCalledTimes(5);
-      } finally {
-        verify.mockRestore();
-      }
-      const [admin] = await q<{ failed_login_count: number }>(
-        "select failed_login_count from app_user where username = 'admin'",
-      );
-      // Sin bloqueo duro, tampoco para ADMIN: solo espera.
-      expect(admin).toEqual({ failed_login_count: 5 });
-      expectThrottled(await login({ username: 'admin', password: PASSWORD }, nextIp()), 1);
-      await ageAttempts('admin', 1.1);
-      expect((await login({ username: 'admin', password: PASSWORD }, nextIp())).statusCode).toBe(
-        200,
-      );
+        // Sin bloqueo duro, tampoco para ADMIN: solo espera. Con 5 fallos, 1 s exacto.
+        expect(admin).toEqual({ failed_login_count: 5 });
+        expectThrottled(await login({ username: 'admin', password: PASSWORD }, nextIp()), 1);
+        clock.advance(1000);
+        expect((await login({ username: 'admin', password: PASSWORD }, nextIp())).statusCode).toBe(
+          200,
+        );
+      });
     });
 
     it('cada 10 fallos de una cuenta, ADMIN o no, deja auth.suspicious_attempts, aunque el ataque sea lento', async () => {
       const user = await createSeller();
       for (let i = 0; i < 10; i++) {
         expect(
-          (await login({ username: user.username, password: 'mala' }, nextIp())).statusCode,
+          (await login({ username: user.username, password: WRONG }, nextIp())).statusCode,
         ).toBe(401);
         // Ataque lento: cada fallo queda fuera de la ventana de 15 min antes del siguiente. El
         // contador de la alerta no tiene ventana: solo vuelve a cero con un acierto.
@@ -377,7 +415,7 @@ describe('autenticación (ADR-005)', () => {
     it('unlock-user reinicia el contador: el siguiente intento no espera', async () => {
       const user = await createSeller();
       for (let i = 0; i < 5; i++)
-        await login({ username: user.username, password: 'mala' }, nextIp());
+        await login({ username: user.username, password: WRONG }, nextIp());
       expectThrottled(await login({ username: user.username, password: PASSWORD }, nextIp()), 1);
       await expect(unlockUser(conn.db, { username: user.username })).resolves.toMatchObject({
         previousFailures: 5,
@@ -399,10 +437,7 @@ describe('autenticación (ADR-005)', () => {
       );
       try {
         for (let i = 0; i < 5; i++) {
-          await login(
-            { username: user.username, password: 'mala', organization: 'demo' },
-            nextIp(),
-          );
+          await login({ username: user.username, password: WRONG, organization: 'demo' }, nextIp());
         }
         // Un acierto del mismo nombre de usuario en otra organización (sin sesión ni auditoría,
         // para poder borrar la organización después)…
@@ -434,14 +469,14 @@ describe('autenticación (ADR-005)', () => {
       // El atacante llega al umbral (5) desde IP desconocidas…
       for (let i = 0; i < 5; i++) {
         expect(
-          (await login({ username: owner.username, password: 'mala' }, nextIp())).statusCode,
+          (await login({ username: owner.username, password: WRONG }, nextIp())).statusCode,
         ).toBe(401);
       }
       // …y durante 5 ciclos dispara un fallo desde otra IP justo cuando se abre la ventana.
       for (let cycle = 0; cycle < 5; cycle++) {
         await ageAttempts(owner.username, 2 ** cycle + 0.1);
         expect(
-          (await login({ username: owner.username, password: 'mala' }, nextIp())).statusCode,
+          (await login({ username: owner.username, password: WRONG }, nextIp())).statusCode,
         ).toBe(401);
         // Desde una IP desconocida la cuenta sigue limitada, y la espera crece: 2, 4, 8, 16, 32 s.
         expectThrottled(
@@ -461,7 +496,7 @@ describe('autenticación (ADR-005)', () => {
       // Tres fallos desde la IP conocida: el par (3) la frena a ella…
       for (let i = 0; i < 3; i++) {
         expect(
-          (await login({ username: owner.username, password: 'mala' }, ownerIp)).statusCode,
+          (await login({ username: owner.username, password: WRONG }, ownerIp)).statusCode,
         ).toBe(401);
       }
       expectThrottled(await login({ username: owner.username, password: PASSWORD }, ownerIp), 1);
@@ -502,16 +537,20 @@ describe('autenticación (ADR-005)', () => {
       const hasher = app.get(PasswordHasher, { strict: false });
       const verify = vi.spyOn(hasher, 'verify');
       try {
-        const results = await Promise.all(
-          Array.from({ length: 20 }, () =>
-            login({ username: 'fantasma-en-paralelo', password: 'x' }, nextIp()),
-          ),
-        );
-        const codes = results.map((r) => r.statusCode);
-        // Mismo resultado que con ADMIN: el atacante no distingue una cuenta inexistente.
-        expect(codes.filter((c) => c === 401)).toHaveLength(5);
-        expect(codes.filter((c) => c === 429)).toHaveLength(15);
-        expect(verify).toHaveBeenCalledTimes(5);
+        // Con el reloj detenido, como el caso de ADMIN: si los 20 tardan más de 1 s en una máquina
+        // cargada, con el reloj real se abriría la ventana del 6.º y el resultado dependería del tiempo.
+        await withFrozenClock(['fantasma-en-paralelo'], async () => {
+          const results = await Promise.all(
+            Array.from({ length: 20 }, () =>
+              login({ username: 'fantasma-en-paralelo', password: WRONG }, nextIp()),
+            ),
+          );
+          const codes = results.map((r) => r.statusCode);
+          // Mismo resultado que con ADMIN: el atacante no distingue una cuenta inexistente.
+          expect(codes.filter((c) => c === 401)).toHaveLength(5);
+          expect(codes.filter((c) => c === 429)).toHaveLength(15);
+          expect(verify).toHaveBeenCalledTimes(5);
+        });
       } finally {
         verify.mockRestore();
       }
@@ -714,7 +753,7 @@ describe('autenticación (ADR-005)', () => {
       const attacker = nextIp();
       const codes: number[] = [];
       for (let i = 0; i < 4; i++) {
-        const res = await login({ username: user.username, password: 'mala' }, attacker, {
+        const res = await login({ username: user.username, password: WRONG }, attacker, {
           'x-forwarded-for': `203.0.113.${i + 1}`,
         });
         codes.push(res.statusCode);
@@ -728,7 +767,7 @@ describe('autenticación (ADR-005)', () => {
       const attacker = nextIp();
       const codes: number[] = [];
       for (let i = 0; i < 21; i++) {
-        const res = await login({ username: `nadie-xff-${i}`, password: 'x' }, attacker, {
+        const res = await login({ username: `nadie-xff-${i}`, password: WRONG }, attacker, {
           'x-forwarded-for': `198.51.100.${i + 1}`,
         });
         codes.push(res.statusCode);
@@ -740,7 +779,7 @@ describe('autenticación (ADR-005)', () => {
       const user = await createSeller();
       const client = nextIp();
       // El cliente manda "203.0.113.9"; nuestro proxy agrega la IP real al final.
-      await login({ username: user.username, password: 'mala' }, PROXY_IP, {
+      await login({ username: user.username, password: WRONG }, PROXY_IP, {
         'x-forwarded-for': `203.0.113.9, ${client}`,
       });
       expect(await attemptIps(user.username)).toEqual([client]);
@@ -753,16 +792,16 @@ describe('autenticación (ADR-005)', () => {
       const codes: number[] = [];
       // Un usuario distinto en cada intento: este test mide las ráfagas, no el retraso por cuenta.
       for (let i = 0; i < 21; i++) {
-        codes.push((await login({ username: `nadie-rl-${i}`, password: 'x' }, ip)).statusCode);
+        codes.push((await login({ username: `nadie-rl-${i}`, password: WRONG }, ip)).statusCode);
       }
       expect(codes.slice(0, 20).every((c) => c === 401)).toBe(true);
       expect(codes[20]).toBe(429);
-      const limited = await login({ username: 'nadie', password: 'x' }, ip);
+      const limited = await login({ username: 'nadie', password: WRONG }, ip);
       expect(limited.statusCode).toBe(429);
       expect(limited.headers['retry-after']).toBeDefined();
       expect(limited.json()).toMatchObject({ error: { code: 'TOO_MANY_REQUESTS' } });
       // Otra IP no se ve afectada.
-      expect((await login({ username: 'nadie', password: 'x' }, nextIp())).statusCode).toBe(401);
+      expect((await login({ username: 'nadie', password: WRONG }, nextIp())).statusCode).toBe(401);
     });
   });
 
@@ -774,11 +813,11 @@ describe('autenticación (ADR-005)', () => {
       const rotated = await refresh(value);
       const next = rotated.cookies.find((c) => c.name === REFRESH_COOKIE)!.value;
       await get('/api/v1/auth/me', token);
-      await login({ username: user.username, password: 'clave-equivocada-secreta' }, nextIp());
+      await login({ username: user.username, password: WRONG }, nextIp());
 
       const log = logLines.join('\n');
       expect(log.length).toBeGreaterThan(0);
-      for (const secret of [PASSWORD, 'clave-equivocada-secreta', token, value, next]) {
+      for (const secret of [PASSWORD, WRONG, token, value, next]) {
         expect(log).not.toContain(secret);
       }
       expect(log).not.toContain(REFRESH_COOKIE + '=');

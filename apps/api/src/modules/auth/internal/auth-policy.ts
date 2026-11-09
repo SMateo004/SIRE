@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { type Database, organizationSetting } from '@sisrep/db';
+import { type Database, organizationSetting, type Transaction } from '@sisrep/db';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { DATABASE } from '../../../infra/database/index.js';
@@ -28,6 +28,8 @@ export const DEFAULT_AUTH_POLICY = {
   knownIpDays: 30,
   // Cada tantos fallos de una cuenta se registra auth.suspicious_attempts (cualquier cuenta).
   alertThreshold: 10,
+  // Vida de una contraseña temporal (reset, reset-password, create-admin; ADR-024 §3).
+  temporaryPasswordHours: 72,
   idleMinutes: 30,
   absoluteHours: 12,
 } as const;
@@ -45,6 +47,7 @@ export const authPolicyOverrides = z
     maxAccountDelaySeconds: positive(600),
     knownIpDays: positive(365),
     alertThreshold: positive(1_000),
+    temporaryPasswordHours: positive(720),
     idleMinutes: positive(24 * 60),
     absoluteHours: positive(7 * 24),
   })
@@ -71,22 +74,30 @@ export class AuthPolicyService {
     if (!organizationId) return { ...DEFAULT_AUTH_POLICY };
     const cached = this.cache.get(organizationId);
     if (cached && cached.until > Date.now()) return cached.policy;
-
-    const [row] = await this.db
-      .select({ value: organizationSetting.value })
-      .from(organizationSetting)
-      .where(
-        and(
-          eq(organizationSetting.organizationId, organizationId),
-          eq(organizationSetting.key, AUTH_POLICY_SETTING),
-        ),
-      );
-    const overrides = authPolicyOverrides.safeParse(row?.value ?? {});
-    const changed = Object.entries(overrides.success ? overrides.data : {}).filter(
-      (entry): entry is [keyof AuthPolicy, number] => entry[1] !== undefined,
-    );
-    const policy: AuthPolicy = { ...DEFAULT_AUTH_POLICY, ...Object.fromEntries(changed) };
+    const policy = await readAuthPolicy(this.db, organizationId);
     this.cache.set(organizationId, { policy, until: Date.now() + CACHE_MS });
     return policy;
   }
+}
+
+// Lectura sin caché, para los comandos de servidor (create-admin, reset-password), que no usan DI.
+// Un ajuste inválido no rompe nada: se usan los valores por defecto.
+export async function readAuthPolicy(
+  db: Database | Transaction,
+  organizationId: string,
+): Promise<AuthPolicy> {
+  const [row] = await db
+    .select({ value: organizationSetting.value })
+    .from(organizationSetting)
+    .where(
+      and(
+        eq(organizationSetting.organizationId, organizationId),
+        eq(organizationSetting.key, AUTH_POLICY_SETTING),
+      ),
+    );
+  const overrides = authPolicyOverrides.safeParse(row?.value ?? {});
+  const changed = Object.entries(overrides.success ? overrides.data : {}).filter(
+    (entry): entry is [keyof AuthPolicy, number] => entry[1] !== undefined,
+  );
+  return { ...DEFAULT_AUTH_POLICY, ...Object.fromEntries(changed) };
 }

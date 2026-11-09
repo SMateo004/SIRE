@@ -14,6 +14,9 @@ RUN pnpm --filter "@sisrep/api..." build
 
 FROM node:24-alpine
 ENV NODE_ENV=production
+# Hilos de libuv: argon2id corre ahí (R-03). Fijo para que el límite de verificaciones de 0B.9 se
+# calcule sobre un valor conocido.
+ENV UV_THREADPOOL_SIZE=4
 WORKDIR /app
 COPY --from=build --chown=node:node /app /app
 USER node

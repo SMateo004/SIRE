@@ -16,6 +16,22 @@ export type LoginBody = z.infer<typeof loginBody>;
 
 export const activeBranchBody = z.strictObject({ branchId: z.uuid() });
 
+// ADR-024. Las longitudes de la política se cuentan después de NFKC (en el servicio); aquí solo un
+// tope para no procesar textos enormes (el cuerpo entero ya está limitado a 8 KB).
+const passwordInput = z.string().min(1).max(1024);
+export const changePasswordBody = z.strictObject({
+  currentPassword: passwordInput,
+  newPassword: passwordInput,
+});
+export type ChangePasswordBody = z.infer<typeof changePasswordBody>;
+
+export const passwordResetBody = z.strictObject({ actorPassword: passwordInput });
+export const passwordResetParams = z.strictObject({ id: z.uuid() });
+export const passwordResetResponse = z.object({
+  temporaryPassword: z.string(),
+  expiresAt: z.string(),
+});
+
 export const tokenResponse = z.object({
   accessToken: z.string(),
   tokenType: z.literal('Bearer'),
