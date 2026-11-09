@@ -24,14 +24,43 @@ const CONCURRENCY = Number(process.env['PERF_CONCURRENCY'] ?? 4);
 const LIMIT = 20;
 
 const PRODUCT_COLUMNS = 'p.id, p.sku, p.name, b.name as brand, p.price_status, p.attributes';
-const TEXT_SCORE = `greatest(
-  word_similarity(lower(immutable_unaccent($2)), p.name_search),
-  ts_rank(p.name_tsv, plainto_tsquery('spanish', immutable_unaccent($2)))
-)`;
-const TEXT_MATCH = `(
-  lower(immutable_unaccent($2)) <% p.name_search
-  or p.name_tsv @@ plainto_tsquery('spanish', immutable_unaccent($2))
-)`;
+const TEXT_QUERY = "plainto_tsquery('spanish', immutable_unaccent($2))";
+const TRIGRAM_SCORE = 'word_similarity(lower(immutable_unaccent($2)), p.name_search)';
+const TEXT_SCORE = `greatest(${TRIGRAM_SCORE}, ts_rank(p.name_tsv, ${TEXT_QUERY}))`;
+
+// Forma que tiene que seguir el endpoint (docs/rendimiento-buscador.md): primero el texto exacto, y
+// el trigrama solo si eso no llena la página. Un OR entre los dos índices evalúa word_similarity
+// varias veces en cada coincidencia parcial, y con 50.000 productos no entra en 300 ms.
+const matchesCte = (extraFilter = '') => `
+  exact as materialized (
+    select p.id, p.brand_id, ${TEXT_SCORE} as score
+    from product p
+    where p.organization_id = $1 and p.status = 'ACTIVE'
+      and p.name_tsv @@ ${TEXT_QUERY} ${extraFilter}
+  ),
+  fuzzy as materialized (
+    select p.id, p.brand_id, ${TRIGRAM_SCORE} as score
+    from product p
+    where (select count(*) from exact) < ${LIMIT}
+      and p.organization_id = $1 and p.status = 'ACTIVE'
+      and lower(immutable_unaccent($2)) <% p.name_search ${extraFilter}
+  ),
+  matches as (
+    select * from exact
+    union all
+    select * from fuzzy f where not exists (select 1 from exact e where e.id = f.id)
+  )`;
+
+const PAGE_COLUMNS = `
+  select ${PRODUCT_COLUMNS}, m.score
+  from page m
+  join product p on p.id = m.id
+  left join brand b on b.id = p.brand_id
+  order by m.score desc, m.id`;
+const PAGE_CTE = `page as (select id, score from matches order by score desc, id limit ${LIMIT})`;
+
+const textPageSql = (extraFilter = '') =>
+  `with ${matchesCte(extraFilter)}, ${PAGE_CTE} ${PAGE_COLUMNS}`;
 
 const CODE_SQL = `
   select ${PRODUCT_COLUMNS}, c.type, c.code
@@ -42,45 +71,29 @@ const CODE_SQL = `
   order by (c.normalized_code = normalize_code($2)) desc, c.normalized_code
   limit ${LIMIT}`;
 
-const TEXT_SQL = `
-  select ${PRODUCT_COLUMNS}, ${TEXT_SCORE} as score
-  from product p
-  left join brand b on b.id = p.brand_id
-  where p.organization_id = $1 and p.status = 'ACTIVE' and ${TEXT_MATCH}
-  order by score desc, p.id
-  limit ${LIMIT}`;
+const TEXT_SQL = textPageSql();
 
-const VEHICLE_SQL = `
-  select ${PRODUCT_COLUMNS}, ${TEXT_SCORE} as score
-  from product p
-  left join brand b on b.id = p.brand_id
-  where p.organization_id = $1 and p.status = 'ACTIVE' and ${TEXT_MATCH}
-    and exists (
-      select 1 from product_compatibility pc
-      join vehicle v on v.id = pc.vehicle_id
-      where pc.organization_id = $1 and pc.product_id = p.id
-        and v.natural_key ~ ('\\m' || lower($3) || '\\M')
-        and $4::smallint between v.year_from and v.year_to
-    )
-  order by score desc, p.id
-  limit ${LIMIT}`;
+const VEHICLE_SQL = textPageSql(`
+  and exists (
+    select 1 from product_compatibility pc
+    join vehicle v on v.id = pc.vehicle_id
+    where pc.organization_id = $1 and pc.product_id = p.id
+      and v.natural_key ~ ('\\m' || lower($3) || '\\M')
+      and $4::smallint between v.year_from and v.year_to
+  )`);
 
-const ATTRIBUTE_SQL = `
-  select ${PRODUCT_COLUMNS}, ${TEXT_SCORE} as score
-  from product p
-  left join brand b on b.id = p.brand_id
-  where p.organization_id = $1 and p.status = 'ACTIVE' and ${TEXT_MATCH}
-    and p.attributes @> $3::jsonb
-  order by score desc, p.id
-  limit ${LIMIT}`;
+const ATTRIBUTE_SQL = textPageSql('and p.attributes @> $3::jsonb');
 
-const FACETS_SQL = `
-  select p.brand_id, count(*)::int as total
-  from product p
-  where p.organization_id = $1 and p.status = 'ACTIVE' and ${TEXT_MATCH}
-  group by p.brand_id
-  order by total desc
-  limit 30`;
+// Una sola lectura de coincidencias para la página y las facetas.
+const TEXT_WITH_FACETS_SQL = `
+  with ${matchesCte()}, ${PAGE_CTE},
+  facets as (
+    select brand_id, count(*)::int as total from matches
+    group by brand_id order by total desc limit 30
+  )
+  select
+    (select json_agg(row_to_json(x)) from (${PAGE_COLUMNS}) x) as items,
+    (select json_agg(row_to_json(f)) from facets f) as facets`;
 
 type Statement = readonly [sql: string, params: unknown[]];
 type QueryCase = readonly Statement[];
@@ -151,10 +164,7 @@ function buildClasses(fixture: CatalogFixture, org: string): QueryClass[] {
     },
     {
       name: 'texto + facetas',
-      cases: TEXT_TERMS.map((t) => [
-        [TEXT_SQL, [org, t]],
-        [FACETS_SQL, [org, t]],
-      ]),
+      cases: TEXT_TERMS.map((t) => statement(TEXT_WITH_FACETS_SQL, t)),
     },
     {
       name: 'sin resultados',
