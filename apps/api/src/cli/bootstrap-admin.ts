@@ -8,7 +8,7 @@ import {
   rolePermission,
   userRoleAssignment,
 } from '@sisrep/db';
-import { ADMIN_ROLE_KEY } from '@sisrep/shared';
+import { ADMIN_ROLE_KEY, PROVISIONAL_ROLES } from '@sisrep/shared';
 import { and, eq, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { recordAuditEvent, systemAuditContext } from '../infra/audit/index.js';
@@ -78,6 +78,17 @@ export async function bootstrapAdmin(
         .values({ name: input.organizationName, slug: input.organizationSlug ?? null })
         .returning({ id: organization.id });
       organizationId = created!.id;
+
+      // Las organizaciones anteriores los recibieron con la migración 0009.
+      for (const { permissions, ...provisionalRole } of PROVISIONAL_ROLES) {
+        const [seeded] = await tx
+          .insert(role)
+          .values({ ...provisionalRole, organizationId, provisional: true })
+          .returning({ id: role.id });
+        await tx
+          .insert(rolePermission)
+          .values(permissions.map((permissionKey) => ({ roleId: seeded!.id, permissionKey })));
+      }
     }
 
     // El administrador es el rol con system_key ADMIN (ADR-006 §2).
