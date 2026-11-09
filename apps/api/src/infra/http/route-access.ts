@@ -45,6 +45,28 @@ export const RequirePermission = (key: PermissionKey, options: PermissionOptions
 // Alcances del token que la ruta acepta. Sin el decorador, solo `full` (ADR-005 §1).
 export const AllowScopes = (...scopes: TokenScope[]) => SetMetadata(ALLOWED_SCOPES, scopes);
 
+// ADR-006 §4: campos de la respuesta que solo viajan con el permiso. Se acumulan: una ruta puede
+// declarar una regla por permiso.
+export const SENSITIVE_FIELDS = 'sisrep:sensitive-fields';
+export type SensitivePermission = Extract<PermissionKey, 'producto.ver_costo' | 'margen.ver'>;
+
+export interface SensitiveFieldRule {
+  permission: SensitivePermission;
+  fields: readonly string[];
+}
+
+export function readSensitiveFields(handler: object): readonly SensitiveFieldRule[] {
+  return (Reflect.getMetadata(SENSITIVE_FIELDS, handler) ?? []) as SensitiveFieldRule[];
+}
+
+export const SensitiveFields =
+  (permission: SensitivePermission, fields: readonly string[]): MethodDecorator =>
+  (_target, _key, descriptor) => {
+    const handler = descriptor.value as object;
+    const rule: SensitiveFieldRule = { permission, fields };
+    Reflect.defineMetadata(SENSITIVE_FIELDS, [...readSensitiveFields(handler), rule], handler);
+  };
+
 export type RouteAccess =
   | { kind: 'public' }
   | { kind: 'self'; schemas: SelfSchemas }

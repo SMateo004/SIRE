@@ -20,6 +20,7 @@ export {
   Public,
   PUBLIC_ROUTE,
   readRouteAccess,
+  readSensitiveFields,
   type PermissionOptions,
   type PermissionRequirement,
   RequirePermission,
@@ -28,5 +29,8 @@ export {
   type RouteTarget,
   Self,
   type SelfSchemas,
+  type SensitiveFieldRule,
+  SensitiveFields,
+  type SensitivePermission,
 } from './route-access.js';
 export { type DeclaredRoute, listRoutes } from './route-inventory.js';
