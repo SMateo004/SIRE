@@ -26,12 +26,16 @@ describe('resets con @RequirePermission (B6-10)', () => {
     },
   );
 
-  it('un ADMIN sin paso reciente sigue recibiendo STEP_UP_REQUIRED', async () => {
-    const token = await f.adminToken();
-    await f.q('update auth_session set mfa_verified_at = null');
-    const target = await f.createSeller();
-    const res = await f.request('POST', `/api/v1/users/${target.id}/mfa-reset`, token, {});
-    expect(res.statusCode).toBe(403);
-    expect(res.json<{ error: { code: string } }>().error.code).toBe('STEP_UP_REQUIRED');
-  });
+  it.each(['password-reset', 'mfa-reset'])(
+    '%s: un ADMIN sin paso reciente sigue recibiendo STEP_UP_REQUIRED',
+    async (action) => {
+      const token = await f.adminToken();
+      await f.q('update auth_session set mfa_verified_at = null');
+      const target = await f.createSeller();
+      const payload = action === 'password-reset' ? { actorPassword: f.password } : {};
+      const res = await f.request('POST', `/api/v1/users/${target.id}/${action}`, token, payload);
+      expect(res.statusCode).toBe(403);
+      expect(res.json<{ error: { code: string } }>().error.code).toBe('STEP_UP_REQUIRED');
+    },
+  );
 });
