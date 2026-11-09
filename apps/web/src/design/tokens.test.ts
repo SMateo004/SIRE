@@ -29,6 +29,46 @@ function contrast(foreground: string, background: string): number {
   return (light + 0.05) / (dark + 0.05);
 }
 
+function motionTokens(block: string): Map<string, string> {
+  return new Map(
+    [...block.matchAll(/(--motion-[\w-]+):\s*([^;]+);/g)].map((match) => [
+      match[1] as string,
+      (match[2] as string).trim(),
+    ]),
+  );
+}
+
+const rootMotion = motionTokens(rootBlock);
+
+describe('tokens de movimiento', () => {
+  it('existen y ninguno supera 200 ms', () => {
+    expect(rootMotion.size).toBeGreaterThan(0);
+    for (const value of rootMotion.values()) {
+      expect(value).toMatch(/^\d+ms$/);
+      expect(parseInt(value, 10)).toBeLessThanOrEqual(200);
+    }
+  });
+
+  it.each([
+    [
+      'prefers-reduced-motion',
+      /@media \(prefers-reduced-motion: reduce\)\s*\{\s*:root\s*\{([^}]*)\}/,
+    ],
+    ['mostrador', /\[data-mode='counter'\]\s*\{([^}]*)\}/],
+  ])('con %s todas las duraciones valen 0', (_name, blockPattern) => {
+    const overrides = motionTokens(blockPattern.exec(tokensCss)?.[1] ?? '');
+
+    expect([...overrides.keys()].sort()).toEqual([...rootMotion.keys()].sort());
+    expect(new Set(overrides.values())).toEqual(new Set(['0ms']));
+  });
+});
+
+describe('objetivos interactivos', () => {
+  it('el tamaño mínimo llega a 44 px', () => {
+    expect(parseFloat(token('--size-target')) * 16).toBeGreaterThanOrEqual(44);
+  });
+});
+
 describe('contraste AA de los tokens de color', () => {
   it.each([
     ['--color-text', '--color-bg'],

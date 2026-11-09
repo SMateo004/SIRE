@@ -34,4 +34,37 @@
   --leading-normal: 1.5;
   --weight-normal: 400;
   --weight-strong: 600;
+
+  /* Espacio */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+
+  /* Tamaño mínimo de un objetivo interactivo: 44 px (FLUJOS.md §5) */
+  --size-target: 2.75rem;
+
+  /* Radio */
+  --radius-sm: 0.25rem;
+  --radius-md: 0.375rem;
+
+  /* Movimiento: 200 ms como máximo */
+  --motion-fast: 150ms;
+  --motion-slow: 200ms;
+  --ease-standard: ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-fast: 0ms;
+    --motion-slow: 0ms;
+  }
+}
+
+/* En mostrador nada se anima: una animación no puede alargar la venta (FLUJOS.md §5). */
+[data-mode='counter'] {
+  --motion-fast: 0ms;
+  --motion-slow: 0ms;
 }
