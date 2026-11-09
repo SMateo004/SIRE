@@ -420,13 +420,13 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
 
     it('19. un intento de enrolamiento sobre una cuenta ya confirmada da 403 y no gasta intentos', async () => {
       const admin = await enrolledAdmin();
+      // Desde R-04 los códigos del 2FA van a mfa_attempt, no a login_attempt.
       const attempts = async () =>
         Number(
           (
-            await q<{ n: string }>(
-              'select count(*) as n from login_attempt where lower(username_attempted) = lower($1)',
-              [admin.username],
-            )
+            await q<{ n: string }>('select count(*) as n from mfa_attempt where user_id = $1', [
+              admin.id,
+            ])
           )[0]!.n,
         );
       const start = await attempts();
@@ -1024,6 +1024,60 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
         expect(ok.json()).toMatchObject({ scope: 'full' });
       });
     });
+
+    it('52. el límite de 5 códigos por sesión también vale en mfa_enroll', async () => {
+      const { ip, accessToken, ...admin } = await adminAfterTemporaryPassword();
+      const started = await post('/api/v1/auth/mfa/enroll', accessToken, undefined, ip);
+      expect(started.statusCode).toBe(200);
+      const secret = secretFromUri(started.json<{ otpauthUri: string }>().otpauthUri);
+      const confirm = (code: string) =>
+        post('/api/v1/auth/mfa/enroll/confirm', accessToken, { code }, ip);
+      await withFrozenClock(async () => {
+        for (let i = 1; i <= 5; i++) {
+          let res = await confirm(wrongTotp(secret));
+          if (res.statusCode === 429) {
+            clock.advance(Number(res.headers['retry-after']) * 1000);
+            res = await confirm(wrongTotp(secret));
+          }
+          expect(res.statusCode).toBe(401);
+          expect(res.json()).toMatchObject({
+            error: { code: i < 5 ? 'MFA_FAILED' : 'MFA_ATTEMPTS_EXCEEDED' },
+          });
+        }
+        // El 5.º revocó la sesión: ni el código correcto sirve con ese token.
+        expect((await confirm(totpNow(secret))).statusCode).toBe(401);
+      });
+      expect(
+        await q(
+          `select 1 from auth_session where user_id = $1 and revoked_reason = 'MFA_ATTEMPTS'`,
+          [admin.id],
+        ),
+      ).toHaveLength(1);
+    });
+
+    it('53. el límite de 5 códigos por sesión suma TOTP y códigos de recuperación', async () => {
+      const admin = await enrolledAdmin();
+      const ip = nextIp();
+      const session = await login(admin.username, ip);
+      const wrongCodes = [
+        { code: wrongTotp(admin.secret) },
+        { recoveryCode: wrongRecovery() },
+        { code: wrongTotp(admin.secret) },
+        { recoveryCode: wrongRecovery() },
+        { recoveryCode: wrongRecovery() },
+      ];
+      for (const [i, body] of wrongCodes.entries()) {
+        const res = await verify(session.accessToken, body, ip);
+        expect(res.statusCode).toBe(401);
+        expect(res.json()).toMatchObject({
+          error: { code: i < 4 ? 'MFA_FAILED' : 'MFA_ATTEMPTS_EXCEEDED' },
+        });
+      }
+      await forgetLastStep(admin.id);
+      expect(
+        (await verify(session.accessToken, { code: totpNow(admin.secret) }, ip)).statusCode,
+      ).toBe(401);
+    });
   });
 
   describe('los resets reinician los dos contadores del 2FA del usuario afectado (R-04)', () => {
@@ -1493,12 +1547,12 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
       let calls = 0;
       let second: Reply | undefined;
       // 1.ª transacción: la reserva del turno. 2.ª: la confirmación, con el código ya verificado.
-      const spy = vi.spyOn(db, 'transaction').mockImplementation((async (
-        ...args: Parameters<typeof original>
-      ) => {
-        if (++calls === 2) second = await startEnroll(accessToken);
-        return original(...args);
-      }));
+      const spy = vi
+        .spyOn(db, 'transaction')
+        .mockImplementation(async (...args: Parameters<typeof original>) => {
+          if (++calls === 2) second = await startEnroll(accessToken);
+          return original(...args);
+        });
       let res: Reply;
       try {
         res = await confirmEnroll(accessToken, totpNow(secretOf(first)));
