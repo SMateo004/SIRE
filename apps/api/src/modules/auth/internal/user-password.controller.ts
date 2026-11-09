@@ -8,7 +8,7 @@ import { PasswordService } from './password.service.js';
 import { passwordResetBody, passwordResetParams, passwordResetResponse } from './schemas.js';
 
 // ADR-024 §5. Vive en el módulo auth porque comparte el servicio de contraseñas; los demás
-// endpoints de usuarios llegan con 0B.6.
+// endpoints de usuarios llegan con el HITO 3.
 @Controller('users')
 export class UserPasswordController {
   constructor(private readonly passwords: PasswordService) {}
