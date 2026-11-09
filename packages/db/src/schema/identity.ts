@@ -116,6 +116,9 @@ export const authSession = pgTable(
     mfaVerifiedAt: timestamp({ withTimezone: true }),
     // Última contraseña verificada en esta sesión: el paso reciente para enrolar el 2FA (ADR-031).
     passwordVerifiedAt: timestamp({ withTimezone: true }),
+    // Sesión abierta al cambiar una contraseña temporal: la única que puede enrolar a un ADMIN sin 2FA
+    // (ADR-031).
+    temporaryPasswordChangedAt: timestamp({ withTimezone: true }),
   },
   (t) => [index('auth_session_user_idx').on(t.userId)],
 );

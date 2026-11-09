@@ -71,6 +71,13 @@
       "when": 1794192221914,
       "tag": "0009_auth_session_password_verified_at",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1794200525274,
+      "tag": "0010_auth_session_temporary_password_changed_at",
+      "breakpoints": true
     }
   ]
 }
