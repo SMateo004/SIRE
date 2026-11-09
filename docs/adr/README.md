@@ -13,7 +13,7 @@ Cada ADR ocupa una página y sigue esta estructura: **Contexto → Decisión →
 | 007 | [Auditoría inmutable](007-auditoria-inmutable.md) | Aceptado |
 | 008 | Idempotencia e identificadores | Pendiente (HITO 5/6; fuera de 0B) |
 | 009 | Estrategia offline (móvil fuera del MVP) | Pendiente; D-02 deja el offline fuera del MVP |
-| 010 | Sistema de diseño y presupuesto de rendimiento | Pendiente (antes de 0B.5) |
+| 010 | [Sistema de diseño mínimo del cascarón web](010-sistema-de-diseno.md) | Propuesto (bloque 2 del cascarón); presupuestos de rendimiento sin definir |
 | 011 | Atributos configurables en JSONB | Pendiente (antes de la Fase 1) |
 | 012 | Búsqueda en PostgreSQL | Pendiente (antes de la Fase 1) |
 | 013 | Despliegue, entornos y backups | Pendiente |
