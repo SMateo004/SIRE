@@ -148,7 +148,6 @@ export class AuthController {
   }
 
   @Post('reauth')
-  @AllowScopes('mfa_enroll', 'full')
   @HttpCode(204)
   @rateLimited
   @ApiDoc({
