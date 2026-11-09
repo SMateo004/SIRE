@@ -1,0 +1,1 @@
+ALTER TABLE "auth_session" ADD COLUMN "temporary_password_changed_at" timestamp with time zone;

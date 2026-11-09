@@ -1,5 +1,5 @@
 {
-  "id": "b3351480-e83e-499e-8a3c-830033456ed6",
+  "id": "4c4ac467-d73f-4470-a6a3-02d25aab804e",
   "prevId": "9ed7733d-ddf3-46da-8589-c9317d94fb9d",
   "version": "7",
   "dialect": "postgresql",
@@ -203,6 +203,12 @@
         },
         "mfa_verified_at": {
           "name": "mfa_verified_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "password_verified_at": {
+          "name": "password_verified_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
@@ -696,13 +702,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
-        },
-        "provisional": {
-          "name": "provisional",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
         },
         "created_at": {
           "name": "created_at",

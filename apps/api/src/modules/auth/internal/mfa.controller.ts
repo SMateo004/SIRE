@@ -55,7 +55,10 @@ export class MfaController {
     tags: ['auth'],
     responses: {
       200: { description: 'URI otpauth para el QR', schema: mfaEnrollResponse },
-      403: { description: 'El 2FA ya está confirmado (MFA_ALREADY_CONFIRMED)' },
+      403: {
+        description:
+          'El 2FA ya está confirmado, falta la contraseña reciente (REAUTH_REQUIRED) o, para un ADMIN, no es la sesión del cambio de contraseña temporal (ENROLL_SESSION_REQUIRED)',
+      },
     },
   })
   async enroll(
@@ -78,7 +81,10 @@ export class MfaController {
     responses: {
       200: { description: 'Token con alcance full y códigos', schema: mfaConfirmResponse },
       401: FAILED,
-      403: { description: 'El 2FA ya está confirmado (MFA_ALREADY_CONFIRMED)' },
+      403: {
+        description:
+          'El 2FA ya está confirmado o, para un ADMIN, no es la sesión del cambio de contraseña temporal (ENROLL_SESSION_REQUIRED)',
+      },
       429: THROTTLED,
     },
   })

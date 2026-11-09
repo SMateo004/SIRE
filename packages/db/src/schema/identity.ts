@@ -15,6 +15,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { bytea, createdAt, id, updatedAt } from './columns.js';
 import { branch, organization } from './tenancy.js';
 
@@ -55,6 +56,8 @@ export const userMfa = pgTable('user_mfa', {
     .primaryKey()
     .references(() => appUser.id),
   totpSecretEncrypted: bytea().notNull(),
+  // Sesión que emitió este secreto: solo ella puede confirmarlo (ADR-031).
+  enrollSessionId: uuid().references((): AnyPgColumn => authSession.id),
   confirmedAt: timestamp({ withTimezone: true }),
   // Último paso TOTP aceptado: impide reutilizar el mismo código.
   lastUsedStep: bigint({ mode: 'bigint' }),
@@ -114,6 +117,11 @@ export const authSession = pgTable(
     revokedReason: text(),
     // Último TOTP verificado en esta sesión: el paso reciente de ADR-025 §2.
     mfaVerifiedAt: timestamp({ withTimezone: true }),
+    // Última contraseña verificada en esta sesión: el paso reciente para enrolar el 2FA (ADR-031).
+    passwordVerifiedAt: timestamp({ withTimezone: true }),
+    // Sesión abierta al cambiar una contraseña temporal: la única que puede enrolar a un ADMIN sin 2FA
+    // (ADR-031).
+    temporaryPasswordChangedAt: timestamp({ withTimezone: true }),
   },
   (t) => [index('auth_session_user_idx').on(t.userId)],
 );

@@ -141,6 +141,21 @@ describe('cambio y reset de contraseña (ADR-024)', () => {
   const createAdmin = (status = 'ACTIVE') =>
     createUser({ status, roleId: adminRoleId, branchId: null });
 
+  // Un ADMIN sin 2FA solo enrola desde la sesión que cambia una contraseña temporal (ADR-031).
+  async function sessionAfterTemporaryPassword(username: string, ip: string): Promise<string> {
+    const temporary = `temporal-${randomBytes(12).toString('base64url')}`;
+    await q(
+      `update app_user set password_hash = $2, status = 'PENDING_PASSWORD_CHANGE',
+         password_expires_at = now() + interval '1 hour'
+       where username = $1`,
+      [username, await hasher.hash(temporary)],
+    );
+    const { token } = await loginOk(username, temporary, ip);
+    const changed = await changePassword(token, temporary, PASSWORD, ip);
+    expect(changed.statusCode).toBe(200);
+    return changed.json<{ accessToken: string }>().accessToken;
+  }
+
   // Token full de un ADMIN por el camino real (ADR-020): la primera vez enrola el 2FA; después,
   // verifica un TOTP. Cualquiera de los dos deja el paso reciente que el reset exige (ADR-025 §2).
   const mfaSecrets = new Map<string, Buffer>();
@@ -149,7 +164,7 @@ describe('cambio y reset de contraseña (ADR-024)', () => {
     const { res, token } = await loginOk(username, PASSWORD, ip);
     const { scope } = res.json<{ scope: TokenScope }>();
     if (scope === 'mfa_enroll') {
-      const enrolled = await enrollMfa(app, token, ip);
+      const enrolled = await enrollMfa(app, await sessionAfterTemporaryPassword(username, ip), ip);
       mfaSecrets.set(username, enrolled.secret);
       return enrolled.token;
     }

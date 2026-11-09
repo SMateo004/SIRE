@@ -13,7 +13,7 @@ Cada ADR ocupa una página y sigue esta estructura: **Contexto → Decisión →
 | 007 | [Auditoría inmutable](007-auditoria-inmutable.md) | Aceptado |
 | 008 | Idempotencia e identificadores | Pendiente (HITO 5/6; fuera de 0B) |
 | 009 | Estrategia offline (móvil fuera del MVP) | Pendiente; D-02 deja el offline fuera del MVP |
-| 010 | Sistema de diseño y presupuesto de rendimiento | Pendiente (antes de 0B.5) |
+| 010 | [Sistema de diseño mínimo del cascarón web](010-sistema-de-diseno.md) | Propuesto (bloque 2 del cascarón); presupuestos de rendimiento sin definir |
 | 011 | Atributos configurables en JSONB | Pendiente (antes de la Fase 1) |
 | 012 | Búsqueda en PostgreSQL | Pendiente (antes de la Fase 1) |
 | 013 | Despliegue, entornos y backups | Pendiente |
@@ -29,3 +29,5 @@ Cada ADR ocupa una página y sigue esta estructura: **Contexto → Decisión →
 | 023 | [Retraso "no antes de" por cuenta en lugar del bloqueo duro](023-retraso-por-cuenta-sin-bloqueo.md) | Propuesto (0B.3b); reemplaza ADR-005 §4 |
 | 024 | [Cambio y reset de contraseña, y rutas por alcance del token](024-cambio-y-reset-de-contrasena.md) | Aceptado (0B.4); complementa ADR-005 §1 y §6 |
 | 025 | [Códigos de recuperación con HMAC-SHA256 y paso reciente con TOTP](025-codigos-de-recuperacion-y-paso-reciente.md) | Aceptado (para 0B.5); reemplaza ADR-020 §5 |
+| 030 | [Librerías del cascarón web y QR del 2FA](030-librerias-del-cascaron-web.md) | Propuesto (W-02) |
+| 031 | [Quién puede enrolar el 2FA](031-paso-reciente-para-enrolar-2fa.md) | Aceptado (opción C) |

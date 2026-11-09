@@ -26,6 +26,8 @@ export const changePasswordBody = z.strictObject({
 });
 export type ChangePasswordBody = z.infer<typeof changePasswordBody>;
 
+export const reauthBody = z.strictObject({ currentPassword: passwordInput });
+
 export const passwordResetBody = z.strictObject({ actorPassword: passwordInput });
 export const passwordResetParams = z.strictObject({ id: z.uuid() });
 export const passwordResetResponse = z.object({
