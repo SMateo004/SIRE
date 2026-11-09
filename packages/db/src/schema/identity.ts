@@ -69,11 +69,17 @@ export const userMfaRecoveryCode = pgTable(
     userId: uuid()
       .notNull()
       .references(() => appUser.id),
+    // HMAC-SHA256 del código con la llave key_id (ADR-025 §1), en hex. Nunca el código.
     codeHash: text().notNull(),
+    keyId: text().notNull(),
     usedAt: timestamp({ withTimezone: true }),
     createdAt: createdAt(),
   },
-  (t) => [index('user_mfa_recovery_code_user_idx').on(t.userId)],
+  (t) => [
+    index('user_mfa_recovery_code_user_idx').on(t.userId),
+    // La verificación busca por igualdad, acotada por usuario (ADR-025 §1).
+    uniqueIndex('user_mfa_recovery_code_user_hash_uq').on(t.userId, t.codeHash),
+  ],
 );
 
 // PIN de autorización (AUTH-10), distinto de la contraseña.
@@ -106,6 +112,8 @@ export const authSession = pgTable(
     absoluteExpiresAt: timestamp({ withTimezone: true }).notNull(),
     revokedAt: timestamp({ withTimezone: true }),
     revokedReason: text(),
+    // Último TOTP verificado en esta sesión: el paso reciente de ADR-025 §2.
+    mfaVerifiedAt: timestamp({ withTimezone: true }),
   },
   (t) => [index('auth_session_user_idx').on(t.userId)],
 );
@@ -146,6 +154,35 @@ export const loginAttempt = pgTable(
   (t) => [
     index('login_attempt_username_idx').on(sql`lower(${t.usernameAttempted})`, t.occurredAt),
     index('login_attempt_ip_idx').on(t.ip, t.occurredAt),
+  ],
+);
+
+// Intentos de código del 2FA (TOTP y códigos de recuperación), aparte del login por contraseña
+// (R-04): un login por contraseña no reinicia este contador. Solo un 2FA correcto o unlock-user lo
+// hacen. session_id es nulo en la fila UNLOCKED de unlock-user.
+export const mfaAttempt = pgTable(
+  'mfa_attempt',
+  {
+    id: id(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organization.id),
+    userId: uuid()
+      .notNull()
+      .references(() => appUser.id),
+    sessionId: uuid().references(() => authSession.id),
+    ip: inet(),
+    // LOGIN, ENROLL, STEP_UP, REGENERATE o UNLOCK.
+    purpose: text().notNull(),
+    // TOTP o RECOVERY_CODE; nulo en UNLOCK.
+    kind: text(),
+    success: boolean().notNull(),
+    reason: text().notNull(),
+    occurredAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('mfa_attempt_user_idx').on(t.userId, t.occurredAt),
+    index('mfa_attempt_session_idx').on(t.sessionId),
   ],
 );
 

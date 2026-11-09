@@ -2,6 +2,14 @@
 
 - **Estado**: Propuesto (2026-11-03, 0B.3b). **Reemplaza ADR-005 §4** (intentos fallidos). El resto de ADR-005 sigue vigente.
 - **Relacionado**: ADR-005, ADR-021; `docs/seguridad/modelo-amenazas.md` R-01; `apps/api/src/modules/auth/internal/login.service.ts`
+- **Nota de estado (2026-11-07, R-04).** Sin cambiar las decisiones de este ADR para la contraseña, se agrega:
+  - **El 2FA tiene sus propios contadores** (`mfa_attempt`), por usuario y también para ADMIN, uno por tipo de código. Los reinician los dos un 2FA correcto de cualquier tipo y `unlock-user`; un login por contraseña no toca ninguno. Esto reemplaza lo que ADR-020 y ADR-025 §1 decían sobre que esos códigos "cuentan en los contadores de ADR-023": ya no cuentan en el de contraseña.
+    - **TOTP** (login, enrolamiento, paso reciente y regeneración): "no antes de" desde el 3.er fallo (1, 2, 4… s), con tope de 60 s y sin ventana; con 20 fallos acumulados, 15 min; con 50, 1 h.
+    - **Códigos de recuperación** (ajuste del 2026-11-07): a lo sumo 5 fallos por hora, con "no antes de" hasta que el más viejo de esos 5 cumpla la hora. La espera del TOTP no los bloquea.
+  - **Acierto parcial (`PARTIAL`)**: la contraseña correcta de una cuenta con 2FA pendiente no es un `SUCCESS`. No reinicia el contador de la cuenta ni hace conocida la IP. Eso lo hace el login completo, con el 2FA correcto.
+  - **A lo sumo 5 códigos incorrectos por sesión parcial**, de los dos tipos sumados; al 5.º se revoca la sesión.
+  - Dos acciones de auditoría nuevas, ambas `security`, que amplían el catálogo de ADR-021: `auth.mfa_failed` (cada fallo) y `auth.mfa_suspicious_attempts` (cada 10 fallos de un contador sin reinicio).
+  - Estado: implementado en la rama `fase-0/0b-4`, con tests de integración en verde en local; **sin fusionar**. Detalle en `docs/seguridad/modelo-amenazas.md` R-04.
 
 ## Contexto
 

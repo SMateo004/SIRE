@@ -16,7 +16,9 @@
     "unlock-user": "node --env-file-if-exists=../../.env dist/cli/unlock-user.js",
     "reset-password": "node --env-file-if-exists=../../.env dist/cli/reset-password.js",
     "gen:jwt-key": "node dist/cli/gen-jwt-key.js",
-    "seed:dev": "node --env-file-if-exists=../../.env dist/cli/seed.js"
+    "gen:mfa-keys": "node dist/cli/gen-mfa-keys.js",
+    "seed:dev": "node --env-file-if-exists=../../.env dist/cli/seed.js",
+    "reset-mfa": "node --env-file-if-exists=../../.env dist/cli/reset-mfa.js"
   },
   "dependencies": {
     "@fastify/cookie": "11.1.3",

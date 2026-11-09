@@ -1,12 +1,17 @@
 import { createDatabase, type DatabaseConnection } from '@sisrep/db';
 import { startTestDatabase, type TestDatabase } from '@sisrep/db/testing';
 import { DEFAULT_ROLE_PERMISSIONS, PERMISSION_KEYS } from '@sisrep/shared';
+import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { PasswordHasher } from '../infra/crypto/index.js';
 import { BootstrapAdminError, bootstrapAdmin } from './bootstrap-admin.js';
 import { DEV_SEED, SeedRefusedError, seedDev } from './seed-dev.js';
 
 // 0A.5 y 0B.1 contra PostgreSQL real, conectados como app_rw (como en producción).
+
+// Contraseñas de prueba: se generan en cada corrida, ninguna queda escrita en el repo.
+const randomValue = (prefix: string) => `${prefix}-${randomBytes(12).toString('base64url')}`;
+
 describe('seed de desarrollo y create-admin', () => {
   let tdb: TestDatabase;
   let conn: DatabaseConnection;
@@ -131,7 +136,7 @@ describe('seed de desarrollo y create-admin', () => {
       const hashBefore = await conn.pool.query('select username, password_hash from app_user');
       const result = await seedDev(
         conn.db,
-        { nodeEnv: 'test', allow: true, password: 'otra-cosa' },
+        { nodeEnv: 'test', allow: true, password: randomValue('otra') },
         hasher,
       );
       expect(result).toEqual({ createdUsers: [] });
@@ -141,17 +146,18 @@ describe('seed de desarrollo y create-admin', () => {
     });
 
     it('usa SEED_DEV_PASSWORD cuando viene, y entonces no muestra ninguna', async () => {
+      const seedPassword = randomValue('dev');
       await tdb.reset();
       const result = await seedDev(
         conn.db,
-        { nodeEnv: 'test', allow: true, password: 'clave-dev-123' },
+        { nodeEnv: 'test', allow: true, password: seedPassword },
         hasher,
       );
       expect(result.generatedPassword).toBeUndefined();
       const { rows } = await conn.pool.query<{ password_hash: string }>(
         "select password_hash from app_user where username = 'admin'",
       );
-      await expect(hasher.verify(rows[0]!.password_hash, 'clave-dev-123')).resolves.toBe(true);
+      await expect(hasher.verify(rows[0]!.password_hash, seedPassword)).resolves.toBe(true);
     });
 
     it('create-admin se niega sobre una base que ya tiene admin activo', async () => {

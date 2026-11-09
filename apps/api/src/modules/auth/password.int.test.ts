@@ -23,6 +23,7 @@ import { PUBLIC_ROUTE } from '../../infra/http/index.js';
 import { createLogger, PinoNestLogger } from '../../infra/logging/index.js';
 import { routePath } from '../../infra/openapi/index.js';
 import { testAppConfig } from '../../testing/app-config.js';
+import { enrollMfa, totpNow } from '../../testing/mfa-client.js';
 import { assertAdminCanLogIn, REFRESH_COOKIE } from './index.js';
 import { TokenService } from './internal/token.service.js';
 
@@ -34,6 +35,8 @@ const PASSWORD = `prueba-${randomBytes(12).toString('base64url')}`;
 // 12 caracteres, puntaje 4 en el estimador).
 const NEW_PASSWORD = `llanta-azul-${randomBytes(9).toString('base64url')}`;
 const OTHER_NEW_PASSWORD = `bateria-grapa-${randomBytes(9).toString('base64url')}`;
+// Contraseña incorrecta de los intentos fallidos: también se genera en cada corrida.
+const WRONG = `incorrecta-${randomBytes(9).toString('base64url')}`;
 const ORIGIN = 'http://localhost:8080';
 const sellerRoleId = DEV_SEED.roles[1].id;
 const adminRoleId = DEV_SEED.roles[0].id;
@@ -137,18 +140,33 @@ describe('cambio y reset de contraseña (ADR-024)', () => {
   const createAdmin = (status = 'ACTIVE') =>
     createUser({ status, roleId: adminRoleId, branchId: null });
 
-  // Un ADMIN sin 2FA solo obtiene mfa_enroll hasta 0B.5. Para probar el reset (que exige full), se
-  // firma un token full sobre su sesión real: el guard sigue validando sesión y perm_version.
+  // Token full de un ADMIN por el camino real (ADR-020): la primera vez enrola el 2FA; después,
+  // verifica un TOTP. Cualquiera de los dos deja el paso reciente que el reset exige (ADR-025 §2).
+  const mfaSecrets = new Map<string, Buffer>();
   async function fullTokenFor(username: string): Promise<string> {
-    const { token } = await loginOk(username);
-    const claims = JSON.parse(Buffer.from(token.split('.')[1]!, 'base64url').toString()) as {
-      sub: string;
-      org: string;
-      sid: string;
-      branch: string | null;
-      pv: number;
-    };
-    return app.get(TokenService, { strict: false }).sign({ ...claims, scope: 'full' });
+    const ip = nextIp();
+    const { res, token } = await loginOk(username, PASSWORD, ip);
+    const { scope } = res.json<{ scope: TokenScope }>();
+    if (scope === 'mfa_enroll') {
+      const enrolled = await enrollMfa(app, token, ip);
+      mfaSecrets.set(username, enrolled.secret);
+      return enrolled.token;
+    }
+    expect(scope).toBe('mfa_verify');
+    // El código del paso actual ya pudo usarse en este mismo paso: el test simula que pasó.
+    await q(
+      `update user_mfa set last_used_step = null
+       where user_id = (select id from app_user where username = $1)`,
+      [username],
+    );
+    const verified = await post(
+      '/api/v1/auth/mfa/verify',
+      token,
+      { code: totpNow(mfaSecrets.get(username)!) },
+      ip,
+    );
+    expect(verified.statusCode).toBe(200);
+    return verified.json<{ accessToken: string }>().accessToken;
   }
   async function tokenWithScope(scope: TokenScope): Promise<string> {
     const user = await createUser();
@@ -227,8 +245,17 @@ describe('cambio y reset de contraseña (ADR-024)', () => {
         'POST /api/v1/auth/logout',
         'POST /api/v1/auth/logout-all',
       ],
-      mfa_enroll: ['POST /api/v1/auth/logout', 'POST /api/v1/auth/logout-all'],
-      mfa_verify: ['POST /api/v1/auth/logout', 'POST /api/v1/auth/logout-all'],
+      mfa_enroll: [
+        'POST /api/v1/auth/mfa/enroll',
+        'POST /api/v1/auth/mfa/enroll/confirm',
+        'POST /api/v1/auth/logout',
+        'POST /api/v1/auth/logout-all',
+      ],
+      mfa_verify: [
+        'POST /api/v1/auth/mfa/verify',
+        'POST /api/v1/auth/logout',
+        'POST /api/v1/auth/logout-all',
+      ],
     };
 
     function allRoutes(): { method: string; url: string }[] {
@@ -335,7 +362,7 @@ describe('cambio y reset de contraseña (ADR-024)', () => {
       const ip = nextIp();
       await withFrozenClock(async () => {
         for (let i = 0; i < 3; i++) {
-          const res = await changePassword(token, 'incorrecta', NEW_PASSWORD, ip);
+          const res = await changePassword(token, WRONG, NEW_PASSWORD, ip);
           expect(res.statusCode).toBe(401);
           expect(res.json()).toMatchObject({
             error: { code: 'LOGIN_FAILED', message: LOGIN_FAILED_MESSAGE },
@@ -424,7 +451,8 @@ describe('cambio y reset de contraseña (ADR-024)', () => {
       expect((await reset(token, target.id)).statusCode).toBe(403);
     });
 
-    it('14. un rol personalizado con usuario.gestionar resetea a un vendedor, pero no a un ADMIN', async () => {
+    // ADR-025 §2: en el MVP, el reset exige ADMIN con paso reciente, aunque otro rol tenga el permiso.
+    it('14. un rol personalizado con usuario.gestionar, sin ADMIN, recibe 403', async () => {
       const [custom] = await q<{ id: string }>(
         `insert into role (organization_id, name, scope) values ($1, 'Supervisor 0B.4', 'ORGANIZATION') returning id`,
         [orgId],
@@ -435,7 +463,7 @@ describe('cambio y reset de contraseña (ADR-024)', () => {
       );
       const actor = await createUser({ roleId: custom!.id, branchId: null });
       const { token } = await loginOk(actor.username);
-      expect((await reset(token, (await createUser()).id)).statusCode).toBe(200);
+      expect((await reset(token, (await createUser()).id)).statusCode).toBe(403);
       expect((await reset(token, (await createAdmin()).id)).statusCode).toBe(403);
     });
 
@@ -452,7 +480,7 @@ describe('cambio y reset de contraseña (ADR-024)', () => {
       const ip = nextIp();
       await withFrozenClock(async () => {
         for (let i = 0; i < 3; i++) {
-          expect((await reset(token, target.id, 'incorrecta', ip)).statusCode).toBe(401);
+          expect((await reset(token, target.id, WRONG, ip)).statusCode).toBe(401);
         }
         expect((await reset(token, target.id, PASSWORD, ip)).statusCode).toBe(429);
       });
@@ -774,7 +802,7 @@ describe('cambio y reset de contraseña (ADR-024)', () => {
       const before = logLines.length;
       const user = await createUser();
       const { token } = await loginOk(user.username);
-      const fresh = 'llave-cruz-grande-17-azul';
+      const fresh = `farol-nube-${randomBytes(9).toString('base64url')}`;
       expect((await changePassword(token, PASSWORD, fresh)).statusCode).toBe(200);
       const actor = await createAdmin();
       const resetRes = await reset(await fullTokenFor(actor.username), user.id);
@@ -794,12 +822,12 @@ describe('cambio y reset de contraseña (ADR-024)', () => {
     });
 
     it('25. un cuerpo de más de 8 KB en login y en reset da 413', async () => {
-      const big = { username: 'x', password: 'y'.repeat(9 * 1024) };
+      const big = { username: 'x', password: randomBytes(9 * 1024).toString('hex') };
       expect((await post('/api/v1/auth/login', null, big)).statusCode).toBe(413);
       expect(
         (
           await post(`/api/v1/users/${randomUUID()}/password-reset`, null, {
-            actorPassword: 'z'.repeat(9 * 1024),
+            actorPassword: randomBytes(9 * 1024).toString('hex'),
           })
         ).statusCode,
       ).toBe(413);
@@ -808,7 +836,7 @@ describe('cambio y reset de contraseña (ADR-024)', () => {
     it('26. UNLOCKED reinicia la espera y la alerta, sin IP y sin hacer conocida ninguna IP', async () => {
       const user = await createUser();
       await withFrozenClock(async () => {
-        for (let i = 0; i < 5; i++) await login(user.username, 'mala');
+        for (let i = 0; i < 5; i++) await login(user.username, WRONG);
         expect((await login(user.username, PASSWORD)).statusCode).toBe(429);
       });
       await unlockUser(conn.db, { username: user.username });
@@ -824,7 +852,7 @@ describe('cambio y reset de contraseña (ADR-024)', () => {
       expect(unlocked).toEqual({ ip: null });
       // Ninguna IP quedó conocida: cinco fallos más desde IP nuevas y el sexto espera.
       await withFrozenClock(async () => {
-        for (let i = 0; i < 5; i++) await login(user.username, 'mala');
+        for (let i = 0; i < 5; i++) await login(user.username, WRONG);
         expect((await login(user.username, PASSWORD)).statusCode).toBe(429);
       });
     });

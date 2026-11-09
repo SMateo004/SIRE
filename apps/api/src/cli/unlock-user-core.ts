@@ -1,10 +1,11 @@
-import { appUser, type Database, loginAttempt, organization } from '@sisrep/db';
+import { appUser, type Database, loginAttempt, mfaAttempt, organization } from '@sisrep/db';
 import { and, eq, sql } from 'drizzle-orm';
 import { recordAuditEvent, systemAuditContext } from '../infra/audit/index.js';
-import { LOGIN_ATTEMPT_REASONS } from '../modules/auth/index.js';
+import { LOGIN_ATTEMPT_REASONS, MFA_ATTEMPT_REASONS } from '../modules/auth/index.js';
 
 // ADR-023 (reemplaza ADR-005 §4): no hay bloqueo duro. "Desbloquear" es reiniciar la espera: deja el
-// contador en cero y un acierto UNLOCKED en login_attempt, así el retraso empieza de cero.
+// contador en cero y un acierto UNLOCKED en login_attempt, así el retraso empieza de cero. También
+// reinicia el contador del 2FA (R-04) con un UNLOCKED en mfa_attempt.
 
 export class UnlockUserError extends Error {
   override readonly name = 'UnlockUserError';
@@ -55,6 +56,13 @@ export async function unlockUser(
       ip: null,
       success: true,
       reason: LOGIN_ATTEMPT_REASONS.unlocked,
+    });
+    await tx.insert(mfaAttempt).values({
+      organizationId,
+      userId: user.id,
+      purpose: 'UNLOCK',
+      success: true,
+      reason: MFA_ATTEMPT_REASONS.unlocked,
     });
     await recordAuditEvent(
       tx,

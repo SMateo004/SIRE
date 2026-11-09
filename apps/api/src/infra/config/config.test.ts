@@ -1,8 +1,9 @@
-import { generateKeyPairSync } from 'node:crypto';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { ConfigError, loadCliConfig, loadConfig } from './config.js';
 
-const DATABASE_URL = 'postgres://app_rw:pw@localhost:5432/sisrep';
+// La contraseña de la URL se genera en cada corrida.
+const DATABASE_URL = `postgres://app_rw:${randomBytes(12).toString('hex')}@localhost:5432/sisrep`;
 // Mínimo para arrancar sin llave: NODE_ENV explícito en development (o test).
 const VALID = { DATABASE_URL, NODE_ENV: 'development' };
 
@@ -10,6 +11,14 @@ const pemBase64 = (pem: string | Buffer) => Buffer.from(pem).toString('base64');
 const es256 = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
 const PRIVATE_KEY = pemBase64(es256.privateKey.export({ type: 'pkcs8', format: 'pem' }));
 const PUBLIC_KEY = pemBase64(es256.publicKey.export({ type: 'spki', format: 'pem' }));
+// Llaves del 2FA generadas en cada corrida: 32 bytes en base64.
+const mfaKey = () => randomBytes(32).toString('base64');
+const MFA_KEYS = {
+  MFA_ENCRYPTION_KEY: mfaKey(),
+  MFA_ENCRYPTION_KEY_ID: 'e1',
+  MFA_RECOVERY_HMAC_KEY: mfaKey(),
+  MFA_RECOVERY_HMAC_KEY_ID: 'h1',
+};
 
 const issuesOf = (env: NodeJS.ProcessEnv): string => {
   try {
@@ -37,6 +46,7 @@ describe('loadConfig', () => {
         previousKey: null,
         allowedOrigins: ['http://localhost:8080', 'http://localhost:5173'],
       },
+      mfa: { encryption: null, recoveryHmac: null },
     });
   });
 
@@ -90,7 +100,12 @@ describe('loadConfig', () => {
       expect(issuesOf({ DATABASE_URL, NODE_ENV: 'production' })).toMatch(/^JWT_PRIVATE_KEY:/m);
       expect(issuesOf({ DATABASE_URL, NODE_ENV: 'Development' })).toMatch(/^NODE_ENV:/m);
       // Con llave, NODE_ENV puede faltar; la efímera queda deshabilitada.
-      const withKey = loadConfig({ DATABASE_URL, JWT_PRIVATE_KEY: PRIVATE_KEY, JWT_KEY_ID: 'k' });
+      const withKey = loadConfig({
+        DATABASE_URL,
+        JWT_PRIVATE_KEY: PRIVATE_KEY,
+        JWT_KEY_ID: 'k',
+        ...MFA_KEYS,
+      });
       expect(withKey.nodeEnv).toBe('development');
       expect(withKey.auth.allowEphemeralKey).toBe(false);
     });
@@ -99,6 +114,7 @@ describe('loadConfig', () => {
       const config = loadConfig({
         ...VALID,
         NODE_ENV: 'production',
+        ...MFA_KEYS,
         JWT_PRIVATE_KEY: PRIVATE_KEY,
         JWT_KEY_ID: 'k2',
         JWT_PREVIOUS_PUBLIC_KEY: PUBLIC_KEY,
@@ -144,6 +160,49 @@ describe('loadCliConfig', () => {
     expect(loadCliConfig({ ...VALID, NODE_ENV: 'production' })).toEqual({
       nodeEnv: 'production',
       databaseUrl: VALID.DATABASE_URL,
+    });
+  });
+
+  describe('llaves del 2FA (ADR-020 §3, ADR-025 §1)', () => {
+    it('en producción exige la llave de cifrado y la de HMAC de los códigos', () => {
+      const issues = issuesOf({ ...VALID, NODE_ENV: 'production' });
+      expect(issues).toMatch(
+        /^MFA_ENCRYPTION_KEY: es obligatoria salvo con NODE_ENV=development o test/m,
+      );
+      expect(issues).toMatch(
+        /^MFA_RECOVERY_HMAC_KEY: es obligatoria salvo con NODE_ENV=development o test/m,
+      );
+    });
+
+    it('decodifica las llaves con su id y la anterior para rotar', () => {
+      const previous = mfaKey();
+      const config = loadConfig({
+        ...VALID,
+        ...MFA_KEYS,
+        MFA_PREVIOUS_ENCRYPTION_KEY: previous,
+        MFA_PREVIOUS_ENCRYPTION_KEY_ID: 'e0',
+      });
+      expect(config.mfa.encryption?.current.id).toBe('e1');
+      expect(config.mfa.encryption?.current.key).toEqual(
+        Buffer.from(MFA_KEYS.MFA_ENCRYPTION_KEY, 'base64'),
+      );
+      expect(config.mfa.encryption?.previous?.id).toBe('e0');
+      expect(config.mfa.encryption?.previous?.key).toEqual(Buffer.from(previous, 'base64'));
+      expect(config.mfa.recoveryHmac?.current.id).toBe('h1');
+      expect(config.mfa.recoveryHmac?.previous).toBeUndefined();
+    });
+
+    it('rechaza una llave que no mide 32 bytes y una llave sin id', () => {
+      const short = randomBytes(16).toString('base64');
+      expect(issuesOf({ ...VALID, ...MFA_KEYS, MFA_ENCRYPTION_KEY: short })).toMatch(
+        /^MFA_ENCRYPTION_KEY: debe ser una llave de 32 bytes en base64/m,
+      );
+      expect(issuesOf({ ...VALID, ...MFA_KEYS, MFA_RECOVERY_HMAC_KEY_ID: '' })).toMatch(
+        /^MFA_RECOVERY_HMAC_KEY_ID:/m,
+      );
+      expect(issuesOf({ ...VALID, ...MFA_KEYS, MFA_PREVIOUS_ENCRYPTION_KEY: mfaKey() })).toMatch(
+        /^MFA_PREVIOUS_ENCRYPTION_KEY_ID:/m,
+      );
     });
   });
 });

@@ -17,6 +17,7 @@ export function testAppConfig(overrides: Partial<AppConfig> = {}): AppConfig {
       previousKey: null,
       allowedOrigins: ['http://localhost:8080'],
     },
+    mfa: { encryption: null, recoveryHmac: null },
     ...overrides,
   };
 }

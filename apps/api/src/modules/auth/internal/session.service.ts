@@ -69,8 +69,10 @@ export class SessionService {
     account: AccountState,
     sessionId: string,
     branchId: string | null,
+    // true si la sesión ya verificó el 2FA (auth_session.mfa_verified_at no es nulo).
+    mfaVerified = false,
   ): Promise<IssuedTokens> {
-    const scope = scopeFor(account);
+    const scope = scopeFor(account, mfaVerified);
     const accessToken = await this.tokens.sign({
       sub: account.id,
       org: account.organizationId,
@@ -136,6 +138,7 @@ export class SessionService {
         session.account,
         found.sessionId,
         session.activeBranchId,
+        session.mfaVerifiedAt !== null,
       );
       return { kind: 'ok' as const, tokens: { ...issued, refreshToken: next } };
     });
@@ -153,6 +156,7 @@ export class SessionService {
         lastSeenAt: authSession.lastSeenAt,
         absoluteExpiresAt: authSession.absoluteExpiresAt,
         revokedAt: authSession.revokedAt,
+        mfaVerifiedAt: authSession.mfaVerifiedAt,
       })
       .from(authSession)
       .where(eq(authSession.id, sessionId));

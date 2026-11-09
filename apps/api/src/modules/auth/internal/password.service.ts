@@ -26,6 +26,8 @@ import { AuthPolicyService } from './auth-policy.js';
 import type { RequestAuth } from './auth.guard.js';
 import { CredentialAttempts, LOGIN_ATTEMPT_REASONS, loginFailed } from './credential-attempts.js';
 import { LoginService } from './login.service.js';
+import { resetMfaCounters } from './mfa-attempts.js';
+import { MfaService } from './mfa.service.js';
 import { normalizePassword, type PasswordIssue, PasswordPolicy } from './password-policy.js';
 import { type ClientMeta, type IssuedTokens, SessionService } from './session.service.js';
 
@@ -70,8 +72,8 @@ export interface PasswordResetTarget {
 }
 
 // Efecto del reset (ADR-024 §5 y §6), compartido entre el endpoint y el comando reset-password:
-// temporal con vencimiento, PENDING_PASSWORD_CHANGE, sesiones revocadas, contador en cero, evento de
-// auditoría e invariante de ADMIN. Todo en la transacción recibida.
+// temporal con vencimiento, PENDING_PASSWORD_CHANGE, sesiones revocadas, contador de contraseña y los
+// dos del 2FA en cero (R-04), evento de auditoría e invariante de ADMIN. Todo en la transacción recibida.
 export async function applyPasswordReset(
   tx: Transaction,
   target: PasswordResetTarget,
@@ -94,12 +96,13 @@ export async function applyPasswordReset(
     .set({ revokedAt: sql`now()`, revokedReason: 'PASSWORD_RESET' })
     .where(and(eq(authSession.userId, target.id), isNull(authSession.revokedAt)))
     .returning({ id: authSession.id });
+  await resetMfaCounters(tx, target, 'PASSWORD_RESET');
   await audit({
     action: 'auth.password_reset',
     entityType: 'app_user',
     entityId: target.id,
     after: { status: 'PENDING_PASSWORD_CHANGE', failedLoginCount: 0 },
-    reason: `Contraseña temporal emitida; ${revoked.length} sesiones revocadas`,
+    reason: `Contraseña temporal emitida; ${revoked.length} sesiones revocadas; contadores del 2FA en cero`,
   });
   await assertAdminCanLogIn(tx, target.organizationId);
   return updated!.passwordExpiresAt!;
@@ -122,6 +125,7 @@ export class PasswordService {
     private readonly sessions: SessionService,
     private readonly permissions: PermissionService,
     private readonly audit: AuditService,
+    private readonly mfa: MfaService,
   ) {}
 
   // Confirma la contraseña actual de una cuenta con sesión, contando el intento en ADR-023. Devuelve
@@ -241,6 +245,8 @@ export class PasswordService {
   ): Promise<ResetResult> {
     const actor = auth.account;
     if (!(await this.permissions.has(actor, 'usuario.gestionar'))) throw new ForbiddenException();
+    // ADR-025 §2: ADMIN con paso reciente, antes de gastar un intento de contraseña.
+    await this.mfa.requireStepUp(auth);
     await this.confirmCurrentPassword(actor, normalizePassword(actorPassword), meta);
 
     const target = await loadAccountState(this.db, targetId).catch(() => null);

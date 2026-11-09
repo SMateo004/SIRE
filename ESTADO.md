@@ -132,12 +132,20 @@ Reemplaza la numeración de `docs/arranque.md` §3. Un PR cada 2 o 3 pasos; 0B.3
 | 0B.3 | Login, JWT, refresh rotativo, sesiones, retraso progresivo, rate limit de ráfagas, `unlock-user` |
 | 0B.4 | Alcance `password_change`, cambio de contraseña y reset por el admin |
 | 0B.5 | 2FA TOTP (enrolar, verificar, códigos de recuperación, `reset-mfa`) |
-| 0B.6 | Guard RBAC, permisos por sucursal y organización, 404 entre sucursales, usuarios y roles, `GET /audit-events` |
+| 0B.6 | Guard que deniega por defecto, permisos por sucursal y organización, 404 entre sucursales, barrido de campos de costo y margen, tests IDOR, comando `create-user` y roles provisionales. La API de usuarios y roles y `GET /audit-events` pasan al HITO 3 |
 | 0B.7 | Filtrado de campos sensibles en los serializadores |
 | 0B.8 | Estaciones y PIN |
-| 0B.9 | Cabeceras (CSP, HSTS), CORS, rate limit global, `FSTWRN004`; **build Docker multietapa con solo dependencias de producción y usuario no root**; **semáforos de verificación (contraseña y PIN en pools separados, suma ≤ `UV_THREADPOOL_SIZE`), R-03** |
-| 0B.10 | Backups cifrados y restauración probada |
+| 0B.9 | Cabeceras (CSP, HSTS), CORS; **build Docker multietapa con solo dependencias de producción y usuario no root**; **semáforo de verificación de contraseñas, R-03** |
+| 0B.10 | Backups cifrados y restauración probada; **purga de `login_attempt` y `mfa_attempt` a los 90 días, con test** (condición del nivel 2); **rol de base de datos de solo lectura** para las consultas de los runbooks (solo `SELECT` sobre `audit_event`) |
 | 0B.11 | Modelo de amenazas STRIDE v0 |
+
+**Alcance congelado del HITO 2 (2026-11-08):** desde ahora, a 0B.6, 0B.9 y 0B.10 solo entra lo que cierre una vulnerabilidad concreta. Lo demás va a esta lista.
+
+| Después del piloto | Sale de | Por qué no cierra una vulnerabilidad concreta |
+|---|---|---|
+| Rate limit global | 0B.9 | El login ya tiene límite de ráfagas y el semáforo de R-03 protege lo caro; el resto de las rutas exige sesión |
+| `FSTWRN004` | 0B.9 | Aviso de Fastify en el arranque, sin efecto de seguridad |
+| Pool de verificación de PIN | 0B.9 | El PIN está pospuesto; vuelve con él |
 
 Fuera de 0B: la subida de NestJS a 12.2.0 con el retiro de la excepción de fastify, en un PR propio desde el 02/11/2026; idempotencia (ADR-008), en los HITOS 5/6.
 
@@ -145,7 +153,34 @@ Conocido y no resuelto: los commits 0A.1–0A.3 no pasan lint en una copia limpi
 
 ## Notas de despliegue (desde 0B.3)
 
-> **Ningún entorno alcanzable desde internet antes de 0B.5.** Hasta que exista el 2FA de ADMIN (0B.5), una contraseña de administrador adivinada o robada da acceso al enrolamiento de su 2FA (R-02). Hasta entonces el sistema corre solo en desarrollo local o en redes cerradas, sin puertos abiertos a internet.
+> **Condición de exposición en dos niveles** (enmienda del 2026-11-08; reemplaza la condición única de cuatro puntos). Ningún nivel se abre sin el anterior.
+>
+> **Base, para cualquier entorno fuera de un desarrollo local:**
+> 1. el PR #15 (0B.3b, retraso "no antes de") está fusionado en `main`;
+> 2. 0B.4 (cambio y reset de contraseña) está fusionado en `main`;
+> 3. 0B.5 (2FA de ADMIN, códigos de recuperación, paso reciente y la corrección de R-04) está fusionado en `main`;
+> 4. R-02 de `docs/seguridad/modelo-amenazas.md` está revisado con el 2FA ya en `main`.
+>
+> **Nivel 1 — staging privado:** alcanzable solo por VPN o por una lista de IP permitidas en el firewall o el proxy, nunca abierto a todo internet. Exige, además de la base:
+> 1. 0B.6 fusionado en `main` (guard que deniega por defecto, permisos por sucursal, barrido de campos de costo y margen, tests IDOR);
+> 2. las llaves `MFA_ENCRYPTION_KEY` y `MFA_RECOVERY_HMAC_KEY` de ese entorno tienen un respaldo aparte de la base, verificado (ADR-025, anexo);
+> 3. **TLS (HTTPS) en el proxy**, con redirección desde HTTP. Sin TLS el sistema no funciona fuera de `localhost`: la cookie de refresh (`__Secure-sisrep_rt`) lleva `Secure`, el navegador la descarta sobre HTTP y la sesión muere con el access token, a los 10 minutos. Además, una lista de IP no cifra las contraseñas ni los códigos;
+> 4. **solo datos de prueba**: ningún producto, costo, cliente ni usuario real.
+>
+> **Nivel 2 — exposición pública o con datos reales:** cualquier entorno alcanzable desde todo internet, o con datos reales del negocio aunque sea privado. Exige, además del nivel 1 (salvo su punto 4):
+> 1. **HSTS** en el proxy;
+> 2. cabeceras de seguridad (CSP, `X-Content-Type-Options`, `Referrer-Policy`, `frame-ancestors`);
+> 3. CORS limitado a `AUTH_ALLOWED_ORIGINS`;
+> 4. imagen Docker **multietapa, sin dependencias de desarrollo** y con usuario no root;
+> 5. **límite de verificaciones concurrentes de contraseña** (R-03);
+> 6. **respaldos de la base con restauración probada**, además del de las llaves;
+> 7. **purga de `login_attempt` y `mfa_attempt` a los 90 días, antes de cargar datos reales**, con un test que compruebe que borra lo que tiene más de 90 días y conserva lo demás;
+> 8. **los tests IDOR de 0B.6 corren en el CI** antes de abrir el piloto;
+> 9. **escaneo dinámico automatizado** (ZAP baseline u otro equivalente) contra ese entorno, con los hallazgos altos corregidos;
+> 10. **acta del dueño, firmada el primer día del piloto**: acepta que la prueba de penetración externa llega antes de abrir las demás sucursales y escribe ese día la fecha tope de calendario;
+> 11. **prueba de penetración externa**, con los hallazgos altos corregidos, **antes de abrir las demás sucursales** y a más tardar **60 días corridos después del primer día del piloto** [SUPUESTO]. El piloto en una sola ubicación puede empezar con los puntos 1 a 10 cumplidos.
+>
+> Hasta cumplir el nivel 1, el sistema corre solo en desarrollo local o en redes cerradas, sin puertos abiertos a internet. Motivo (R-02): sin el 2FA de ADMIN, una contraseña de administrador adivinada o robada da acceso al enrolamiento de su 2FA. Motivo del nivel 2: con datos reales o abierto a todos, un fallo de permisos o de transporte expone costos y márgenes del negocio.
 
 Requisitos de la API para cualquier entorno que no sea un desarrollo local. La configuración se valida al arrancar: si falta algo, la API no arranca y dice qué variable falta, sin mostrar valores.
 
@@ -154,11 +189,15 @@ Requisitos de la API para cualquier entorno que no sea un desarrollo local. La c
 | `NODE_ENV` | `development` (lo fija `docker-compose.yml`) | **`production`, obligatoria.** Sin `NODE_ENV`, o con un valor distinto de `development`/`test`, no hay llave efímera. |
 | `JWT_PRIVATE_KEY` + `JWT_KEY_ID` | Opcionales: sin ellas, llave efímera (los tokens no sobreviven a un reinicio) | **Obligatorias.** Se generan con `pnpm --filter @sisrep/api gen:jwt-key`; nunca en el repositorio. |
 | `JWT_PREVIOUS_PUBLIC_KEY` + `JWT_PREVIOUS_KEY_ID` | — | Solo durante una rotación de llaves (al menos 10 minutos, la vida del access token). |
+| `MFA_ENCRYPTION_KEY` + `MFA_ENCRYPTION_KEY_ID`, `MFA_RECOVERY_HMAC_KEY` + `MFA_RECOVERY_HMAC_KEY_ID` | Opcionales: sin ellas, llaves efímeras (el 2FA enrolado no sobrevive a un reinicio) | **Obligatorias**, dos llaves distintas de 32 bytes. Se generan con `pnpm --filter @sisrep/api gen:mfa-keys`; nunca en el repositorio. Perder la de cifrado obliga a todos a enrolar de nuevo (`reset-mfa`). |
+| `MFA_PREVIOUS_…_KEY` + `…_KEY_ID` | — | Solo durante una rotación, mientras queden secretos o códigos calculados con la llave anterior. |
 | `AUTH_ALLOWED_ORIGINS` | `http://localhost:8080` | **Obligatoria en producción:** el origen exacto de la web (`https://…`, sin barra final). |
 | `TRUST_PROXY` | `172.30.0.10`, la IP fija de Caddy en la red de Compose | **La IP exacta del proxy de ese entorno.** Nunca `true` ni rangos. `false` solo si la API se expone directo. Con un valor equivocado, todas las peticiones comparten la IP del proxy: el retraso por IP y el rate limit afectarían a todos a la vez. |
 
 Además, en cada entorno:
-- **Retención de `login_attempt`: 90 días**, nunca menos que `knownIpDays` (30): la "IP conocida" de ADR-023 depende de ella. La purga automática llega con los backups (0B.10); hasta entonces no se borra nada.
+- **Retención de `login_attempt`: 90 días**, nunca menos que `knownIpDays` (30): la "IP conocida" de ADR-023 depende de ella. La purga automática es condición del nivel 2 (antes de cargar datos reales); hasta entonces no se borra nada.
+- **Retención de `mfa_attempt` (R-04): la misma, 90 días**, con la misma purga.
+- **Requisito para el monitoreo del HITO 7 (R-04):** debe notificar a una persona cada línea del log de errores con el evento `auth.mfa_failures_accumulated`. La API la escribe con nivel `error` por cada fallo del 2FA desde el 10.º acumulado sin acierto en el mismo contador (TOTP o códigos de recuperación), sin datos sensibles. **Mientras no exista ese monitoreo, el riesgo residual de R-04 es medio**, aunque la corrección esté fusionada.
 - La API no debe ser alcanzable sin pasar por el proxy. Aunque lo fuera, una petición directa conserva su IP real, porque solo cuenta el `X-Forwarded-For` del proxy de confianza.
 - Primera vez con la red nueva de Compose (subred `172.30.0.0/24`): `docker compose down` (sin `-v`) antes de `up`.
 - Después de migrar una base existente a 0003: volver a correr `pnpm db:seed -- --yes-dev-seed` en desarrollo, o `create-admin` en una instalación nueva (`user_branch_role` no se migró).
