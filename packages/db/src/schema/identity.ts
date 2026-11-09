@@ -208,6 +208,8 @@ export const role = pgTable(
     scope: accessScope().notNull(),
     // Clave estable de los roles del sistema ('ADMIN'). El nombre se puede editar; la clave no (ADR-006 §2).
     systemKey: text(),
+    // Sembrado con permisos que el dueño todavía no confirmó (E-28); el admin lo puede editar.
+    provisional: boolean().notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

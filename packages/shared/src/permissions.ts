@@ -93,21 +93,25 @@ export const DEFAULT_ROLE_PERMISSIONS = {
   seller: [
     'producto.ver',
     'stock.ver',
-    'stock.ver_otras_sucursales',
-    'transferencia.solicitar',
     'venta.crear',
     // [SUPUESTO] ADR-006: los documentos no dicen si el vendedor gestiona clientes.
     'cliente.gestionar',
   ],
-  warehouse: [
-    'producto.ver',
-    'stock.ver',
-    'stock.ver_otras_sucursales',
-    'stock.reubicar',
-    // [SUPUESTO] ADR-006: los documentos no dicen si el almacenista solicita transferencias.
-    'transferencia.solicitar',
-    'transferencia.enviar',
-    'transferencia.recibir',
-    'compra.recepcionar',
-  ],
+  warehouse: ['producto.ver', 'stock.ver', 'stock.reubicar', 'compra.recepcionar'],
 } as const satisfies Record<string, readonly PermissionKey[]>;
+
+// Los dos roles con los que nace cada organización (migración 0009, create-admin, seed).
+export const PROVISIONAL_ROLES = [
+  {
+    name: 'Vendedor',
+    description: 'Provisional hasta confirmar E-28.',
+    scope: 'BRANCH',
+    permissions: DEFAULT_ROLE_PERMISSIONS.seller,
+  },
+  {
+    name: 'Almacenista',
+    description: 'Provisional hasta confirmar E-28.',
+    scope: 'BRANCH',
+    permissions: DEFAULT_ROLE_PERMISSIONS.warehouse,
+  },
+] as const;

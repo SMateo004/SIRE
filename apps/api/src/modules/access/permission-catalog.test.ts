@@ -1,4 +1,4 @@
-import { ACCESS_SCOPES, PERMISSIONS } from '@sisrep/shared';
+import { ACCESS_SCOPES, DEFAULT_ROLE_PERMISSIONS, PERMISSIONS } from '@sisrep/shared';
 import { describe, expect, it } from 'vitest';
 
 // B6-01 (ADR-006 §5): el guard decide organización o sucursal con la columna scope del catálogo.
@@ -25,5 +25,32 @@ describe('catálogo de permisos', () => {
 
   it('las claves no se repiten', () => {
     expect(new Set(PERMISSIONS.map((p) => p.key)).size).toBe(PERMISSIONS.length);
+  });
+});
+
+// B6-21: la tabla que aprobó el dueño. Cambiarla es una decisión, no un ajuste de este test.
+describe('roles provisionales', () => {
+  it('Vendedor y Almacenista tienen exactamente los permisos aprobados', () => {
+    expect([...DEFAULT_ROLE_PERMISSIONS.seller].sort()).toEqual([
+      'cliente.gestionar',
+      'producto.ver',
+      'stock.ver',
+      'venta.crear',
+    ]);
+    expect([...DEFAULT_ROLE_PERMISSIONS.warehouse].sort()).toEqual([
+      'compra.recepcionar',
+      'producto.ver',
+      'stock.reubicar',
+      'stock.ver',
+    ]);
+  });
+
+  it('ninguno ve costos ni márgenes', () => {
+    const restricted = ['producto.ver_costo', 'margen.ver', 'compra.registrar_costo'];
+    expect(
+      Object.values(DEFAULT_ROLE_PERMISSIONS)
+        .flat()
+        .filter((key) => restricted.includes(key)),
+    ).toEqual([]);
   });
 });

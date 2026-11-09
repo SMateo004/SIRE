@@ -100,6 +100,30 @@ async function insertRbacFixture(c: pg.Client): Promise<RbacFixture> {
 const assignSql =
   'insert into user_role_assignment (user_id, role_id, branch_id) values ($1, $2, $3)';
 
+// Vuelve a una base vacía con solo las primeras migraciones. Borra todo lo anterior.
+async function migrateFirst(db: TestDatabase, entries: number): Promise<void> {
+  const partial = mkdtempSync(join(tmpdir(), 'sisrep-mig-'));
+  try {
+    cpSync(migrationsFolder, partial, { recursive: true });
+    const journalPath = join(partial, 'meta', '_journal.json');
+    const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as { entries: unknown[] };
+    journal.entries = journal.entries.slice(0, entries);
+    writeFileSync(journalPath, JSON.stringify(journal));
+
+    await withClient(db, 'app_owner', (c) =>
+      c.query('DROP SCHEMA drizzle CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public;'),
+    );
+    const { db: ownerDb, pool } = createDatabase(db.url('app_owner'));
+    try {
+      await migrate(ownerDb, { migrationsFolder: partial });
+    } finally {
+      await pool.end();
+    }
+  } finally {
+    rmSync(partial, { recursive: true, force: true });
+  }
+}
+
 describe('esquema base (migraciones 0000–0004)', () => {
   let db: TestDatabase;
 
@@ -405,47 +429,122 @@ describe('esquema base (migraciones 0000–0004)', () => {
   // Una base de desarrollo con el seed de 0A.5 (roles con is_system) migra a 0003 sin error.
   // Borra todo lo anterior, igual que el test siguiente.
   it('0003 rellena scope y system_key de los roles existentes desde is_system', async () => {
-    const partial = mkdtempSync(join(tmpdir(), 'sisrep-mig-'));
-    try {
-      cpSync(migrationsFolder, partial, { recursive: true });
-      const journalPath = join(partial, 'meta', '_journal.json');
-      const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as { entries: unknown[] };
-      journal.entries = journal.entries.slice(0, 3);
-      writeFileSync(journalPath, JSON.stringify(journal));
-
-      await withClient(db, 'app_owner', (c) =>
-        c.query('DROP SCHEMA drizzle CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public;'),
+    await migrateFirst(db, 3);
+    await withClient(db, 'app_owner', async (c) => {
+      const orgId = await insertOrganization(c, 'Org 0A.5');
+      await c.query(
+        "insert into role (organization_id, name, is_system) values ($1, 'Admin', true), ($1, 'Vendedor', false)",
+        [orgId],
       );
-      const { db: ownerDb, pool } = createDatabase(db.url('app_owner'));
-      try {
-        await migrate(ownerDb, { migrationsFolder: partial });
-      } finally {
-        await pool.end();
-      }
-      await withClient(db, 'app_owner', async (c) => {
-        const orgId = await insertOrganization(c, 'Org 0A.5');
-        await c.query(
-          "insert into role (organization_id, name, is_system) values ($1, 'Admin', true), ($1, 'Vendedor', false)",
-          [orgId],
-        );
-      });
+    });
 
-      await runMigrations(db.url('app_owner'));
-      const roles = await withClient(db, 'app_rw', async (c) => {
-        const r = await c.query<Record<string, unknown>>(
-          `select r.name, r.scope, r.system_key,
-                  (select count(*) from role_permission rp where rp.role_id = r.id)::int as permissions
-           from role r order by r.name`,
+    await runMigrations(db.url('app_owner'));
+    const roles = await withClient(db, 'app_rw', async (c) => {
+      const r = await c.query<Record<string, unknown>>(
+        `select r.name, r.scope, r.system_key,
+                (select count(*) from role_permission rp where rp.role_id = r.id)::int as permissions
+         from role r order by r.name`,
+      );
+      return r.rows;
+    });
+    // Vendedor llega con 0 permisos por 0003 y recibe los suyos en 0009, que además crea Almacenista.
+    expect(roles).toEqual([
+      { name: 'Admin', scope: 'ORGANIZATION', system_key: 'ADMIN', permissions: 49 },
+      { name: 'Almacenista', scope: 'BRANCH', system_key: null, permissions: 4 },
+      { name: 'Vendedor', scope: 'BRANCH', system_key: null, permissions: 4 },
+    ]);
+  });
+
+  it('0009 crea los roles provisionales por organización y deja solo los permisos aprobados', async () => {
+    await migrateFirst(db, 9);
+    const { orgA, orgB, sellerId, otherId, userId } = await withClient(
+      db,
+      'app_owner',
+      async (c) => {
+        const one = async (text: string, values: unknown[]) =>
+          (await c.query<{ id: string }>(text, values)).rows[0]!.id;
+        const roleSql =
+          "insert into role (organization_id, name, scope) values ($1, $2, 'BRANCH') returning id";
+        const orgA = await insertOrganization(c, 'Con Vendedor');
+        const orgB = await insertOrganization(c, 'Sin roles');
+        const sellerId = await one(roleSql, [orgA, 'vendedor']);
+        const otherId = await one(roleSql, [orgA, 'Cajero']);
+        for (const key of [
+          'producto.ver',
+          'stock.ver',
+          'stock.ver_otras_sucursales',
+          'transferencia.solicitar',
+          'venta.crear',
+          'cliente.gestionar',
+          'producto.ver_costo',
+          'margen.ver',
+          'compra.registrar_costo',
+        ]) {
+          await c.query('insert into role_permission (role_id, permission_key) values ($1, $2)', [
+            sellerId,
+            key,
+          ]);
+        }
+        await c.query(
+          "insert into role_permission (role_id, permission_key) values ($1, 'stock.ver_otras_sucursales')",
+          [otherId],
         );
-        return r.rows;
-      });
-      expect(roles).toEqual([
-        { name: 'Admin', scope: 'ORGANIZATION', system_key: 'ADMIN', permissions: 49 },
-        { name: 'Vendedor', scope: 'BRANCH', system_key: null, permissions: 0 },
+        const branchId = await one(
+          "insert into branch (organization_id, code, name) values ($1, 'R1', 'Sucursal') returning id",
+          [orgA],
+        );
+        const userId = await one(
+          "insert into app_user (organization_id, username, full_name, password_hash) values ($1, 'v', 'X', 'h') returning id",
+          [orgA],
+        );
+        await c.query(assignSql, [userId, sellerId, branchId]);
+        return { orgA, orgB, sellerId, otherId, userId };
+      },
+    );
+
+    await runMigrations(db.url('app_owner'));
+    await withClient(db, 'app_rw', async (c) => {
+      const permissionsOf = async (organizationId: string, name: string) =>
+        (
+          await c.query<{ permission_key: string }>(
+            `select p.permission_key from role_permission p join role r on r.id = p.role_id
+             where r.organization_id = $1 and lower(r.name) = $2 order by 1`,
+            [organizationId, name],
+          )
+        ).rows.map((row) => row.permission_key);
+      const seller = ['cliente.gestionar', 'producto.ver', 'stock.ver', 'venta.crear'];
+      const warehouse = ['compra.recepcionar', 'producto.ver', 'stock.reubicar', 'stock.ver'];
+
+      expect(await permissionsOf(orgA, 'vendedor')).toEqual(seller);
+      expect(await permissionsOf(orgA, 'almacenista')).toEqual(warehouse);
+      expect(await permissionsOf(orgB, 'vendedor')).toEqual(seller);
+      expect(await permissionsOf(orgB, 'almacenista')).toEqual(warehouse);
+
+      const { rows: roles } = await c.query<{ id: string; scope: string; provisional: boolean }>(
+        'select id, scope, provisional from role where organization_id = $1 order by name',
+        [orgA],
+      );
+      expect(roles.map((r) => [r.scope, r.provisional])).toEqual([
+        ['BRANCH', true],
+        ['BRANCH', false],
+        ['BRANCH', true],
       ]);
-    } finally {
-      rmSync(partial, { recursive: true, force: true });
-    }
+      expect(roles.map((r) => r.id)).toEqual(expect.arrayContaining([sellerId, otherId]));
+
+      // Un rol que no es de los dos conserva lo suyo.
+      const { rows: other } = await c.query(
+        'select permission_key from role_permission where role_id = $1',
+        [otherId],
+      );
+      expect(other).toEqual([{ permission_key: 'stock.ver_otras_sucursales' }]);
+
+      // ADR-006 §4: quien perdió permisos ve el cambio desde el siguiente request.
+      const { rows: users } = await c.query<{ perm_version: number }>(
+        'select perm_version from app_user where id = $1',
+        [userId],
+      );
+      expect(users[0]!.perm_version).toBe(2);
+    });
   });
 
   // Va al final: borra todo lo anterior.
