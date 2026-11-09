@@ -248,6 +248,7 @@ describe('cambio y reset de contraseña (ADR-024)', () => {
       mfa_enroll: [
         'POST /api/v1/auth/mfa/enroll',
         'POST /api/v1/auth/mfa/enroll/confirm',
+        'POST /api/v1/auth/reauth',
         'POST /api/v1/auth/logout',
         'POST /api/v1/auth/logout-all',
       ],
