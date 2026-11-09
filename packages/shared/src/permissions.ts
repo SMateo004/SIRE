@@ -100,7 +100,7 @@ export const DEFAULT_ROLE_PERMISSIONS = {
   warehouse: ['producto.ver', 'stock.ver', 'stock.reubicar', 'compra.recepcionar'],
 } as const satisfies Record<string, readonly PermissionKey[]>;
 
-// Los dos roles con los que nace cada organización (migración 0009, create-admin, seed).
+// Los dos roles con los que nace cada organización (migración 0012, create-admin, seed).
 export const PROVISIONAL_ROLES = [
   {
     name: 'Vendedor',

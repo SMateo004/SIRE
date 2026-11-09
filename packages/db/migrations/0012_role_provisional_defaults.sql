@@ -1,4 +1,4 @@
--- 0009 · Vendedor y Almacenista por organización, marcados como provisionales hasta E-28 (0B.6, B6-21).
+-- 0012 · Vendedor y Almacenista por organización, marcados como provisionales hasta E-28 (0B.6, B6-21).
 ALTER TABLE "role" ADD COLUMN "provisional" boolean DEFAULT false NOT NULL;
 --> statement-breakpoint
 INSERT INTO "role" ("organization_id", "name", "description", "scope", "provisional")

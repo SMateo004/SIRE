@@ -79,7 +79,7 @@ export async function bootstrapAdmin(
         .returning({ id: organization.id });
       organizationId = created!.id;
 
-      // Las organizaciones anteriores los recibieron con la migración 0009.
+      // Las organizaciones anteriores los recibieron con la migración 0012.
       for (const { permissions, ...provisionalRole } of PROVISIONAL_ROLES) {
         const [seeded] = await tx
           .insert(role)

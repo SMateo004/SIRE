@@ -85,6 +85,13 @@
       "when": 1794200537811,
       "tag": "0011_user_mfa_enroll_session_id",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1794259328348,
+      "tag": "0012_role_provisional_defaults",
+      "breakpoints": true
     }
   ]
 }

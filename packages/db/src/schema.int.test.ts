@@ -447,7 +447,7 @@ describe('esquema base (migraciones 0000–0004)', () => {
       );
       return r.rows;
     });
-    // Vendedor llega con 0 permisos por 0003 y recibe los suyos en 0009, que además crea Almacenista.
+    // Vendedor llega con 0 permisos por 0003 y recibe los suyos en 0012, que además crea Almacenista.
     expect(roles).toEqual([
       { name: 'Admin', scope: 'ORGANIZATION', system_key: 'ADMIN', permissions: 49 },
       { name: 'Almacenista', scope: 'BRANCH', system_key: null, permissions: 4 },
@@ -455,8 +455,8 @@ describe('esquema base (migraciones 0000–0004)', () => {
     ]);
   });
 
-  it('0009 crea los roles provisionales por organización y deja solo los permisos aprobados', async () => {
-    await migrateFirst(db, 9);
+  it('0012 crea los roles provisionales por organización y deja solo los permisos aprobados', async () => {
+    await migrateFirst(db, 12);
     const { orgA, orgB, sellerId, otherId, userId } = await withClient(
       db,
       'app_owner',
