@@ -54,6 +54,8 @@ export function normalizeRecoveryCode(input: string): string {
 export { mfaAttemptsExceeded, mfaFailed } from './mfa-attempts.js';
 export const mfaAlreadyConfirmed = () =>
   new PublicHttpError(403, 'MFA_ALREADY_CONFIRMED', 'El 2FA ya está activo en esta cuenta.');
+export const reauthRequired = () =>
+  new PublicHttpError(403, 'REAUTH_REQUIRED', 'Confirma tu contraseña para continuar.');
 export const stepUpRequired = () =>
   new PublicHttpError(403, 'STEP_UP_REQUIRED', 'Confirma con tu código de autenticación.');
 
@@ -100,6 +102,8 @@ export class MfaService {
   // ADR-020 §4: crea (o reemplaza, si todavía no se confirmó) el secreto y devuelve la URI otpauth.
   async startEnrollment(auth: RequestAuth): Promise<{ otpauthUri: string }> {
     const account = auth.account;
+    if (account.mfaConfirmed) throw mfaAlreadyConfirmed();
+    await this.requireRecentProof(auth);
     const secret = generateTotpSecret();
     const sealed = sealSecret(this.keys.encryption, secret);
     // Un 2FA confirmado no se reemplaza por esta vía (403): solo con mfa-reset o reset-mfa. La
@@ -126,6 +130,7 @@ export class MfaService {
   ): Promise<{ tokens: IssuedTokens; recoveryCodes: string[] }> {
     const account = auth.account;
     if (account.mfaConfirmed) throw mfaAlreadyConfirmed();
+    await this.requireRecentProof(auth);
     const attempt = await this.reserve(auth, meta, 'ENROLL', 'TOTP');
     const [row] = await this.db.select().from(userMfa).where(eq(userMfa.userId, account.id));
     const step =
@@ -233,6 +238,26 @@ export class MfaService {
         ),
       );
     if (!recent) throw stepUpRequired();
+  }
+
+  // ADR-030: activar el 2FA exige, a cualquier usuario, haber probado hace poco la contraseña o un
+  // TOTP en esta sesión. Sin esto, una sesión robada activaría el 2FA y dejaría fuera a su dueño.
+  private async requireRecentProof(auth: RequestAuth): Promise<void> {
+    const policy = await this.policies.get(auth.account.organizationId);
+    const since = sql`now() - make_interval(mins => ${policy.stepUpMinutes})`;
+    const [recent] = await this.db
+      .select({ id: authSession.id })
+      .from(authSession)
+      .where(
+        and(
+          eq(authSession.id, auth.sessionId),
+          or(
+            sql`${authSession.passwordVerifiedAt} > ${since}`,
+            sql`${authSession.mfaVerifiedAt} > ${since}`,
+          ),
+        ),
+      );
+    if (!recent) throw reauthRequired();
   }
 
   // POST /users/:id/mfa-reset (ADR-020 §7): borra el 2FA del objetivo, revoca sus sesiones y lo deja

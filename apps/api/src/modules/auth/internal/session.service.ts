@@ -54,6 +54,8 @@ export class SessionService {
         ip: meta.ip,
         userAgent: meta.userAgent,
         absoluteExpiresAt: sql`now() + make_interval(hours => ${policy.absoluteHours})`,
+        // Toda sesión nace de una contraseña recién verificada (ADR-030).
+        passwordVerifiedAt: sql`now()`,
       })
       .returning({ id: authSession.id, absoluteExpiresAt: authSession.absoluteExpiresAt });
     const raw = generateRefreshToken();
