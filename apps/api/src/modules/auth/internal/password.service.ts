@@ -231,6 +231,13 @@ export class PasswordService {
       }
       const branchId = auth.branchId ?? (await defaultBranchId(tx, account));
       const tokens = await this.sessions.create(tx, account, branchId, meta);
+      // ADR-031: de las sesiones de esta cuenta, solo esta puede enrolar a un ADMIN sin 2FA.
+      if (auth.account.status === 'PENDING_PASSWORD_CHANGE') {
+        await tx
+          .update(authSession)
+          .set({ temporaryPasswordChangedAt: sql`now()` })
+          .where(eq(authSession.id, tokens.sessionId));
+      }
       await this.audit.record(
         tx,
         {

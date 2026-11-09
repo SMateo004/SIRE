@@ -13,7 +13,7 @@ import {
   userMfa,
   userMfaRecoveryCode,
 } from '@sisrep/db';
-import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { randomBytes } from 'node:crypto';
 import type { Logger } from 'pino';
 import { AuditService, type AuditEventInput } from '../../../infra/audit/index.js';
@@ -58,6 +58,12 @@ export const mfaAlreadyConfirmed = () =>
   new PublicHttpError(403, 'MFA_ALREADY_CONFIRMED', 'El 2FA ya está activo en esta cuenta.');
 export const reauthRequired = () =>
   new PublicHttpError(403, 'REAUTH_REQUIRED', 'Confirma tu contraseña para continuar.');
+export const enrollSessionRequired = () =>
+  new PublicHttpError(
+    403,
+    'ENROLL_SESSION_REQUIRED',
+    'El 2FA se activa desde la sesión en la que cambiaste tu contraseña temporal.',
+  );
 export const stepUpRequired = () =>
   new PublicHttpError(403, 'STEP_UP_REQUIRED', 'Confirma con tu código de autenticación.');
 
@@ -105,7 +111,8 @@ export class MfaService {
   async startEnrollment(auth: RequestAuth): Promise<{ otpauthUri: string }> {
     const account = auth.account;
     if (account.mfaConfirmed) throw mfaAlreadyConfirmed();
-    await this.requireRecentPassword(auth);
+    if (account.isAdmin) await this.requireTemporaryPasswordSession(auth);
+    else await this.requireRecentPassword(auth);
     const secret = generateTotpSecret();
     const sealed = sealSecret(this.keys.encryption, secret);
     // Un 2FA confirmado no se reemplaza por esta vía (403): solo con mfa-reset o reset-mfa. La
@@ -132,6 +139,7 @@ export class MfaService {
   ): Promise<{ tokens: IssuedTokens; recoveryCodes: string[] }> {
     const account = auth.account;
     if (account.mfaConfirmed) throw mfaAlreadyConfirmed();
+    if (account.isAdmin) await this.requireTemporaryPasswordSession(auth);
     const attempt = await this.reserve(auth, meta, 'ENROLL', 'TOTP');
     const [row] = await this.db.select().from(userMfa).where(eq(userMfa.userId, account.id));
     const step =
@@ -239,6 +247,18 @@ export class MfaService {
         ),
       );
     if (!recent) throw stepUpRequired();
+  }
+
+  // ADR-031, opción C: un ADMIN sin 2FA solo enrola desde la sesión que cambió su contraseña
+  // temporal. Conocer la contraseña actual no alcanza, y eso es lo que cierra R-02.
+  private async requireTemporaryPasswordSession(auth: RequestAuth): Promise<void> {
+    const [session] = await this.db
+      .select({ id: authSession.id })
+      .from(authSession)
+      .where(
+        and(eq(authSession.id, auth.sessionId), isNotNull(authSession.temporaryPasswordChangedAt)),
+      );
+    if (!session) throw enrollSessionRequired();
   }
 
   // ADR-031: iniciar el enrolamiento exige la contraseña verificada en esta sesión hace poco. Solo
