@@ -22,3 +22,18 @@ export {
   TOKEN_SCOPES,
   type TokenScope,
 } from './auth.js';
+export {
+  catalogSearchItemBasic,
+  catalogSearchItemWithCost,
+  catalogSearchQuery,
+  catalogSearchResponse,
+  catalogSearchResponseBasic,
+  catalogSearchResponseWithCost,
+  EQUIVALENCE_TYPES,
+  PRODUCT_CODE_TYPES,
+  productEquivalentsParams,
+  productEquivalentsResponse,
+  type CatalogSearchQuery,
+  type CatalogSearchResponse,
+  type ProductEquivalentsResponse,
+} from './catalog-search.js';
