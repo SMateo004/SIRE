@@ -53,6 +53,9 @@ jobs:
       - run: pnpm build:packages
       # Testcontainers usa el Docker del runner (ADR-002).
       - run: pnpm test:int
+      - name: Diagnóstico 57P01
+        if: always()
+        run: cat /tmp/diag-57p01.log || true
 
   secrets:
     name: Secretos (gitleaks)

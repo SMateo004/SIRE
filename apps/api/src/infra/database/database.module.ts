@@ -3,6 +3,7 @@ import { createDatabase, type Database, type DatabaseConnection } from '@sisrep/
 import type { Logger } from 'pino';
 import { APP_CONFIG, type AppConfig } from '../config/index.js';
 import { LOGGER } from '../logging/index.js';
+import { tagPool } from '../../testing/diag-57p01.js';
 
 export const DATABASE = Symbol('DATABASE');
 const DATABASE_CONNECTION = Symbol('DATABASE_CONNECTION');
@@ -46,6 +47,7 @@ export class DatabaseHealth implements OnApplicationShutdown {
         });
         // Un error en una conexión inactiva (ej. la base se reinició) no debe tumbar el proceso.
         connection.pool.on('error', (err) => logger.warn({ err }, 'Error en conexión inactiva'));
+        tagPool(connection.pool, 'app');
         return connection;
       },
       inject: [APP_CONFIG, LOGGER],

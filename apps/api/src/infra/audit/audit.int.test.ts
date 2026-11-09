@@ -15,6 +15,9 @@ import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { configureApp, createAdapter } from '../../app.js';
 import { AppModule } from '../../app.module.js';
+import { setDiagFile, snapshotSockets, tagPool, writeSnapshot } from '../../testing/diag-57p01.js';
+
+setDiagFile('audit');
 import type { AppConfig } from '../config/index.js';
 import { DATABASE } from '../database/index.js';
 import { Public } from '../http/index.js';
@@ -66,11 +69,14 @@ describe('auditoría contra PostgreSQL real (ADR-021)', () => {
     tdb = await startTestDatabase();
     await tdb.migrate();
     conn = createDatabase(tdb.url('app_rw'));
+    tagPool(conn.pool, 'test');
   });
 
   afterAll(async () => {
     await conn?.pool.end();
+    const snap = snapshotSockets();
     await tdb?.container.stop();
+    writeSnapshot(snap);
   });
 
   beforeEach(async () => {

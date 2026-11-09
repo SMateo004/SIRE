@@ -15,6 +15,9 @@ import { ARGON2_PARAMS, PasswordHasher } from '../../infra/crypto/index.js';
 import { createLogger, PinoNestLogger } from '../../infra/logging/index.js';
 import { testAppConfig } from '../../testing/app-config.js';
 import { REFRESH_COOKIE } from './index.js';
+import { setDiagFile, snapshotSockets, tagPool, writeSnapshot } from '../../testing/diag-57p01.js';
+
+setDiagFile('auth');
 
 // ADR-005 y ADR-023 contra PostgreSQL real, por HTTP y con el módulo completo. Cada caso usa su
 // propia IP (remoteAddress) para que los contadores de intentos y el rate limit no se mezclen.
@@ -109,6 +112,7 @@ describe('autenticación (ADR-005)', () => {
     tdb = await startTestDatabase();
     await tdb.migrate();
     conn = createDatabase(tdb.url('app_rw'));
+    tagPool(conn.pool, 'test');
     await seedDev(conn.db, { nodeEnv: 'test', allow: true, password: PASSWORD }, hasher);
 
     const config = testAppConfig({
@@ -138,7 +142,9 @@ describe('autenticación (ADR-005)', () => {
   afterAll(async () => {
     await app?.close();
     await conn?.pool.end();
+    const snap = snapshotSockets();
     await tdb?.container.stop();
+    writeSnapshot(snap);
   });
 
   describe('login', () => {

@@ -5,6 +5,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { PasswordHasher } from '../infra/crypto/index.js';
 import { BootstrapAdminError, bootstrapAdmin } from './bootstrap-admin.js';
 import { DEV_SEED, SeedRefusedError, seedDev } from './seed-dev.js';
+import { setDiagFile, snapshotSockets, tagPool, writeSnapshot } from '../testing/diag-57p01.js';
+
+setDiagFile('cli');
 
 // 0A.5 y 0B.1 contra PostgreSQL real, conectados como app_rw (como en producción).
 describe('seed de desarrollo y create-admin', () => {
@@ -40,11 +43,14 @@ describe('seed de desarrollo y create-admin', () => {
     tdb = await startTestDatabase();
     await tdb.migrate();
     conn = createDatabase(tdb.url('app_rw'));
+    tagPool(conn.pool, 'test');
   });
 
   afterAll(async () => {
     await conn?.pool.end();
+    const snap = snapshotSockets();
     await tdb?.container.stop();
+    writeSnapshot(snap);
   });
 
   // ADR-006 §5: la fuente de verdad es PERMISSIONS de @sisrep/shared; la migración 0003 la siembra.
