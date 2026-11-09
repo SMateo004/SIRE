@@ -6,7 +6,7 @@ import { startTestDatabase, type TestDatabase } from '@sisrep/db/testing';
 import { type TokenScope } from '@sisrep/shared';
 import { randomBytes } from 'node:crypto';
 import { Writable } from 'node:stream';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { configureApp, createAdapter } from '../../app.js';
 import { AppModule } from '../../app.module.js';
 import { ResetMfaError, resetMfa } from '../../cli/reset-mfa-core.js';
@@ -25,6 +25,7 @@ import { testAppConfig } from '../../testing/app-config.js';
 import { FrozenAttemptClock } from '../../testing/frozen-clock.js';
 import { enrollMfa, secretFromUri, totpNow } from '../../testing/mfa-client.js';
 import { REFRESH_COOKIE } from './index.js';
+import { AuthPolicyService, DEFAULT_AUTH_POLICY } from './internal/auth-policy.js';
 import { AttemptClock } from './internal/credential-attempts.js';
 import {
   formatRecoveryCode,
@@ -1122,7 +1123,11 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
       const ip = nextIp();
       const session = await login(target.username, ip);
       expect(session.scope).toBe('mfa_enroll');
-      const enrolled = await enrollMfa(app, session.accessToken, ip);
+      // Sin contraseña temporal no puede enrolar (ADR-031): el reset del 2FA solo no alcanza.
+      const denied = await post('/api/v1/auth/mfa/enroll', session.accessToken, undefined, ip);
+      expect(denied.json()).toMatchObject({ error: { code: 'ENROLL_SESSION_REQUIRED' } });
+      const { accessToken } = await changeTemporaryPassword(target, ip);
+      const enrolled = await enrollMfa(app, accessToken, ip);
 
       await lockBothCounters(target.id);
       await resetMfa(conn.db, { username: target.username });
@@ -1170,7 +1175,8 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
           expect.objectContaining({ actor_user_id: first.id }),
         ]);
       }
-      expect(await auditCount('auth.password_changed', second.id)).toBe(1);
+      // Uno del enrolamiento inicial por la temporal y otro de este reset.
+      expect(await auditCount('auth.password_changed', second.id)).toBe(2);
       expect(await auditCount('mfa.enrolled', second.id)).toBe(2);
     });
   });
@@ -1261,99 +1267,169 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
     await expectPartialLogin(admin, 'mfa_enroll');
   });
 
-  describe('paso reciente para enrolar (ADR-031)', () => {
-    it('35. una sesión full robada no activa el 2FA sin contraseña ni 2FA vigente', async () => {
-      const victim = await createUser();
-      const { accessToken, scope } = await login(victim.username);
-      expect(scope).toBe('full');
-      // La sesión sigue válida, pero nadie probó la contraseña hace más de 5 minutos.
-      await agePasswordProof(victim.id, 301);
-      const res = await post('/api/v1/auth/mfa/enroll', accessToken);
-      expect(res.statusCode).toBe(403);
-      expect(res.json()).toMatchObject({ error: { code: 'REAUTH_REQUIRED' } });
-      expect(await q('select 1 from user_mfa where user_id = $1', [victim.id])).toEqual([]);
-    });
-
+  describe('quién puede enrolar el 2FA (ADR-031)', () => {
+    const startEnroll = (token: string) => post('/api/v1/auth/mfa/enroll', token);
+    const confirmEnroll = (token: string, code: string) =>
+      post('/api/v1/auth/mfa/enroll/confirm', token, { code });
     const reauth = (token: string, currentPassword: string) =>
       post('/api/v1/auth/reauth', token, { currentPassword });
-    const startEnroll = (token: string) => post('/api/v1/auth/mfa/enroll', token);
-    const codeFrom = (uri: string) => totpNow(secretFromUri(uri));
-
-    it('36. confirmar el enrolamiento también lo exige, y no gasta intentos', async () => {
+    const secretOf = (res: Reply) => secretFromUri(res.json<{ otpauthUri: string }>().otpauthUri);
+    const mfaRows = (userId: string) => q('select 1 from user_mfa where user_id = $1', [userId]);
+    const attempts = (userId: string) =>
+      q('select 1 from mfa_attempt where user_id = $1', [userId]);
+    const expectCode = (res: Reply, status: number, code: string) => {
+      expect(res.statusCode).toBe(status);
+      expect(res.json()).toMatchObject({ error: { code } });
+    };
+    const fullUser = async () => {
       const user = await createUser();
-      const { accessToken } = await login(user.username);
-      const started = await startEnroll(accessToken);
-      expect(started.statusCode).toBe(200);
-      await agePasswordProof(user.id, 301);
-      const denied = await post('/api/v1/auth/mfa/enroll/confirm', accessToken, {
-        code: codeFrom(started.json<{ otpauthUri: string }>().otpauthUri),
-      });
-      expect(denied.json()).toMatchObject({ error: { code: 'REAUTH_REQUIRED' } });
-      expect(await q('select 1 from mfa_attempt where user_id = $1', [user.id])).toEqual([]);
-      const [row] = await q<{ confirmed_at: Date | null }>(
-        'select confirmed_at from user_mfa where user_id = $1',
-        [user.id],
+      const { accessToken, scope } = await login(user.username);
+      expect(scope).toBe('full');
+      return { ...user, accessToken };
+    };
+    // Sesión full de un ADMIN sin 2FA: no sale de un login, pero la regla no depende del alcance.
+    const fullAdminWithoutMfa = async () => {
+      const user = await fullUser();
+      await q(
+        'insert into user_role_assignment (user_id, role_id, branch_id) values ($1, $2, null)',
+        [user.id, adminRoleId],
       );
-      expect(row!.confirmed_at).toBeNull();
-    });
+      return user;
+    };
 
-    it('37. con la contraseña se renueva el paso y el enrolamiento termina', async () => {
-      const user = await createUser();
-      const { accessToken } = await login(user.username);
-      await agePasswordProof(user.id, 301);
-      expect((await reauth(accessToken, PASSWORD)).statusCode).toBe(204);
-      const started = await startEnroll(accessToken);
-      expect(started.statusCode).toBe(200);
-      const confirmed = await post('/api/v1/auth/mfa/enroll/confirm', accessToken, {
-        code: codeFrom(started.json<{ otpauthUri: string }>().otpauthUri),
+    describe('no ADMIN con sesión full: contraseña de los últimos 5 minutos', () => {
+      it('35. pasados los 5 minutos, enroll da 403 y no escribe nada', async () => {
+        const user = await fullUser();
+        await agePasswordProof(user.id, 301);
+        expectCode(await startEnroll(user.accessToken), 403, 'REAUTH_REQUIRED');
+        expect(await mfaRows(user.id)).toEqual([]);
       });
-      expect(confirmed.statusCode).toBe(200);
+
+      it('36. dentro de los 5 minutos, enroll funciona', async () => {
+        const user = await fullUser();
+        await agePasswordProof(user.id, 290);
+        expect((await startEnroll(user.accessToken)).statusCode).toBe(200);
+      });
+
+      it('37. confirmar no vuelve a pedir la contraseña', async () => {
+        const user = await fullUser();
+        const started = await startEnroll(user.accessToken);
+        expect(started.statusCode).toBe(200);
+        await agePasswordProof(user.id, 301);
+        const confirmed = await confirmEnroll(user.accessToken, totpNow(secretOf(started)));
+        expect(confirmed.statusCode).toBe(200);
+      });
+
+      it('38. con la contraseña se renueva el paso', async () => {
+        const user = await fullUser();
+        await agePasswordProof(user.id, 301);
+        expect((await reauth(user.accessToken, PASSWORD)).statusCode).toBe(204);
+        expect((await startEnroll(user.accessToken)).statusCode).toBe(200);
+      });
+
+      it('39. una contraseña incorrecta no renueva y cuenta como intento', async () => {
+        const user = await fullUser();
+        await agePasswordProof(user.id, 301);
+        expect((await reauth(user.accessToken, wrongPassword())).statusCode).toBe(401);
+        expect(
+          await q(`select 1 from login_attempt where user_id = $1 and reason = 'BAD_CREDENTIALS'`, [
+            user.id,
+          ]),
+        ).toHaveLength(1);
+        expect((await startEnroll(user.accessToken)).statusCode).toBe(403);
+      });
+
+      it('40. un TOTP reciente no reemplaza a la contraseña', async () => {
+        const user = await fullUser();
+        await agePasswordProof(user.id, 301);
+        await q('update auth_session set mfa_verified_at = now() where user_id = $1', [user.id]);
+        expectCode(await startEnroll(user.accessToken), 403, 'REAUTH_REQUIRED');
+      });
+
+      it('41. el máximo de 5 minutos no se amplía con stepUpMinutes', async () => {
+        const user = await fullUser();
+        await agePasswordProof(user.id, 301);
+        const spy = vi
+          .spyOn(app.get(AuthPolicyService, { strict: false }), 'get')
+          .mockResolvedValue({ ...DEFAULT_AUTH_POLICY, stepUpMinutes: 60 });
+        try {
+          expectCode(await startEnroll(user.accessToken), 403, 'REAUTH_REQUIRED');
+        } finally {
+          spy.mockRestore();
+        }
+      });
+
+      it('42. la contraseña no reemplaza al TOTP en las acciones con paso reciente', async () => {
+        const admin = await enrolledAdmin();
+        await ageStepUp(admin.id, 301);
+        expect((await reauth(admin.token, PASSWORD)).statusCode).toBe(204);
+        expectCode(
+          await resetPassword(admin.token, (await createUser()).id),
+          403,
+          'STEP_UP_REQUIRED',
+        );
+      });
+
+      it('43. reauth solo admite el alcance full', async () => {
+        const enrolled = await enrolledAdmin();
+        const verifying = await login(enrolled.username);
+        expect(verifying.scope).toBe('mfa_verify');
+        expect((await reauth(verifying.accessToken, PASSWORD)).statusCode).toBe(403);
+        const { accessToken } = await adminAfterTemporaryPassword();
+        expect((await reauth(accessToken, PASSWORD)).statusCode).toBe(403);
+      });
     });
 
-    it('38. una contraseña incorrecta no renueva el paso y cuenta como intento', async () => {
-      const user = await createUser();
-      const { accessToken } = await login(user.username);
-      await agePasswordProof(user.id, 301);
-      expect((await reauth(accessToken, wrongPassword())).statusCode).toBe(401);
-      expect(
-        await q(`select 1 from login_attempt where user_id = $1 and reason = 'BAD_CREDENTIALS'`, [
-          user.id,
-        ]),
-      ).toHaveLength(1);
-      expect((await startEnroll(accessToken)).statusCode).toBe(403);
-    });
+    describe('ADMIN sin enrolar: solo la sesión que cambió la contraseña temporal (opción C)', () => {
+      it('44. con la contraseña correcta y un login nuevo, enroll da 403 y no escribe nada', async () => {
+        const admin = await createUser(adminRoleId);
+        const { accessToken, scope } = await login(admin.username);
+        expect(scope).toBe('mfa_enroll');
+        expectCode(await startEnroll(accessToken), 403, 'ENROLL_SESSION_REQUIRED');
+        expect(await mfaRows(admin.id)).toEqual([]);
+      });
 
-    it('39. un ADMIN sin enrolar también lo necesita si pasó el tiempo', async () => {
-      const admin = await createUser(adminRoleId);
-      const { accessToken, scope } = await login(admin.username);
-      expect(scope).toBe('mfa_enroll');
-      await agePasswordProof(admin.id, 301);
-      expect((await startEnroll(accessToken)).statusCode).toBe(403);
-      expect((await reauth(accessToken, PASSWORD)).statusCode).toBe(204);
-      expect((await startEnroll(accessToken)).statusCode).toBe(200);
-    });
+      it('45. otra sesión no confirma el enrolamiento, y no gasta intentos', async () => {
+        const { accessToken, ...admin } = await adminAfterTemporaryPassword();
+        const started = await startEnroll(accessToken);
+        expect(started.statusCode).toBe(200);
+        const other = await login(admin.username);
+        expect(other.scope).toBe('mfa_enroll');
+        expectCode(
+          await confirmEnroll(other.accessToken, totpNow(secretOf(started))),
+          403,
+          'ENROLL_SESSION_REQUIRED',
+        );
+        expect(await attempts(admin.id)).toEqual([]);
+      });
 
-    it('40. un 2FA vigente en la sesión también vale como paso reciente', async () => {
-      const user = await createUser();
-      const { accessToken } = await login(user.username);
-      await agePasswordProof(user.id, 301);
-      await q('update auth_session set mfa_verified_at = now() where user_id = $1', [user.id]);
-      expect((await startEnroll(accessToken)).statusCode).toBe(200);
-    });
+      it('46. la sesión del cambio de temporal enrola; un login posterior, no', async () => {
+        const { accessToken, ...admin } = await adminAfterTemporaryPassword();
+        const other = await login(admin.username);
+        expectCode(await startEnroll(other.accessToken), 403, 'ENROLL_SESSION_REQUIRED');
+        const started = await startEnroll(accessToken);
+        expect(started.statusCode).toBe(200);
+        const confirmed = await confirmEnroll(accessToken, totpNow(secretOf(started)));
+        expect(confirmed.statusCode).toBe(200);
+      });
 
-    it('41. la contraseña no reemplaza al TOTP en las acciones con paso reciente', async () => {
-      const admin = await enrolledAdmin();
-      await ageStepUp(admin.id, 301);
-      expect((await reauth(admin.token, PASSWORD)).statusCode).toBe(204);
-      const denied = await resetPassword(admin.token, (await createUser()).id);
-      expect(denied.json()).toMatchObject({ error: { code: 'STEP_UP_REQUIRED' } });
-    });
+      it('47. una sesión full de ADMIN sin enrolar tampoco, aunque la contraseña sea reciente', async () => {
+        const admin = await fullAdminWithoutMfa();
+        expectCode(await startEnroll(admin.accessToken), 403, 'ENROLL_SESSION_REQUIRED');
+        expect(await mfaRows(admin.id)).toEqual([]);
+      });
 
-    it('42. una sesión con 2FA por verificar no puede usar la contraseña para saltarlo', async () => {
-      const admin = await enrolledAdmin();
-      const { accessToken, scope } = await login(admin.username);
-      expect(scope).toBe('mfa_verify');
-      expect((await reauth(accessToken, PASSWORD)).statusCode).toBe(403);
+      it('48. cambiar una contraseña que no era temporal no habilita el enrolamiento', async () => {
+        const admin = await fullAdminWithoutMfa();
+        const changed = await post('/api/v1/auth/password', admin.accessToken, {
+          currentPassword: PASSWORD,
+          newPassword: `Nueva-${randomBytes(12).toString('base64url')}`,
+        });
+        expect(changed.statusCode).toBe(200);
+        const { accessToken, scope } = changed.json<{ accessToken: string; scope: TokenScope }>();
+        expect(scope).toBe('mfa_enroll');
+        expectCode(await startEnroll(accessToken), 403, 'ENROLL_SESSION_REQUIRED');
+      });
     });
   });
 
