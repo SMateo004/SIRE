@@ -118,7 +118,7 @@ Sin código. Detalla `docs/plan-0b6-y-staging.md` §1 y `docs/plan-cascaron-web.
 | W-22 | Login: 401 genérico y 429 con cuenta regresiva | No revela si la cuenta existe | W-10, W-21 | 0,25 |
 | W-23 | Cambio de contraseña | Avanza al siguiente alcance | W-08, W-14 | 0,25 |
 | W-24 | Cambio de contraseña: 422 con sus motivos | Muestra cada motivo | W-23 | 0,25 |
-| W-25 | Enrolamiento: QR y clave | La clave no se guarda ni se registra | W-02, W-09, W-14 | 0,5 |
+| W-25 | Enrolamiento: QR y clave | La clave no se guarda ni se registra. Si usa el diálogo, su foco se prueba en un navegador real: queda dentro y vuelve al cerrar. Si no lo usa, se anota aquí, y W-32 añade una prueba aparte | W-02, W-09, W-14 | 0,5 |
 | W-26 | Confirmación y códigos mostrados una sola vez | Al volver no se pueden ver | W-25 | 0,25 |
 | W-27 | Verificación con TOTP o código de recuperación | Los dos entran; los errores se muestran | W-17 | 0,5 |
 | W-28 | Inicio vacío con `me` y salir | Salir revoca la sesión | W-14 | 0,25 |
@@ -130,14 +130,17 @@ Sin código. Detalla `docs/plan-0b6-y-staging.md` §1 y `docs/plan-cascaron-web.
 | W-29 | E2E contra la API real: preparación | Corre en CI | W-28 | 0,5 |
 | W-30 | E2E: login, cambio, enrolamiento y entrada | Pasa completo | W-22, W-24, W-26, W-29 | 0,5 |
 | W-31 | E2E: 2FA incorrecto, 429, códigos, salir entre pestañas | Pasa completo | W-20, W-27, W-29 | 0,5 |
-| W-32 | axe y recorrido por teclado | Sin fallos AA | W-30 | 0,25 |
+| W-32 | axe y recorrido por teclado | Sin fallos AA. El foco del diálogo se prueba en un navegador real, en CI: queda dentro y vuelve al cerrar. Si W-25 no usa el diálogo, esta tarea añade una prueba aparte | W-30 | 0,25 |
 | W-33 | Test de que no hay tokens en almacenamiento persistente | Falla si aparece uno | W-30 | 0,25 |
+| W-34 | Bloquear el desplazamiento de la página de fondo con el diálogo abierto | Con el diálogo abierto, ni la rueda ni Av Pág mueven la página, comprobado en un navegador real en CI | W-09, W-29 | 0,25 |
 
-**Suma de topes: 11 dp**, el extremo alto de la estimación vigente de 7 – 11 dp. Las estimaciones no están medidas.
+**Suma de topes: 11,25 dp.** Son 11 dp originales más W-34, y quedan 0,25 dp por encima del extremo alto de la estimación vigente de 7 – 11 dp. Esa estimación no se cambió. Las estimaciones no están medidas.
+
+**Defecto pendiente (W-34):** el diálogo de W-09 usa `<dialog>` con `showModal()`, que no bloquea el desplazamiento de fondo. Comprobado en Chromium 152 sobre una página de 4.000 px con un `<dialog>` modal: la rueda sobre el fondo la movió 500 px y Av Pág 672 px. No afecta al foco ni a la inercia de los controles, y solo se nota en páginas más altas que la ventana. Va en el bloque 11 porque ahí ya existe Playwright para comprobarlo en CI.
 
 ### Bloques y puertas de verificación
 
-Cada bloque es un PR en borrador. Un bloque empieza cuando el anterior está fusionado en `main`. La división respeta las dependencias de las tablas anteriores y no agrega tareas.
+Cada bloque es un PR en borrador. Un bloque empieza cuando el anterior está fusionado en `main`. La división respeta las dependencias de las tablas anteriores. La única tarea agregada después de definirla es W-34.
 
 **Línea revisable:** cada línea añadida o quitada, con tests incluidos, sin contar `pnpm-lock.yaml` ni imágenes.
 
@@ -158,18 +161,49 @@ Cada bloque es un PR en borrador. Un bloque empieza cuando el anterior está fus
 | Bloque | Tareas que lo cierran | Líneas | Se debe poder probar | Se debe poder ver |
 |---|---|---|---|---|
 | **1. Preparación** (PR #24) | W-01 a W-03 | 164 medidas | Test de ejemplo en CI; `--frozen-lockfile`, `pnpm audit` y osv-scanner con las versiones fijadas | Resultado de W-01 por navegador; pantalla provisional |
-| **2. Tokens y controles** | W-04 a W-07 | ~320 | Contraste AA calculado para cada par de tokens de texto y fondo; ninguna transición supera 200 ms y `prefers-reduced-motion` las anula; el error del campo se anuncia a lectores de pantalla | Botón en sus estados; campo con error; foco visible al recorrer con Tab |
-| **3. Formulario, diálogo y cuenta regresiva** | W-08 a W-10 | ~340 | Envío del formulario con teclado; el foco queda dentro del diálogo y vuelve al cerrar; cuenta regresiva con tiempo simulado hasta cero | Formulario con aviso; diálogo abierto; cuenta regresiva en curso |
-| **4. Cliente y rutas** | W-11 a W-14 | ~490 | 401, 422 y 429 con `Retry-After` llegan con forma única; ningún dato de sesión en almacenamiento persistente; test de los cuatro alcances; entrar por URL a la pantalla de otro alcance no la muestra | Pantalla de relleno por cada alcance y la redirección |
-| **5. Sesión** | W-15 a W-17 | ~280 | La sesión se recupera al recargar contra la API real; ante 401, un refresh y un reintento; si falla, vuelve al login; `MFA_FAILED` se muestra y `MFA_ATTEMPTS_EXCEEDED` vuelve al login | Registro de red: un solo `POST /refresh` al recargar |
-| **6. Refresh entre pestañas** | W-18 a W-20 | ~420 | Dos pestañas con el token vencido hacen un solo refresh y la sesión sigue activa; salir en una cierra la otra; sin Web Locks no refresca en paralelo y pide volver a entrar | Registro de red de dos pestañas reales contra la API real |
-| **7. Login y cambio de contraseña** | W-21 a W-24 | ~550 | Entra y dirige según `scope`; el mensaje es el mismo con usuario inexistente y con contraseña incorrecta; 429 con cuenta regresiva; el cambio avanza al siguiente alcance; 422 muestra cada motivo | Login, error, cuenta regresiva; cambio con sus motivos |
-| **8. Enrolamiento del 2FA** | W-25 a W-26 | ~370 | Una app autenticadora lee el QR y su código confirma el enrolamiento; la clave no aparece en almacenamiento, logs ni URL; dibujar el QR no hace peticiones de red; al volver, los códigos no se pueden ver | QR, clave y códigos, **tapados en la captura** aunque sean ficticios |
-| **9. Verificación e inicio** | W-27 a W-28 | ~340 | Entra con TOTP y con código de recuperación; errores visibles; salir revoca la sesión y el refresh anterior da 401 | Verificación con error; inicio vacío con `me` |
-| **10. E2E: camino completo** | W-29 a W-30 | ~300 | Corre en CI contra la API real: login, cambio de contraseña, enrolamiento y entrada | Informe de la corrida de CI |
-| **11. E2E y accesibilidad** | W-31 a W-33 | ~310 | En CI: 2FA incorrecto, 429, códigos y salir entre pestañas; axe sin fallos AA; recorrido por teclado; el test de almacenamiento falla si se guarda un token | Informe de axe y de la corrida de CI. **Cierra el cascarón** |
+| **2. Tokens y controles** | W-04 a W-07 | ~320 → 513 medidas (PR #25) | Contraste AA calculado para cada par de tokens de texto y fondo; ninguna transición supera 200 ms y `prefers-reduced-motion` las anula; el error del campo se anuncia a lectores de pantalla | Botón en sus estados; campo con error; foco visible al recorrer con Tab |
+| **3. Formulario, diálogo y cuenta regresiva** | W-08 a W-10 | ~340 → 541 medidas (PR #30) | Envío del formulario con teclado; el foco queda dentro del diálogo y vuelve al cerrar; cuenta regresiva con tiempo simulado hasta cero | Formulario con aviso; diálogo abierto; cuenta regresiva en curso |
+| **4. Cliente y rutas** | W-11 a W-14 | ~490 → **~735** | 401, 422 y 429 con `Retry-After` llegan con forma única; ningún dato de sesión en almacenamiento persistente; test de los cuatro alcances; entrar por URL a la pantalla de otro alcance no la muestra | Pantalla de relleno por cada alcance y la redirección |
+| **5. Sesión** | W-15 a W-17 | ~280 → ~420 | La sesión se recupera al recargar contra la API real; ante 401, un refresh y un reintento; si falla, vuelve al login; `MFA_FAILED` se muestra y `MFA_ATTEMPTS_EXCEEDED` vuelve al login | Registro de red: un solo `POST /refresh` al recargar |
+| **6. Refresh entre pestañas** | W-18 a W-20 | ~420 → **~630** | Dos pestañas con el token vencido hacen un solo refresh y la sesión sigue activa; salir en una cierra la otra; sin Web Locks no refresca en paralelo y pide volver a entrar | Registro de red de dos pestañas reales contra la API real |
+| **7. Login y cambio de contraseña** | W-21 a W-24 | ~550 → **~825** | Entra y dirige según `scope`; el mensaje es el mismo con usuario inexistente y con contraseña incorrecta; 429 con cuenta regresiva; el cambio avanza al siguiente alcance; 422 muestra cada motivo | Login, error, cuenta regresiva; cambio con sus motivos |
+| **8. Enrolamiento del 2FA** | W-25 a W-26 | ~370 → ~555 | Una app autenticadora lee el QR y su código confirma el enrolamiento; la clave no aparece en almacenamiento, logs ni URL; dibujar el QR no hace peticiones de red; al volver, los códigos no se pueden ver; si W-25 usa el diálogo, su foco se prueba en un navegador real | QR, clave y códigos, **tapados en la captura** aunque sean ficticios |
+| **9. Verificación e inicio** | W-27 a W-28 | ~340 → ~510 | Entra con TOTP y con código de recuperación; errores visibles; salir revoca la sesión y el refresh anterior da 401 | Verificación con error; inicio vacío con `me` |
+| **10. E2E: camino completo** | W-29 a W-30 | ~300 → ~450 | Corre en CI contra la API real: login, cambio de contraseña, enrolamiento y entrada | Informe de la corrida de CI |
+| **11. E2E y accesibilidad** | W-31 a W-34 | ~310 → ~495 (465 de W-31 a W-33 y ~30 de W-34) | En CI: 2FA incorrecto, 429, códigos y salir entre pestañas; axe sin fallos AA; recorrido por teclado; el foco del diálogo en un navegador real, con prueba aparte si W-25 no lo usa; la página de fondo no se desplaza con el diálogo abierto; el test de almacenamiento falla si se guarda un token | Informe de axe y de la corrida de CI. **Cierra el cascarón** |
 
-Las líneas de los bloques 2 a 11 son [estimación, sin medir], unas 3.700 en total. El bloque 7 es el más cercano al tope, y el 6 conviene revisarlo solo porque un error ahí cierra la sesión del usuario (ADR-005).
+Los bloques 1 a 3 están medidos. Las líneas de los bloques 4 a 11 son [estimación, sin medir]. El bloque 6 conviene revisarlo solo porque un error ahí cierra la sesión del usuario (ADR-005).
+
+#### Recálculo con factor 1,5 (2026-11-09)
+
+Los bloques 2 y 3 midieron 1,60 y 1,59 veces lo estimado. El factor de 1,5 lo fijó quien revisa y se aplica a todo lo que falta. La columna "Antes" es la estimación original.
+
+| Bloque | Antes | Después (×1,5) | ¿Pasa de 600? |
+|---|---|---|---|
+| 4. Cliente y rutas | ~490 | ~735 | **Sí** |
+| 5. Sesión | ~280 | ~420 | No |
+| 6. Refresh entre pestañas | ~420 | ~630 | **Sí** |
+| 7. Login y cambio de contraseña | ~550 | ~825 | **Sí** |
+| 8. Enrolamiento del 2FA | ~370 | ~555 | No |
+| 9. Verificación e inicio | ~340 | ~510 | No |
+| 10. E2E: camino completo | ~300 | ~450 | No |
+| 11. E2E y accesibilidad | ~310 | ~465, y ~495 con W-34 | No |
+| **Total** | **~3.060** | **~4.590, y ~4.620 con W-34** | 3 de 8 |
+
+W-34 se estimó en ~20 líneas, que con el factor son ~30.
+
+**Partición propuesta, pendiente de aprobación.** Mientras no se apruebe, la tabla de bloques sigue siendo la vigente. Las líneas de cada parte reparten el total del bloque según el tope en dp de sus tareas, así que son una estimación sobre otra.
+
+| Parte | Tareas | Líneas | Se debe poder probar | Se debe poder ver |
+|---|---|---|---|---|
+| **4a. Cliente de API** | W-11, W-12 | ~370 | 401, 422 y 429 con `Retry-After` llegan con forma única; ningún dato de sesión en almacenamiento persistente | Sin pantalla nueva: almacenamiento del navegador en una página temporal |
+| **4b. Alcances y rutas** | W-13, W-14 | ~370 | Test de los cuatro alcances; entrar por URL a la pantalla de otro alcance no la muestra | Pantalla de relleno por cada alcance y la redirección |
+| **6a. Un solo refresh** | W-18 | ~315 | Dos pestañas con el token vencido hacen un solo refresh y la sesión sigue activa | Registro de red de dos pestañas reales contra la API real |
+| **6b. Avisos entre pestañas** | W-19, W-20 | ~315 | Salir en una cierra la otra; sin Web Locks no refresca en paralelo y pide volver a entrar | Registro de red de dos pestañas reales contra la API real |
+| **7a. Login** | W-21, W-22 | ~415 | Entra y dirige según `scope`; el mensaje es el mismo con usuario inexistente y con contraseña incorrecta; 429 con cuenta regresiva | Login, error, cuenta regresiva |
+| **7b. Cambio de contraseña** | W-23, W-24 | ~415 | El cambio avanza al siguiente alcance; 422 muestra cada motivo | Cambio con sus motivos |
+
+Con la partición, los ocho bloques restantes pasan a once PR. Con el factor medido de 1,6 pasarían de 600 los mismos tres, y el bloque 8 llegaría a ~590. La regla del tope sigue aplicándose al medir cada tarea.
 
 **Dependencias previstas, a justificar en su bloque:** `jsdom` y Testing Library en W-07 (primer test de componente), primitivas Radix a evaluar en W-09 (ADR-002), Playwright en W-29 y axe en W-32 (ADR-002).
 
