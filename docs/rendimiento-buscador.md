@@ -58,11 +58,27 @@ p95 total: 386,9 ms. Las mediciones de arriba se hicieron en una PC con más CPU
 
 **Cambio.** Se busca en dos niveles: primero el texto completo, y el trigrama solo si eso no llena la página (menos de 20 filas). El límite de 300 ms, los 50.000 productos y las 4 búsquedas a la vez no cambiaron.
 
-Con 2 CPU en local, p95 antes y después: texto de 295 a unos 70 ms; facetas de 505 a unos 75 ms; tipeo de unos 300 a unos 210 ms. En las 18 búsquedas de la prueba, los 20 primeros resultados fueron idénticos a los de antes. El tipeo es la clase con menos margen, porque siempre pasa por el trigrama; en la PC compartida varió entre 125 y 445 ms con el mismo código. La medición válida es la del resumen del job en CI.
+Con 2 CPU en local, p95 antes y después: texto de 295 a unos 70 ms; facetas de 505 a unos 75 ms. En las 18 búsquedas de la prueba, los 20 primeros resultados fueron idénticos a los de antes.
 
-**Consecuencia funcional.** Si hay 20 o más coincidencias exactas, las parciales ya no aparecen ni cuentan en las facetas. Con datos reales conviene revisarlo con la tabla de 50 consultas de BUS-01.
+**Consecuencia funcional.** Si hay 20 o más coincidencias exactas, las parciales ya no aparecen ni cuentan en las facetas. Es un [SUPUESTO] que decide el dueño (ADR-027 §8). Con datos reales conviene revisarlo con la tabla de 50 consultas de BUS-01.
 
 Las tablas de margen de arriba se midieron con la consulta anterior: sirven para comparar variantes, no como valores actuales.
+
+## Segunda corrida en CI: tipeo seguía fallando
+
+Con la búsqueda en dos niveles (commit acb8daf), todas las clases bajaron de 100 ms salvo tipeo, con p50 de 106 ms y **p95 de 362 ms**.
+
+**Causa, según el plan de consulta.** Había dos búsquedas caras: "pastiya freno" (5.903 filas) y "filtro aseite" (5.750). El trigrama comparaba la frase entera, así que una sola palabra bien escrita alcanzaba para traer todos los filtros. Cada fila pasaba por el `Bitmap Heap Scan` con dos cálculos de similitud.
+
+**Cambio.** En el segundo nivel, el trigrama exige que coincida cada palabra de 3 letras o más. PostgreSQL combina las condiciones dentro del índice: "filtro aseite" pasó de 5.750 a 1.456 filas. El umbral por palabra es 0,3: con 0,4, "bugia platino" dejaba de encontrar "Bujía". Con 2 CPU en local, el p95 de tipeo bajó de 210–283 ms a 101–151 ms, y los 20 primeros resultados de las 8 búsquedas fueron idénticos.
+
+## Regla de evaluación en CI
+
+El job `search-performance` mide 3 corridas sobre los mismos 50.000 productos. Cada corrida recorre todas las clases, con 4 búsquedas a la vez y 300 muestras por clase.
+
+- Por clase se calcula el p95 de cada corrida, y se evalúa la **mediana de esos 3 valores**. También se evalúa la mediana del p95 total de cada corrida.
+- El job falla si alguna mediana llega a 300 ms. El límite sigue siendo 300 ms; la mediana solo evita que un pico aislado del runner decida.
+- El resumen del job muestra los 3 valores de cada clase, de modo que un pico siga a la vista aunque no haga fallar el job.
 
 ## Qué hace falta para recuperar el margen
 

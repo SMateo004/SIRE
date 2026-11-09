@@ -46,6 +46,7 @@ Respuestas del dueño del 2026-10-25: decisiones D-01…D-09 de `PLAN_DE_TRABAJO
 - [x] ¿Existe el costo unitario de la mercadería actual? No hay datos todavía (D-01); el costo llega con la importación y es obligatorio.
 - [ ] Contradicción: `CLAUDE.md` §6 pone `precio_base` y `margen_minimo` en `producto`; ADR-027 §1 (propuesto) saca el precio de esa tabla. La migración 0009 solo crea `price_status`; las dos columnas se pueden agregar en el HITO 6 si vale `CLAUDE.md`.
 - [ ] Contradicción: el importador acepta filas solo con OEM o proveedor, pero ADR-027 §1 exige SKU interno en todo producto. [SUPUESTO] El sistema lo genera con el formato `SIS-0000001` (0009, ADR-027 §1). Falta que el dueño confirme la regla y el formato.
+- [ ] Búsqueda: con 20 o más coincidencias exactas no se muestran parciales ("filtro de aire" al buscar "filtro de aceite"), ni cuentan en las facetas. [SUPUESTO] Lo exige el p95 < 300 ms con 50.000 productos (ADR-027 §8, con ejemplos). ¿El dueño lo acepta?
 - [ ] Vehículos: ADR-027 §3 impide dos filas con igual marca + modelo + generación + motor, aunque cambien los años, y el importador solo trae marca, modelo y años. ¿De dónde sale la generación?
 - [x] Rendimiento: ¿con qué tamaño corre el control de CI? Con 50.000 productos. Falta medir en la API (BUS-07), porque aún no hay endpoint: hoy mide SQL. Margen y costo de sumar stock en `docs/rendimiento-buscador.md`.
 

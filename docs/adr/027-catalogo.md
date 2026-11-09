@@ -19,6 +19,16 @@ Nombres conceptuales; en base y código van en inglés (ADR-014).
 5. **Equivalencias simétricas.** Una sola fila por par, con `producto_a < producto_b` (CHECK) y UNIQUE, tipo IDENTICO o ALTERNATIVO, y notas. Se lee con una vista en los dos sentidos. **No se infiere transitividad:** que A equivalga a B y B a C no crea A con C.
 6. **Atributos configurables.** Catálogo `atributo_definicion` (clave, etiqueta, tipo texto, número, booleano o lista; unidad, obligatorio, filtrable, categorías a las que aplica) y valores en `producto.atributos` JSONB, **validados en el servidor contra el catálogo**. Índice GIN para los filtrables. Un cambio de tipo con valores existentes se rechaza.
 7. **Permisos.** `producto.ver`, `producto.crear`, `producto.editar` y los de gestión de ADR-006. Todo cambio deja auditoría.
+8. **Búsqueda por texto en dos niveles [SUPUESTO].** Primero se buscan las coincidencias exactas: todas las palabras, sin importar tildes ni terminaciones. **Con 20 o más coincidencias exactas no se muestran parciales**, ni cuentan en las facetas. Con menos de 20, las parciales se agregan después de las exactas. Una parcial exige que cada palabra de 3 letras o más se parezca a una del nombre. Se eligió así porque el `OR` entre los dos índices no entra en 300 ms con 50.000 productos (`docs/rendimiento-buscador.md`).
+
+   | Búsqueda | Exactas | Qué ve el vendedor |
+   |---|---|---|
+   | `filtro de aceite` | 20 o más | Solo filtros de aceite. "Filtro de aire" no aparece ni suma en las facetas. |
+   | `radiador aluminio` | 8, por ejemplo | Esos 8 primero; después, los parecidos que tengan las dos palabras. |
+   | `pastiya freno` | 0 | "Pastilla de freno", por parecido de cada palabra. |
+   | `filtro aseite` | 0 | "Filtro de aceite". "Filtro de aire" no aparece, porque "aire" no se parece a "aseite". |
+
+   **Decisión del dueño, pendiente:** si acepta ocultar las parciales cuando hay 20 o más exactas. El riesgo es que el vendedor no vea una alternativa cercana sin refinar la búsqueda. Si no lo acepta, hay que volver a medir, porque mostrar siempre las parciales es lo que hizo fallar el límite de 300 ms. Las equivalencias registradas no dependen de esta regla.
 
 ## Alternativas descartadas
 
@@ -42,6 +52,7 @@ Nombres conceptuales; en base y código van en inglés (ADR-014).
 - Atributo nuevo sin deploy: aparece en el formulario y en los filtros; un valor de tipo inválido da 422; un atributo obligatorio de otra categoría no se exige.
 - Sin `producto.ver_costo`, ninguna respuesta del catálogo trae costo.
 - Rendimiento: p95 < 300 ms con 50.000 productos.
+- Búsqueda en dos niveles: "pastiya freno" y "bugia platino" encuentran el producto correcto, también filtrando por vehículo.
 
 ## Estimación
 
