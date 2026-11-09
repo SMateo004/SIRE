@@ -15,6 +15,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { bytea, createdAt, id, updatedAt } from './columns.js';
 import { branch, organization } from './tenancy.js';
 
@@ -55,6 +56,8 @@ export const userMfa = pgTable('user_mfa', {
     .primaryKey()
     .references(() => appUser.id),
   totpSecretEncrypted: bytea().notNull(),
+  // Sesión que emitió este secreto: solo ella puede confirmarlo (ADR-031).
+  enrollSessionId: uuid().references((): AnyPgColumn => authSession.id),
   confirmedAt: timestamp({ withTimezone: true }),
   // Último paso TOTP aceptado: impide reutilizar el mismo código.
   lastUsedStep: bigint({ mode: 'bigint' }),

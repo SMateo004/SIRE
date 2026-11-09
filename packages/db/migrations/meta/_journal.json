@@ -78,6 +78,13 @@
       "when": 1794200525274,
       "tag": "0010_auth_session_temporary_password_changed_at",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1794200537811,
+      "tag": "0011_user_mfa_enroll_session_id",
+      "breakpoints": true
     }
   ]
 }
