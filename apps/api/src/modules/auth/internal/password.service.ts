@@ -187,6 +187,16 @@ export class PasswordService {
     }
   }
 
+  // ADR-031: renueva el paso reciente de la sesión con la contraseña. No cuenta como TOTP: no
+  // habilita las acciones que exigen paso reciente con 2FA (ADR-025 §2).
+  async reauthenticate(auth: RequestAuth, password: string, meta: ClientMeta): Promise<void> {
+    await this.confirmCurrentPassword(auth.account, normalizePassword(password), meta);
+    await this.db
+      .update(authSession)
+      .set({ passwordVerifiedAt: sql`now()` })
+      .where(eq(authSession.id, auth.sessionId));
+  }
+
   // ADR-024 §4.
   async changePassword(
     auth: RequestAuth,
@@ -221,6 +231,13 @@ export class PasswordService {
       }
       const branchId = auth.branchId ?? (await defaultBranchId(tx, account));
       const tokens = await this.sessions.create(tx, account, branchId, meta);
+      // ADR-031: de las sesiones de esta cuenta, solo esta puede enrolar a un ADMIN sin 2FA.
+      if (auth.account.status === 'PENDING_PASSWORD_CHANGE') {
+        await tx
+          .update(authSession)
+          .set({ temporaryPasswordChangedAt: sql`now()` })
+          .where(eq(authSession.id, tokens.sessionId));
+      }
       await this.audit.record(
         tx,
         {
