@@ -1248,6 +1248,88 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
       expect(res.json()).toMatchObject({ error: { code: 'REAUTH_REQUIRED' } });
       expect(await q('select 1 from user_mfa where user_id = $1', [victim.id])).toEqual([]);
     });
+
+    const reauth = (token: string, currentPassword: string) =>
+      post('/api/v1/auth/reauth', token, { currentPassword });
+    const startEnroll = (token: string) => post('/api/v1/auth/mfa/enroll', token);
+    const codeFrom = (uri: string) => totpNow(secretFromUri(uri));
+
+    it('36. confirmar el enrolamiento también lo exige, y no gasta intentos', async () => {
+      const user = await createUser();
+      const { accessToken } = await login(user.username);
+      const started = await startEnroll(accessToken);
+      expect(started.statusCode).toBe(200);
+      await agePasswordProof(user.id, 301);
+      const denied = await post('/api/v1/auth/mfa/enroll/confirm', accessToken, {
+        code: codeFrom(started.json<{ otpauthUri: string }>().otpauthUri),
+      });
+      expect(denied.json()).toMatchObject({ error: { code: 'REAUTH_REQUIRED' } });
+      expect(await q('select 1 from mfa_attempt where user_id = $1', [user.id])).toEqual([]);
+      const [row] = await q<{ confirmed_at: Date | null }>(
+        'select confirmed_at from user_mfa where user_id = $1',
+        [user.id],
+      );
+      expect(row!.confirmed_at).toBeNull();
+    });
+
+    it('37. con la contraseña se renueva el paso y el enrolamiento termina', async () => {
+      const user = await createUser();
+      const { accessToken } = await login(user.username);
+      await agePasswordProof(user.id, 301);
+      expect((await reauth(accessToken, PASSWORD)).statusCode).toBe(204);
+      const started = await startEnroll(accessToken);
+      expect(started.statusCode).toBe(200);
+      const confirmed = await post('/api/v1/auth/mfa/enroll/confirm', accessToken, {
+        code: codeFrom(started.json<{ otpauthUri: string }>().otpauthUri),
+      });
+      expect(confirmed.statusCode).toBe(200);
+    });
+
+    it('38. una contraseña incorrecta no renueva el paso y cuenta como intento', async () => {
+      const user = await createUser();
+      const { accessToken } = await login(user.username);
+      await agePasswordProof(user.id, 301);
+      expect((await reauth(accessToken, wrongPassword())).statusCode).toBe(401);
+      expect(
+        await q(`select 1 from login_attempt where user_id = $1 and reason = 'BAD_CREDENTIALS'`, [
+          user.id,
+        ]),
+      ).toHaveLength(1);
+      expect((await startEnroll(accessToken)).statusCode).toBe(403);
+    });
+
+    it('39. un ADMIN sin enrolar también lo necesita si pasó el tiempo', async () => {
+      const admin = await createUser(adminRoleId);
+      const { accessToken, scope } = await login(admin.username);
+      expect(scope).toBe('mfa_enroll');
+      await agePasswordProof(admin.id, 301);
+      expect((await startEnroll(accessToken)).statusCode).toBe(403);
+      expect((await reauth(accessToken, PASSWORD)).statusCode).toBe(204);
+      expect((await startEnroll(accessToken)).statusCode).toBe(200);
+    });
+
+    it('40. un 2FA vigente en la sesión también vale como paso reciente', async () => {
+      const user = await createUser();
+      const { accessToken } = await login(user.username);
+      await agePasswordProof(user.id, 301);
+      await q('update auth_session set mfa_verified_at = now() where user_id = $1', [user.id]);
+      expect((await startEnroll(accessToken)).statusCode).toBe(200);
+    });
+
+    it('41. la contraseña no reemplaza al TOTP en las acciones con paso reciente', async () => {
+      const admin = await enrolledAdmin();
+      await ageStepUp(admin.id, 301);
+      expect((await reauth(admin.token, PASSWORD)).statusCode).toBe(204);
+      const denied = await resetPassword(admin.token, (await createUser()).id);
+      expect(denied.json()).toMatchObject({ error: { code: 'STEP_UP_REQUIRED' } });
+    });
+
+    it('42. una sesión con 2FA por verificar no puede usar la contraseña para saltarlo', async () => {
+      const admin = await enrolledAdmin();
+      const { accessToken, scope } = await login(admin.username);
+      expect(scope).toBe('mfa_verify');
+      expect((await reauth(accessToken, PASSWORD)).statusCode).toBe(403);
+    });
   });
 
   it('16. ni el secreto, ni los TOTP, ni los códigos aparecen en el log ni en la auditoría', async () => {
