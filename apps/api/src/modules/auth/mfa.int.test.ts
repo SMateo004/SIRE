@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
-import { createDatabase, type DatabaseConnection } from '@sisrep/db';
+import { createDatabase, type Database, type DatabaseConnection } from '@sisrep/db';
 import { startTestDatabase, type TestDatabase } from '@sisrep/db/testing';
 import { type TokenScope } from '@sisrep/shared';
 import { randomBytes } from 'node:crypto';
@@ -20,6 +20,7 @@ import {
   openSecret,
   PasswordHasher,
 } from '../../infra/crypto/index.js';
+import { DATABASE } from '../../infra/database/index.js';
 import { createLogger, PinoNestLogger } from '../../infra/logging/index.js';
 import { testAppConfig } from '../../testing/app-config.js';
 import { FrozenAttemptClock } from '../../testing/frozen-clock.js';
@@ -1430,6 +1431,85 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
         expect(scope).toBe('mfa_enroll');
         expectCode(await startEnroll(accessToken), 403, 'ENROLL_SESSION_REQUIRED');
       });
+    });
+  });
+
+  describe('confirmar solo vale para el secreto que emitió esa sesión (ADR-031)', () => {
+    const startEnroll = (token: string) => post('/api/v1/auth/mfa/enroll', token);
+    const confirmEnroll = (token: string, code: string) =>
+      post('/api/v1/auth/mfa/enroll/confirm', token, { code });
+    const secretOf = (res: Reply) => secretFromUri(res.json<{ otpauthUri: string }>().otpauthUri);
+    const stored = async (userId: string) => {
+      const [row] = await q<{ totp_secret_encrypted: Buffer; confirmed_at: Date | null }>(
+        'select totp_secret_encrypted, confirmed_at from user_mfa where user_id = $1',
+        [userId],
+      );
+      return {
+        secret: openSecret(keys.encryption, row!.totp_secret_encrypted),
+        confirmedAt: row!.confirmed_at,
+      };
+    };
+    const expectMfaFailed = (res: Reply) => {
+      expect(res.statusCode).toBe(401);
+      expect(res.json()).toMatchObject({ error: { code: 'MFA_FAILED' } });
+    };
+
+    it('49. dos enroll simultáneos: solo confirma el secreto que quedó guardado', async () => {
+      const { accessToken, ...admin } = await adminAfterTemporaryPassword();
+      const [a, b] = await Promise.all([startEnroll(accessToken), startEnroll(accessToken)]);
+      expect([a.statusCode, b.statusCode]).toEqual([200, 200]);
+      const { secret } = await stored(admin.id);
+      const [winner, loser] = secret.equals(secretOf(a))
+        ? [secretOf(a), secretOf(b)]
+        : [secretOf(b), secretOf(a)];
+      expect(winner.equals(secret)).toBe(true);
+      expect(loser.equals(secret)).toBe(false);
+
+      expectMfaFailed(await confirmEnroll(accessToken, totpNow(loser)));
+      expect((await stored(admin.id)).confirmedAt).toBeNull();
+      expect((await confirmEnroll(accessToken, totpNow(winner))).statusCode).toBe(200);
+    });
+
+    it('50. otra sesión del mismo usuario no confirma un secreto que no emitió', async () => {
+      const user = await createUser();
+      const first = await login(user.username);
+      const second = await login(user.username);
+      expect([first.scope, second.scope]).toEqual(['full', 'full']);
+      const started = await startEnroll(first.accessToken);
+      expect(started.statusCode).toBe(200);
+
+      expectMfaFailed(await confirmEnroll(second.accessToken, totpNow(secretOf(started))));
+      expect((await stored(user.id)).confirmedAt).toBeNull();
+      expect((await confirmEnroll(first.accessToken, totpNow(secretOf(started)))).statusCode).toBe(
+        200,
+      );
+    });
+
+    it('51. un enroll entre la verificación y la confirmación hace fallar la confirmación', async () => {
+      const { accessToken, ...admin } = await adminAfterTemporaryPassword();
+      const first = await startEnroll(accessToken);
+      const db = app.get<Database>(DATABASE, { strict: false });
+      const original = db.transaction.bind(db);
+      let calls = 0;
+      let second: Reply | undefined;
+      // 1.ª transacción: la reserva del turno. 2.ª: la confirmación, con el código ya verificado.
+      const spy = vi.spyOn(db, 'transaction').mockImplementation((async (
+        ...args: Parameters<typeof original>
+      ) => {
+        if (++calls === 2) second = await startEnroll(accessToken);
+        return original(...args);
+      }));
+      let res: Reply;
+      try {
+        res = await confirmEnroll(accessToken, totpNow(secretOf(first)));
+      } finally {
+        spy.mockRestore();
+      }
+      expect(second?.statusCode).toBe(200);
+      expectMfaFailed(res);
+      const after = await stored(admin.id);
+      expect(after.confirmedAt).toBeNull();
+      expect(after.secret.equals(secretOf(second!))).toBe(true);
     });
   });
 
