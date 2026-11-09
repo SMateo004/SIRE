@@ -29,4 +29,5 @@ Cada ADR ocupa una página y sigue esta estructura: **Contexto → Decisión →
 | 023 | [Retraso "no antes de" por cuenta en lugar del bloqueo duro](023-retraso-por-cuenta-sin-bloqueo.md) | Propuesto (0B.3b); reemplaza ADR-005 §4 |
 | 024 | [Cambio y reset de contraseña, y rutas por alcance del token](024-cambio-y-reset-de-contrasena.md) | Aceptado (0B.4); complementa ADR-005 §1 y §6 |
 | 025 | [Códigos de recuperación con HMAC-SHA256 y paso reciente con TOTP](025-codigos-de-recuperacion-y-paso-reciente.md) | Aceptado (para 0B.5); reemplaza ADR-020 §5 |
+| 030 | [Librerías del cascarón web y QR del 2FA](030-librerias-del-cascaron-web.md) | Propuesto (W-02) |
 | 031 | [Paso reciente para enrolar el 2FA](031-paso-reciente-para-enrolar-2fa.md) | Aceptado |
