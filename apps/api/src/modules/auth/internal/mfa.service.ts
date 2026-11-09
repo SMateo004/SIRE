@@ -119,10 +119,15 @@ export class MfaService {
     // condición va en el mismo upsert, así una confirmación simultánea no se pisa.
     const [written] = await this.db
       .insert(userMfa)
-      .values({ userId: account.id, totpSecretEncrypted: sealed })
+      .values({ userId: account.id, totpSecretEncrypted: sealed, enrollSessionId: auth.sessionId })
       .onConflictDoUpdate({
         target: userMfa.userId,
-        set: { totpSecretEncrypted: sealed, lastUsedStep: null, confirmedAt: null },
+        set: {
+          totpSecretEncrypted: sealed,
+          enrollSessionId: auth.sessionId,
+          lastUsedStep: null,
+          confirmedAt: null,
+        },
         setWhere: isNull(userMfa.confirmedAt),
       })
       .returning({ userId: userMfa.userId });
@@ -142,25 +147,33 @@ export class MfaService {
     if (account.isAdmin) await this.requireTemporaryPasswordSession(auth);
     const attempt = await this.reserve(auth, meta, 'ENROLL', 'TOTP');
     const [row] = await this.db.select().from(userMfa).where(eq(userMfa.userId, account.id));
-    const step =
-      row && !row.confirmedAt
-        ? verifyTotp(
-            openSecret(this.keys.encryption, row.totpSecretEncrypted),
-            code,
-            Date.now(),
-            null,
-          )
-        : null;
-    if (step === null) return this.failAndThrow(attempt);
+    // ADR-031: solo vale el secreto que emitió el enroll de esta misma sesión.
+    const issued = row && !row.confirmedAt && row.enrollSessionId === auth.sessionId ? row : null;
+    const step = issued
+      ? verifyTotp(
+          openSecret(this.keys.encryption, issued.totpSecretEncrypted),
+          code,
+          Date.now(),
+          null,
+        )
+      : null;
+    if (issued === null || step === null) return this.failAndThrow(attempt);
 
-    return this.db.transaction(async (tx) => {
-      await this.succeed(tx, attempt);
+    const enrolled = await this.db.transaction(async (tx) => {
+      // Condicional al secreto verificado: otro enroll pudo reemplazarlo después de leerlo.
       const [confirmed] = await tx
         .update(userMfa)
         .set({ confirmedAt: sql`now()`, lastUsedStep: BigInt(step) })
-        .where(and(eq(userMfa.userId, account.id), isNull(userMfa.confirmedAt)))
+        .where(
+          and(
+            eq(userMfa.userId, account.id),
+            isNull(userMfa.confirmedAt),
+            eq(userMfa.totpSecretEncrypted, issued.totpSecretEncrypted),
+          ),
+        )
         .returning({ userId: userMfa.userId });
-      if (!confirmed) throw mfaAlreadyConfirmed();
+      if (!confirmed) return null;
+      await this.succeed(tx, attempt);
       const recoveryCodes = await this.replaceRecoveryCodes(tx, account.id);
       await this.markSessionVerified(tx, auth.sessionId);
       await this.record(tx, account, {
@@ -173,6 +186,7 @@ export class MfaService {
       const tokens = await this.sessions.accessToken(fresh, auth.sessionId, auth.branchId, true);
       return { tokens, recoveryCodes };
     });
+    return enrolled ?? this.failAndThrow(attempt);
   }
 
   // Desafío del login (alcance mfa_verify): un TOTP o un código de recuperación, cada uno con su
