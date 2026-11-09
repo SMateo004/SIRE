@@ -118,7 +118,16 @@ Repositorio `SMateo004/SIRE` (privado). 0A fusionada en `main` (PR #4 y PR #6). 
 | 0B.2 `AuditService`, lista permitida y catálogo de acciones | Fusionado en `main` (PR #8) | 53 unitarios y 49 de integración en local; CI verde |
 | 0B.3 Login, JWT ES256, refresh rotativo, sesiones, retraso progresivo, rate limit, `unlock-user` | Fusionado en `main` (PR #12, `4ce5796`) | CI verde |
 | 0B.3b Retraso "no antes de" por cuenta (también ADMIN), IP conocidas, sin bloqueo duro (`locked_until` eliminado) y contadores por organización (ADR-023) | PR #15 en borrador | CI de GitHub verde, con integración |
-| 0B.4–0B.11 | No iniciado | — |
+| 0B.4 y 0B.5 | Fusionados en `main` | CI de GitHub verde, con integración |
+| 0B.6 Guard que deniega por defecto, 404 entre sucursales, barrido de costos y márgenes, `create-user` y roles provisionales | PR #27 en borrador | Ver "0B.6: qué quedó" |
+| 0B.7–0B.11 | No iniciado | — |
+
+### 0B.6: qué quedó
+
+- **Quedó:** cada ruta declara `@Public`, `@Self` o `@RequirePermission`, y la API no arranca con una ruta sin declarar. Otra sucursal u organización responde el mismo 404 que un id inexistente. Los campos de costo y margen no viajan sin permiso. `create-user` da de alta usuarios desde el servidor hasta el HITO 3.
+- **Se movió al HITO 3:** la API de usuarios y roles, `GET /audit-events` y el meta-test de paso reciente de ADR-025.
+- **Roles provisionales hasta E-28:** Vendedor (`producto.ver`, `stock.ver`, `venta.crear`, `cliente.gestionar`) y Almacenista (`producto.ver`, `stock.ver`, `stock.reubicar`, `compra.recepcionar`). Por defecto, solo ADMIN opera transferencias.
+- **Pendiente:** al integrar `fase-0/mfa-enroll-reauth`, `POST /auth/reauth` tiene que declararse en el guard, o la API no arranca.
 
 ### Plan vigente de la Fase 0B (aprobado el 30/10/2026; ajustes del 02/11/2026)
 

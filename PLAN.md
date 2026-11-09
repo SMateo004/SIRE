@@ -25,6 +25,7 @@ Respuestas del dueño del 2026-10-25: decisiones D-01…D-09 de `PLAN_DE_TRABAJO
 - [ ] ¿El precio es único para todas las sucursales? ¿Existe precio mayorista y minorista? [bloquea HITO 6]
 - [ ] ¿Se vende a crédito, hay cotizaciones o cierre de caja diario? [bloquea HITO 6]
 - [ ] Un permiso de organización dado por un rol de sucursal, ¿vale? Hoy no: Vendedor tiene `producto.ver` (alcance organización) por un rol de sucursal y el guard lo deniega, aunque ADR-006 §5 se lo asigna. Decidir antes de la primera ruta de productos: contarlo en la sucursal activa o cambiar el alcance de la clave. Lo fija `organization-permission-branch-role.int.test.ts` (0B.6). [bloquea HITO 4]
+- [ ] `CLAUDE.md` §4 dice que el empleado, por defecto, ve el stock de otras sucursales y pide transferencias. Desde 0B.6 (ADR-006 §5, aprobado el 2026-11-09), Vendedor y Almacenista ya no traen `stock.ver_otras_sucursales` ni `transferencia.solicitar`. Decidir en E-28 si se actualiza `CLAUDE.md` o se devuelven esos permisos.
 
 **Resto:**
 
