@@ -54,6 +54,18 @@ pnpm --filter @sisrep/api dev
 pnpm --filter @sisrep/web dev
 ```
 
+### Orígenes permitidos (`AUTH_ALLOWED_ORIGINS`)
+
+Esta variable lista los orígenes de la web que pueden llamar a `/api/v1/auth`. **Los valores `http://localhost` de esta sección son solo para desarrollo en localhost.**
+
+- **API con `pnpm --filter @sisrep/api dev`:** sin la variable, acepta `http://localhost:8080` y `http://localhost:5173`. El `.env.example` trae los mismos dos.
+- **API de Docker Compose:** sin `.env`, acepta solo `http://localhost:8080`, y Vite recibe 403. Para usar Vite con esa API, define en `.env` `AUTH_ALLOWED_ORIGINS=http://localhost:8080,http://localhost:5173`.
+- **Abre Vite por `http://localhost:5173`.** Por `http://127.0.0.1:5173` la API responde 403.
+
+La cookie de refresh usa el prefijo `__Secure-` y funciona sobre `http://localhost` sin HTTPS local. El detalle y los navegadores probados están en `docs/web/w-01-cookie-secure-localhost.md`.
+
+**En producción** la variable es obligatoria y debe llevar únicamente el origen HTTPS real de la web. La API exige que exista y que tenga formato válido, pero no rechaza un valor `localhost`: cuidarlo es parte del despliegue.
+
 ## Datos iniciales
 
 **Desarrollo:** `pnpm db:seed -- --yes-dev-seed` (requiere `DATABASE_URL` en `.env`, conectado como `app_rw`, y `NODE_ENV=development`).
