@@ -1078,6 +1078,32 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
         (await verify(session.accessToken, { code: totpNow(admin.secret) }, ip)).statusCode,
       ).toBe(401);
     });
+
+    // Sin pasar por fail(): lo que queda si 5 intentos siguen en curso o un proceso murió a la mitad.
+    it('54. con 5 intentos sin resolver en la sesión, ni el código correcto se verifica', async () => {
+      const admin = await enrolledAdmin();
+      const ip = nextIp();
+      const session = await login(admin.username, ip);
+      const [row] = await q<{ id: string }>(
+        `select id from auth_session where user_id = $1 and revoked_at is null order by created_at desc limit 1`,
+        [admin.id],
+      );
+      await q(
+        `insert into mfa_attempt (organization_id, user_id, session_id, purpose, kind, success, reason, occurred_at)
+         select $1, $2, $3, 'LOGIN', 'TOTP', false, 'PENDING', now() - interval '2 hours'
+         from generate_series(1, 5)`,
+        [orgId, admin.id, row!.id],
+      );
+      await forgetLastStep(admin.id);
+      const res = await verify(session.accessToken, { code: totpNow(admin.secret) }, ip);
+      expect(res.statusCode).toBe(401);
+      expect(res.json()).toMatchObject({ error: { code: 'MFA_ATTEMPTS_EXCEEDED' } });
+      expect(
+        await q(`select 1 from auth_session where id = $1 and revoked_reason = 'MFA_ATTEMPTS'`, [
+          row!.id,
+        ]),
+      ).toHaveLength(1);
+    });
   });
 
   describe('los resets reinician los dos contadores del 2FA del usuario afectado (R-04)', () => {
