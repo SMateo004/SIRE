@@ -103,11 +103,40 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
   // ADMIN con el 2FA enrolado por la API: devuelve el token full de la confirmación (que vale como
   // paso reciente), el secreto y los códigos.
   async function enrolledAdmin() {
-    const user = await createUser(adminRoleId);
-    const ip = nextIp();
-    const { accessToken, scope } = await login(user.username, ip);
-    expect(scope).toBe('mfa_enroll');
+    const { ip, accessToken, ...user } = await adminAfterTemporaryPassword();
     return { ...user, ...(await enrollMfa(app, accessToken, ip)) };
+  }
+  // Emite una contraseña temporal, la cambia por PASSWORD y devuelve la sesión que abre el cambio.
+  async function changeTemporaryPassword(user: { id: string; username: string }, ip: string) {
+    const temporary = `temporal-${randomBytes(12).toString('base64url')}`;
+    await q(
+      `update app_user set password_hash = $2, status = 'PENDING_PASSWORD_CHANGE',
+         password_expires_at = now() + interval '1 hour'
+       where id = $1`,
+      [user.id, await hasher.hash(temporary)],
+    );
+    const res = await post(
+      '/api/v1/auth/login',
+      null,
+      { username: user.username, password: temporary },
+      ip,
+    );
+    expect(res.json()).toMatchObject({ scope: 'password_change' });
+    const changed = await post(
+      '/api/v1/auth/password',
+      res.json<{ accessToken: string }>().accessToken,
+      { currentPassword: temporary, newPassword: PASSWORD },
+      ip,
+    );
+    expect(changed.statusCode).toBe(200);
+    return changed.json<{ accessToken: string; scope: TokenScope }>();
+  }
+  // ADMIN sin 2FA en la sesión que acaba de cambiar su contraseña temporal.
+  async function adminAfterTemporaryPassword(ip = nextIp()) {
+    const user = await createUser(adminRoleId);
+    const { accessToken, scope } = await changeTemporaryPassword(user, ip);
+    expect(scope).toBe('mfa_enroll');
+    return { ...user, ip, accessToken };
   }
   // El TOTP del paso actual ya se usó en la confirmación: el test simula que pasó el paso.
   const forgetLastStep = (userId: string) =>
@@ -213,10 +242,7 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
 
   describe('enrolamiento y desafío (ADR-020)', () => {
     it('1. un ADMIN sin 2FA confirmado no pasa de mfa_enroll; al confirmar, full, 10 códigos y evento', async () => {
-      const admin = await createUser(adminRoleId);
-      const ip = nextIp();
-      const { accessToken, scope } = await login(admin.username, ip);
-      expect(scope).toBe('mfa_enroll');
+      const { ip, accessToken, ...admin } = await adminAfterTemporaryPassword();
       expect((await get('/api/v1/auth/me', accessToken)).statusCode).toBe(403);
 
       const enroll = await post('/api/v1/auth/mfa/enroll', accessToken, undefined, ip);
@@ -751,10 +777,9 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
     });
 
     it('22. la IP de un login completo (con 2FA) sigue conocida y exenta del retraso por cuenta', async () => {
-      const admin = await createUser(adminRoleId);
       const homeIp = nextIp();
-      // Login y enrolamiento desde homeIp: es el login completo.
-      const { accessToken } = await login(admin.username, homeIp);
+      // Cambio de temporal y enrolamiento desde homeIp: es el login completo.
+      const { accessToken, ...admin } = await adminAfterTemporaryPassword(homeIp);
       const enrolled = await enrollMfa(app, accessToken, homeIp);
       const wrong = { username: admin.username, password: wrongPassword() };
       await withFrozenClock(async () => {
