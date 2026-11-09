@@ -56,8 +56,8 @@ Hasta 0A.5, cada rol se asigna por sucursal (`user_branch_role`), y el rol de ad
 | Catálogo | `producto.ver` | O | ✓ | ✓ | ✓ |
 | | `producto.crear` · `producto.editar` · `atributo.gestionar` · `categoria.gestionar` · `marca.gestionar` · `vehiculo.gestionar` · `compatibilidad.gestionar` · `equivalencia.gestionar` · `importacion.ejecutar` | O | ✓ | | |
 | Costos y precios | `producto.ver_costo` · `margen.ver` · `precio.editar` | O | ✓ | | |
-| Inventario | `stock.ver` | S | ✓ | ✓ | ✓ |
-| | `stock.ver_otras_sucursales` (solo cantidad) · `stock.ver_ubicacion_otras` · `stock.ajustar` · `stock.ajuste.aprobar` · `conteo.gestionar` · `incidencia.resolver` | S | ✓ | | |
+| Inventario | `stock.ver` · `stock.ver_otras_sucursales` (solo cantidad) | S | ✓ | ✓ | ✓ |
+| | `stock.ver_ubicacion_otras` · `stock.ajustar` · `stock.ajuste.aprobar` · `conteo.gestionar` · `incidencia.resolver` | S | ✓ | | |
 | | `stock.reubicar` | S | ✓ | | ✓ |
 | Transferencias | `transferencia.solicitar` · `transferencia.enviar` · `transferencia.recibir` · `transferencia.cancelar` | S | ✓ | | |
 | Compras | `proveedor.gestionar` · `tipo_cambio.gestionar` · `compra.crear` · `compra.registrar_costo` · `compra.confirmar` · `compra.anular` | O | ✓ | | |
@@ -71,7 +71,7 @@ Hasta 0A.5, cada rol se asigna por sucursal (`user_branch_role`), y el rol de ad
 
 Algunos permisos pertenecen a funciones de v1.1 (`stock.ajuste.aprobar`, `conteo.gestionar`, `cliente.gestionar`). Se siembran ahora para que los roles queden completos.
 
-**Reducción del 2026-11-09 (B6-21, aprobada en la revisión de 0B.6):** a Vendedor se le quitaron `stock.ver_otras_sucursales` y `transferencia.solicitar`, y conserva `cliente.gestionar`. A Almacenista se le quitaron `stock.ver_otras_sucursales`, `transferencia.solicitar`, `transferencia.enviar` y `transferencia.recibir`. Desde entonces, por defecto solo ADMIN opera transferencias, hasta que el admin asigne esos permisos a un rol. La migración 0012 lo aplica a las organizaciones existentes y sube `perm_version` de sus usuarios. No deja evento de auditoría, porque no hay datos reales (D-01).
+**Reducción del 2026-11-09 (B6-21, aprobada en la revisión de 0B.6):** a Vendedor se le quitó `transferencia.solicitar`, y conserva `stock.ver_otras_sucursales` y `cliente.gestionar`. A Almacenista se le quitaron `transferencia.solicitar`, `transferencia.enviar` y `transferencia.recibir`, y conserva `stock.ver_otras_sucursales`. Desde entonces, por defecto solo ADMIN opera transferencias, hasta que el admin asigne esos permisos a un rol. La migración 0012 lo aplica a las organizaciones existentes y sube `perm_version` de sus usuarios. No deja evento de auditoría, porque no hay datos reales (D-01).
 
 ## Alternativas descartadas
 

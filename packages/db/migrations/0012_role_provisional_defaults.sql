@@ -22,7 +22,7 @@ DELETE FROM "role_permission" p
 USING "role" r
 WHERE p."role_id" = r."id" AND r."provisional" AND (
   p."permission_key" IN (
-    'stock.ver_otras_sucursales', 'transferencia.solicitar',
+    'transferencia.solicitar',
     'producto.ver_costo', 'margen.ver', 'compra.registrar_costo'
   )
   OR (lower(r."name") = 'almacenista'
@@ -35,10 +35,12 @@ FROM "role" r
 JOIN (VALUES
   ('vendedor', 'producto.ver'),
   ('vendedor', 'stock.ver'),
+  ('vendedor', 'stock.ver_otras_sucursales'),
   ('vendedor', 'venta.crear'),
   ('vendedor', 'cliente.gestionar'),
   ('almacenista', 'producto.ver'),
   ('almacenista', 'stock.ver'),
+  ('almacenista', 'stock.ver_otras_sucursales'),
   ('almacenista', 'stock.reubicar'),
   ('almacenista', 'compra.recepcionar')
 ) AS d("role", "key") ON d."role" = lower(r."name")

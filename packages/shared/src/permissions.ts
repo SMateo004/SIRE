@@ -93,11 +93,18 @@ export const DEFAULT_ROLE_PERMISSIONS = {
   seller: [
     'producto.ver',
     'stock.ver',
+    'stock.ver_otras_sucursales',
     'venta.crear',
     // [SUPUESTO] ADR-006: los documentos no dicen si el vendedor gestiona clientes.
     'cliente.gestionar',
   ],
-  warehouse: ['producto.ver', 'stock.ver', 'stock.reubicar', 'compra.recepcionar'],
+  warehouse: [
+    'producto.ver',
+    'stock.ver',
+    'stock.ver_otras_sucursales',
+    'stock.reubicar',
+    'compra.recepcionar',
+  ],
 } as const satisfies Record<string, readonly PermissionKey[]>;
 
 // Los dos roles con los que nace cada organización (migración 0012, create-admin, seed).
