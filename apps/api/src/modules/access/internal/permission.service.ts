@@ -1,8 +1,9 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { branch, type Database, role, rolePermission, userRoleAssignment } from '@sisrep/db';
 import type { PermissionKey } from '@sisrep/shared';
 import { and, eq, sql } from 'drizzle-orm';
 import { DATABASE } from '../../../infra/database/index.js';
+import { isBranchScoped } from './permission-scope.js';
 
 export interface PermissionSubject {
   id: string;
@@ -36,6 +37,20 @@ export class PermissionService {
     // Un rol de organización vale en sus sucursales, nunca en las de otra organización.
     if (!organizationBranches.has(branchId)) return false;
     return entry.organization || entry.branches.has(branchId);
+  }
+
+  // Para recursos cuya sucursal solo se conoce al cargarlos. ADR-006 §4: sin el permiso en esa
+  // sucursal, 404, para no revelar que el recurso existe; un permiso de organización da 403.
+  async requireInBranch(
+    auth: { account: PermissionSubject },
+    key: PermissionKey,
+    branchId: string,
+  ): Promise<void> {
+    if (!isBranchScoped(key)) {
+      if (!(await this.has(auth.account, key))) throw new ForbiddenException();
+      return;
+    }
+    if (!(await this.has(auth.account, key, branchId))) throw new NotFoundException();
   }
 
   private effective(subject: PermissionSubject): Promise<EffectivePermissions> {

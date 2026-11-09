@@ -3,16 +3,13 @@ import {
   type ExecutionContext,
   ForbiddenException,
   Injectable,
+  NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { PERMISSIONS, type PermissionKey } from '@sisrep/shared';
 import type { FastifyRequest } from 'fastify';
 import { readRouteAccess, type RouteTarget, ZodPipe } from '../../../infra/http/index.js';
+import { isBranchScoped } from './permission-scope.js';
 import { PermissionService } from './permission.service.js';
-
-const BRANCH_SCOPED = new Set<PermissionKey>(
-  PERMISSIONS.filter((p) => p.scope === 'BRANCH').map((p) => p.key),
-);
 
 // ADR-006 §4: guard global que deniega por defecto. Corre después de AuthGuard (mismo módulo, en ese
 // orden), que ya comprobó la sesión y el alcance del token.
@@ -36,7 +33,14 @@ export class PermissionGuard implements CanActivate {
       return true;
     }
 
-    const branchId = BRANCH_SCOPED.has(access.key) ? auth.branchId : null;
+    if (access.branchParam !== undefined) {
+      const fromPath = (request.params as Record<string, string | undefined>)[access.branchParam];
+      if (!fromPath) throw new NotFoundException();
+      await this.permissions.requireInBranch(auth, access.key, fromPath);
+      return true;
+    }
+
+    const branchId = isBranchScoped(access.key) ? auth.branchId : null;
     if (!(await this.permissions.has(auth.account, access.key, branchId))) {
       throw new ForbiddenException();
     }
