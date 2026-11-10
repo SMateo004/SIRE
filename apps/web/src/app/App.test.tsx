@@ -109,4 +109,31 @@ describe('pérdida de la sesión', () => {
     await screen.findByRole('heading', { name: 'Entrar' });
     expect(router.state.location.pathname).toBe('/entrar');
   });
+
+  it('agotar los códigos del 2FA vuelve al login', async () => {
+    const fetchMock = stubFetch(() => tokenResponse('mfa_verify'));
+    const router = renderApp('/verificar-2fa');
+    await screen.findByRole('heading', { name: 'Verificación en dos pasos' });
+
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            error: {
+              code: 'MFA_ATTEMPTS_EXCEEDED',
+              message: 'Agotados',
+              requestId: 'req-ficticio',
+            },
+          }),
+          { status: 401 },
+        ),
+      ),
+    );
+    await act(async () => {
+      await authedRequest('/auth/mfa/verify', { schema: z.object({}) }).catch(() => undefined);
+    });
+
+    await screen.findByRole('heading', { name: 'Entrar' });
+    expect(router.state.location.pathname).toBe('/entrar');
+  });
 });

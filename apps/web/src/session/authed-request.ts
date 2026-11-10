@@ -11,11 +11,17 @@ function isAccessRejected(error: unknown): error is ApiError {
   return error instanceof ApiError && error.status === 401 && error.code === 'UNAUTHORIZED';
 }
 
+// La API ya revocó la sesión parcial: el usuario tiene que volver a entrar.
+function endSessionIfMfaExhausted(error: unknown): void {
+  if (error instanceof ApiError && error.code === 'MFA_ATTEMPTS_EXCEEDED') clearAccessToken();
+}
+
 /** Para rutas con sesión: ante un access token rechazado, un refresh y un solo reintento. */
 export async function authedRequest<T>(path: string, options: Options<T>): Promise<T> {
   try {
     return await apiRequest(path, options);
   } catch (error) {
+    endSessionIfMfaExhausted(error);
     if (!isAccessRejected(error)) throw error;
     if (!(await refreshSession())) throw error;
   }
@@ -23,6 +29,7 @@ export async function authedRequest<T>(path: string, options: Options<T>): Promi
   try {
     return await apiRequest(path, options);
   } catch (error) {
+    endSessionIfMfaExhausted(error);
     if (isAccessRejected(error)) clearAccessToken();
     throw error;
   }

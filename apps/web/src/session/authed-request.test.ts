@@ -111,3 +111,41 @@ describe('authedRequest', () => {
     expect(getAccessToken()).not.toBeNull();
   });
 });
+
+describe('errores del 2FA', () => {
+  it('MFA_FAILED llega con su mensaje, sin refresh y sin perder la sesión', async () => {
+    setAccessToken(crypto.randomUUID(), 'mfa_verify');
+    const fetchMock = stubSequence(() => apiError(401, 'MFA_FAILED'));
+
+    await expect(request()).rejects.toMatchObject({
+      code: 'MFA_FAILED',
+      message: 'Mensaje MFA_FAILED',
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(getAccessToken()).not.toBeNull();
+  });
+
+  it('MFA_ATTEMPTS_EXCEEDED borra la sesión sin refresh y conserva el error', async () => {
+    setAccessToken(crypto.randomUUID(), 'mfa_verify');
+    const fetchMock = stubSequence(() => apiError(401, 'MFA_ATTEMPTS_EXCEEDED'));
+
+    await expect(request()).rejects.toMatchObject({ code: 'MFA_ATTEMPTS_EXCEEDED' });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(getAccessToken()).toBeNull();
+  });
+
+  it('MFA_ATTEMPTS_EXCEEDED también borra la sesión si llega en el reintento', async () => {
+    setAccessToken(crypto.randomUUID(), 'mfa_verify');
+    stubSequence(
+      unauthorized,
+      () => renewed(crypto.randomUUID()),
+      () => apiError(401, 'MFA_ATTEMPTS_EXCEEDED'),
+    );
+
+    await expect(request()).rejects.toMatchObject({ code: 'MFA_ATTEMPTS_EXCEEDED' });
+
+    expect(getAccessToken()).toBeNull();
+  });
+});
