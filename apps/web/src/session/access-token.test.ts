@@ -2,12 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { apiRequest } from '../api/client';
-import {
-  clearAccessToken,
-  getAccessToken,
-  getTokenScope,
-  setAccessToken,
-} from './access-token';
+import { clearAccessToken, getAccessToken, getTokenScope, setAccessToken } from './access-token';
 
 const sources = import.meta.glob<string>('../{api,session}/**/*.{ts,tsx}', {
   query: '?raw',
