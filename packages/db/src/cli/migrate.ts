@@ -1,4 +1,3 @@
-import { ownerConnectionString, runMigrations } from '../migrate.js';
+import { runMigrateCli } from '../migrate-cli.js';
 
-await runMigrations(ownerConnectionString());
-console.log('Migraciones aplicadas.');
+process.exitCode = await runMigrateCli(process.argv.slice(2), process.env);

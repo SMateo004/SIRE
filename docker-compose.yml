@@ -29,6 +29,8 @@ services:
     build:
       context: .
       dockerfile: packages/db/Dockerfile
+    # El destino es el servicio db de este mismo compose: un nombre de servicio cuenta como no local.
+    command: ['node', 'dist/cli/migrate.js', '--confirm-host']
     environment:
       MIGRATION_DATABASE_URL: postgres://app_owner:${APP_OWNER_PASSWORD:-dev_only_owner}@db:5432/${POSTGRES_DB:-sisrep}
     depends_on:
