@@ -1,4 +1,5 @@
 import type { z } from 'zod';
+import { getAccessToken } from '../session/access-token';
 import { errorFromResponse, networkError, unexpectedResponse } from './errors';
 
 const API_PREFIX = '/api/v1';
@@ -25,6 +26,8 @@ export async function apiRequest<T>(path: string, options: RequestOptions<T>): P
   const { schema, method = 'GET', body, signal } = options;
   const headers: Record<string, string> = {};
   if (body !== undefined) headers['content-type'] = 'application/json';
+  const token = getAccessToken();
+  if (token !== null) headers['authorization'] = `Bearer ${token}`;
 
   const response = await send(path, {
     method,
