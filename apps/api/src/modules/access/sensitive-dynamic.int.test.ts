@@ -22,6 +22,7 @@ import { sensitiveKeysIn } from '../../testing/sensitive-audit.js';
 // B6-14: el barrido dinámico. Hoy ninguna ruta real tiene campos de costo: el mecanismo se prueba
 // con rutas solo de test, y el HITO 4 lo cumple con productos reales (ADR-006).
 const PASSWORD = `prueba-${randomBytes(12).toString('base64url')}`;
+const NEW_PASSWORD = `llanta-azul-${randomBytes(9).toString('base64url')}`;
 const PROBE = '/api/v1/solo-test-barrido';
 const LEAK = 'solo-test-fuga';
 
@@ -157,7 +158,25 @@ describe('barrido dinámico de cost* y margin* (B6-14)', () => {
   });
 
   it('un ADMIN sí recibe los campos', async () => {
-    const enrolled = await enrollMfa(app, await login(DEV_SEED.users[0].username), nextIp());
+    // ADR-031: un ADMIN enrola desde la sesión en la que cambió su contraseña temporal.
+    const admin = DEV_SEED.users[0].username;
+    await conn.pool.query(
+      "update app_user set status = 'PENDING_PASSWORD_CHANGE' where username = $1",
+      [admin],
+    );
+    const changed = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/password',
+      remoteAddress: nextIp(),
+      headers: { authorization: `Bearer ${await login(admin)}` },
+      payload: { currentPassword: PASSWORD, newPassword: NEW_PASSWORD },
+    });
+    expect(changed.statusCode).toBe(200);
+    const enrolled = await enrollMfa(
+      app,
+      changed.json<{ accessToken: string }>().accessToken,
+      nextIp(),
+    );
     const res = await get(PROBE, enrolled.token);
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual(costly());

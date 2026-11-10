@@ -94,23 +94,30 @@ export function useIdorFixture() {
       const { code, message } = res.json<{ error: { code: string; message: string } }>().error;
       return { status: res.statusCode, code, message };
     },
-    login: async (username: string): Promise<{ token: string; scope: string }> => {
+    login: async (
+      username: string,
+      userPassword = password,
+    ): Promise<{ token: string; scope: string }> => {
       const res = await f.app.inject({
         method: 'POST',
         url: '/api/v1/auth/login',
         remoteAddress: nextIp(),
-        payload: { username, password, organization: ORG_SLUG },
+        payload: { username, password: userPassword, organization: ORG_SLUG },
       });
       expect(res.statusCode).toBe(200);
       const { accessToken, scope } = res.json<{ accessToken: string; scope: string }>();
       return { token: accessToken, scope };
     },
-    createUser: async (roleId: string, branchId: string | null) => {
+    createUser: async (
+      roleId: string,
+      branchId: string | null,
+      { status = 'ACTIVE', userPassword = password } = {},
+    ) => {
       const username = `idor${++userSeq}`;
       const [user] = await f.q<{ id: string }>(
         `insert into app_user (organization_id, username, full_name, password_hash, status)
-         values ($1, $2, 'Usuario de prueba', $3, 'ACTIVE') returning id`,
-        [orgId, username, await hasher.hash(password)],
+         values ($1, $2, 'Usuario de prueba', $3, $4) returning id`,
+        [orgId, username, await hasher.hash(userPassword), status],
       );
       await f.q(
         'insert into user_role_assignment (user_id, role_id, branch_id) values ($1, $2, $3)',
@@ -120,12 +127,24 @@ export function useIdorFixture() {
     },
     createSeller: () => f.createUser(sellerRole.id, SC1.id),
     enroll: async (token: string) => enrollMfa(f.app, token, nextIp()),
-    // Por el camino real: un ADMIN recién enrolado tiene además el paso reciente.
+    // Por el camino real (ADR-031): enrola desde la sesión en que cambió la temporal, y un ADMIN
+    // recién enrolado tiene además el paso reciente. Su contraseña final es la de la fixture.
     adminToken: async (): Promise<string> => {
-      const admin = await f.createUser(adminRole.id, null);
-      const { token, scope } = await f.login(admin.username);
+      const temporary = `temporal-${randomBytes(12).toString('base64url')}`;
+      const admin = await f.createUser(adminRole.id, null, {
+        status: 'PENDING_PASSWORD_CHANGE',
+        userPassword: temporary,
+      });
+      const first = await f.login(admin.username, temporary);
+      expect(first.scope).toBe('password_change');
+      const changed = await f.request('POST', '/api/v1/auth/password', first.token, {
+        currentPassword: temporary,
+        newPassword: password,
+      });
+      expect(changed.statusCode).toBe(200);
+      const { accessToken, scope } = changed.json<{ accessToken: string; scope: string }>();
       expect(scope).toBe('mfa_enroll');
-      return (await f.enroll(token)).token;
+      return (await f.enroll(accessToken)).token;
     },
   };
 
