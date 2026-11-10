@@ -2,7 +2,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { apiRequest } from '../api/client';
-import { clearAccessToken, getAccessToken, setAccessToken } from './access-token';
+import {
+  clearAccessToken,
+  getAccessToken,
+  getTokenScope,
+  setAccessToken,
+} from './access-token';
 
 const sources = import.meta.glob<string>('../{api,session}/**/*.{ts,tsx}', {
   query: '?raw',
@@ -32,22 +37,25 @@ afterEach(() => {
 });
 
 describe('access token en memoria', () => {
-  it('se guarda y se borra', () => {
+  it('el token y su alcance se guardan y se borran juntos', () => {
     const token = crypto.randomUUID();
     expect(getAccessToken()).toBeNull();
+    expect(getTokenScope()).toBeNull();
 
-    setAccessToken(token);
+    setAccessToken(token, 'mfa_enroll');
     expect(getAccessToken()).toBe(token);
+    expect(getTokenScope()).toBe('mfa_enroll');
 
     clearAccessToken();
     expect(getAccessToken()).toBeNull();
+    expect(getTokenScope()).toBeNull();
   });
 
   it('no escribe en almacenamiento persistente ni en cookies, ni al usarlo', async () => {
     const setItem = vi.spyOn(Storage.prototype, 'setItem');
     const fetchMock = stubFetch();
 
-    setAccessToken(crypto.randomUUID());
+    setAccessToken(crypto.randomUUID(), 'full');
     await apiRequest('/recurso', { schema: z.object({}) });
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -72,7 +80,7 @@ describe('envío del access token', () => {
   it('viaja como Bearer, y nunca en la URL', async () => {
     const token = crypto.randomUUID();
     const fetchMock = stubFetch();
-    setAccessToken(token);
+    setAccessToken(token, 'full');
 
     await apiRequest('/recurso', { schema: z.object({}) });
 
@@ -90,7 +98,7 @@ describe('envío del access token', () => {
 
   it('al borrarlo deja de enviarse', async () => {
     const fetchMock = stubFetch();
-    setAccessToken(crypto.randomUUID());
+    setAccessToken(crypto.randomUUID(), 'full');
     clearAccessToken();
 
     await apiRequest('/recurso', { schema: z.object({}) });
