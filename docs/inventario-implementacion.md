@@ -214,7 +214,7 @@ Endpoints: `GET /audit-events` · `GET /audit-events/export`
 
 Todas versionadas y con reversa cuando sea posible. Ningún cambio manual en la base [CLAUDE §8].
 
-> **Esta numeración es de planificación, no la real.** Los archivos reales están en `packages/db/migrations/` y 0000–0011 ya no corresponden a esta tabla. Las filas 0008 a 0011, que son el catálogo, se implementan en una sola migración `catalog` (PR #28). Su número se fija al fusionar: hoy es 0012 y pasa a 0013 si #27 entra antes. `producto_precio_historial` queda fuera de esa migración (ADR-027 §1, F13), y `importacion_lote` e `importacion_error` todavía no existen.
+> **Esta numeración es de planificación, no la real.** Los archivos reales están en `packages/db/migrations/` y no corresponden a esta tabla. Las filas 0008 a 0011, que son el catálogo, se implementan en una sola migración, `0013_catalog` (PR #28). `producto_precio_historial` queda fuera de esa migración (ADR-027 §1, F13), y `importacion_lote` e `importacion_error` todavía no existen.
 
 | # | Contenido | Fase |
 |---|---|---|
