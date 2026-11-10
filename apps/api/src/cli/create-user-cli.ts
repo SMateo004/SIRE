@@ -11,7 +11,7 @@ import {
 } from './create-user-core.js';
 
 const USAGE =
-  'Uso: pnpm create-user -- --username <usuario> --full-name "<nombre>" --role <rol> [--branch <sucursal>] [--org <slug>] [--confirm]';
+  'Uso: pnpm create-user -- --username <usuario> --full-name "<nombre>" --role <rol> [--branch <sucursal>] [--org <slug>] [--confirm] [--confirm-host]';
 
 export interface DatabaseTarget {
   host: string;
@@ -69,15 +69,16 @@ export async function runCreateUser(
         branch: { type: 'string' },
         org: { type: 'string' },
         confirm: { type: 'boolean', default: false },
+        'confirm-host': { type: 'boolean', default: false },
       },
       strict: true,
     });
     const config = loadCliConfig(env);
     const target = databaseTarget(config.databaseUrl);
     deps.write(`Destino: host ${target.host}, base ${target.database}.\n`);
-    if (!target.isLocal && !values.confirm) {
+    if (!target.isLocal && !values['confirm-host']) {
       throw new CreateUserError(
-        `El host "${target.host}" no es local: repite con --confirm. No se conectó ni se escribió nada.`,
+        `El host "${target.host}" no es local: repite con --confirm-host. No se conectó ni se escribió nada.`,
       );
     }
     const { db, pool } = deps.connect(config.databaseUrl);

@@ -107,20 +107,33 @@ describe('runCreateUser: destino', () => {
     expect(h.events.slice(0, 3)).toEqual(['write', 'connect', 'create']);
   });
 
-  it('con un host remoto sin --confirm imprime el destino y no conecta', async () => {
+  it('con un host remoto sin --confirm-host imprime el destino y no conecta', async () => {
     const h = harness(urlTo('db.example.com:5432'));
     expect(await h.run(ARGS)).toBe(1);
     expect(h.out.join()).toContain('db.example.com');
-    expect(h.errors.join()).toContain('--confirm');
+    expect(h.errors.join()).toContain('--confirm-host');
     expect(h.connect).not.toHaveBeenCalled();
     expect(h.create).not.toHaveBeenCalled();
   });
 
-  it('con un host remoto y --confirm imprime el destino antes de escribir', async () => {
+  it('--confirm no sirve para un host remoto', async () => {
     const h = harness(urlTo('db.example.com:5432'));
-    expect(await h.run([...ARGS, '--confirm'])).toBe(0);
+    expect(await h.run([...ARGS, '--confirm'])).toBe(1);
+    expect(h.errors.join()).toContain('--confirm-host');
+    expect(h.connect).not.toHaveBeenCalled();
+  });
+
+  it('con un host remoto y --confirm-host imprime el destino antes de escribir', async () => {
+    const h = harness(urlTo('db.example.com:5432'));
+    expect(await h.run([...ARGS, '--confirm-host'])).toBe(0);
     expect(h.out[0]).toContain('db.example.com');
     expect(h.events.slice(0, 3)).toEqual(['write', 'connect', 'create']);
+  });
+
+  it('--confirm-host no sirve como --confirm del rol ADMIN', async () => {
+    const h = harness(urlTo('db.example.com:5432'));
+    await h.run([...ARGS, '--confirm-host']);
+    expect(h.create).toHaveBeenCalledWith({}, expect.objectContaining({ confirm: false }));
   });
 
   it('la contraseña de la base no aparece en ninguna salida', async () => {

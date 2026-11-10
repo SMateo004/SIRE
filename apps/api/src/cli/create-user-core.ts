@@ -21,7 +21,7 @@ export const createUserInput = z.strictObject({
   role: z.string().trim().min(1).max(120),
   branch: z.string().trim().min(1).max(32).optional(),
   organization: z.string().trim().toLowerCase().optional(),
-  // Obligatorio para dar el rol ADMIN. El comando lo exige también con un host no local.
+  // Obligatorio para dar el rol ADMIN.
   confirm: z.boolean().default(false),
 });
 export type CreateUserInput = z.input<typeof createUserInput>;
