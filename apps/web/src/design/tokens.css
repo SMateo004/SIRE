@@ -23,6 +23,7 @@
   --color-danger-bg: #fdecea;
   --color-success: #1b6e3c;
   --color-success-bg: #e5f4ea;
+  --color-scrim: rgb(27 34 48 / 50%);
 
   /* Tipografía */
   --font-sans: system-ui, 'Segoe UI', Roboto, sans-serif;

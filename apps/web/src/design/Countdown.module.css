@@ -1,0 +1,4 @@
+/* Dígitos de ancho fijo: el texto no salta en cada segundo. */
+.countdown {
+  font-variant-numeric: tabular-nums;
+}
