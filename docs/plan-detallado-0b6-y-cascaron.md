@@ -167,10 +167,13 @@ Cada bloque es un PR en borrador. Un bloque empieza cuando el anterior está fus
 | **1. Preparación** (PR #24) | W-01 a W-03 | 164 medidas | Test de ejemplo en CI; `--frozen-lockfile`, `pnpm audit` y osv-scanner con las versiones fijadas | Resultado de W-01 por navegador; pantalla provisional |
 | **2. Tokens y controles** | W-04 a W-07 | ~320 → 513 medidas (PR #25) | Contraste AA calculado para cada par de tokens de texto y fondo; ninguna transición supera 200 ms y `prefers-reduced-motion` las anula; el error del campo se anuncia a lectores de pantalla | Botón en sus estados; campo con error; foco visible al recorrer con Tab |
 | **3. Formulario, diálogo y cuenta regresiva** | W-08 a W-10 | ~340 → 541 medidas (PR #30) | Envío del formulario con teclado; el foco queda dentro del diálogo y vuelve al cerrar; cuenta regresiva con tiempo simulado hasta cero | Formulario con aviso; diálogo abierto; cuenta regresiva en curso |
-| **4. Cliente y rutas** | W-11 a W-14 | ~490 → **~784** | 401, 422 y 429 con `Retry-After` llegan con forma única; ningún dato de sesión en almacenamiento persistente; test de los cuatro alcances; entrar por URL a la pantalla de otro alcance no la muestra | Pantalla de relleno por cada alcance y la redirección |
+| **4a. Cliente de API** | W-11, W-12 | ~392 | 401, 422 y 429 con `Retry-After` llegan con forma única; ningún dato de sesión en almacenamiento persistente | Sin pantalla nueva: almacenamiento del navegador en una página temporal |
+| **4b. Alcances y rutas** | W-13, W-14 | ~392 | Test de los cuatro alcances; entrar por URL a la pantalla de otro alcance no la muestra | Pantalla de relleno por cada alcance y la redirección |
 | **5. Sesión** | W-15 a W-17 | ~280 → ~448 | La sesión se recupera al recargar contra la API real; ante 401, un refresh y un reintento; si falla, vuelve al login; `MFA_FAILED` se muestra y `MFA_ATTEMPTS_EXCEEDED` vuelve al login | Registro de red: un solo `POST /refresh` al recargar |
-| **6. Refresh entre pestañas** | W-18 a W-20 | ~420 → **~672** | Dos pestañas con el token vencido hacen un solo refresh y la sesión sigue activa; salir en una cierra la otra; sin Web Locks no refresca en paralelo y pide volver a entrar | Registro de red de dos pestañas reales contra la API real |
-| **7. Login y cambio de contraseña** | W-21 a W-24 | ~550 → **~880** | Entra y dirige según `scope`; el mensaje es el mismo con usuario inexistente y con contraseña incorrecta; 429 con cuenta regresiva; el cambio avanza al siguiente alcance; 422 muestra cada motivo | Login, error, cuenta regresiva; cambio con sus motivos |
+| **6a. Un solo refresh** | W-18 | ~336 | Dos pestañas con el token vencido hacen un solo refresh y la sesión sigue activa | Registro de red de dos pestañas reales contra la API real |
+| **6b. Avisos entre pestañas** | W-19, W-20 | ~336 | Salir en una cierra la otra; sin Web Locks no refresca en paralelo y pide volver a entrar | Registro de red de dos pestañas reales contra la API real |
+| **7a. Login** | W-21, W-22 | ~440 | Entra y dirige según `scope`; el mensaje es el mismo con usuario inexistente y con contraseña incorrecta; 429 con cuenta regresiva | Login, error, cuenta regresiva |
+| **7b. Cambio de contraseña** | W-23, W-24 | ~440 | El cambio avanza al siguiente alcance; 422 muestra cada motivo | Cambio con sus motivos |
 | **8. Enrolamiento del 2FA** (en vigilancia) | W-25 a W-26 | ~370 → ~592 | Una app autenticadora lee el QR y su código confirma el enrolamiento; la clave no aparece en almacenamiento, logs ni URL; dibujar el QR no hace peticiones de red; al volver, los códigos no se pueden ver; si W-25 usa el diálogo, su foco se prueba en un navegador real | QR, clave y códigos, **tapados en la captura** aunque sean ficticios |
 | **9. Verificación e inicio** | W-27 a W-28 | ~340 → ~544 | Entra con TOTP y con código de recuperación; errores visibles; salir revoca la sesión y el refresh anterior da 401 | Verificación con error; inicio vacío con `me` |
 | **10. E2E: camino completo** | W-29 a W-30 | ~300 → ~480 | Corre en CI contra la API real: login, cambio de contraseña, enrolamiento y entrada | Informe de la corrida de CI |
@@ -196,16 +199,7 @@ Los bloques 2 y 3 midieron 1,60 y 1,59 veces lo estimado. Primero se aplicó 1,5
 
 W-34 se estimó en ~20 líneas, que con el factor vigente son ~32.
 
-**Partición aprobada (4a/4b, 6a/6b, 7a/7b), sin aplicar todavía.** Se aplica a la tabla de bloques cuando quien revisa diga que el PR #30 está fusionado. Hasta entonces sigue vigente la tabla de bloques. Las líneas de cada parte reparten el total del bloque (×1,6) según el tope en dp de sus tareas, así que son una estimación sobre otra.
-
-| Parte | Tareas | Líneas | Se debe poder probar | Se debe poder ver |
-|---|---|---|---|---|
-| **4a. Cliente de API** | W-11, W-12 | ~392 | 401, 422 y 429 con `Retry-After` llegan con forma única; ningún dato de sesión en almacenamiento persistente | Sin pantalla nueva: almacenamiento del navegador en una página temporal |
-| **4b. Alcances y rutas** | W-13, W-14 | ~392 | Test de los cuatro alcances; entrar por URL a la pantalla de otro alcance no la muestra | Pantalla de relleno por cada alcance y la redirección |
-| **6a. Un solo refresh** | W-18 | ~336 | Dos pestañas con el token vencido hacen un solo refresh y la sesión sigue activa | Registro de red de dos pestañas reales contra la API real |
-| **6b. Avisos entre pestañas** | W-19, W-20 | ~336 | Salir en una cierra la otra; sin Web Locks no refresca en paralelo y pide volver a entrar | Registro de red de dos pestañas reales contra la API real |
-| **7a. Login** | W-21, W-22 | ~440 | Entra y dirige según `scope`; el mensaje es el mismo con usuario inexistente y con contraseña incorrecta; 429 con cuenta regresiva | Login, error, cuenta regresiva |
-| **7b. Cambio de contraseña** | W-23, W-24 | ~440 | El cambio avanza al siguiente alcance; 422 muestra cada motivo | Cambio con sus motivos |
+**Partición aplicada (4a/4b, 6a/6b, 7a/7b):** aprobada por quien revisa y pasada a la tabla de bloques al fusionarse el PR #30. Las líneas de cada parte reparten el total del bloque (×1,6) según el tope en dp de sus tareas, así que son una estimación sobre otra.
 
 Con la partición, los ocho bloques restantes pasan a once PR.
 
