@@ -23,13 +23,13 @@ Estado: **creada** = existe en las migraciones 0000–0003; **planificada** = no
 | notificacion | `notification` | creada | 0 |
 | estacion | `workstation` | creada | 2 |
 | usuarios permitidos por estación | `workstation_user` (ADR-018 §5) | creada | 2 |
-| producto | `product` | creada (0009) | 4 |
-| producto_codigo | `product_code` | creada (0009) | 4 |
-| categoria / marca / unidad | `category`, `brand`, `unit` | creadas (0009) | 4 |
-| atributo (catálogo) / categorías a las que aplica | `attribute_definition`, `attribute_definition_category` | creadas (0009) | 4 |
-| vehiculo | `vehicle` | creada (0009) | 4 |
-| producto_compatibilidad | `product_compatibility` | creada (0009) | 4 |
-| producto_equivalencia (y su vista en los dos sentidos) | `product_equivalence`, `product_equivalence_view` | creadas (0009) | 4 |
+| producto | `product` | creada (0012) | 4 |
+| producto_codigo | `product_code` | creada (0012) | 4 |
+| categoria / marca / unidad | `category`, `brand`, `unit` | creadas (0012) | 4 |
+| atributo (catálogo) / categorías a las que aplica | `attribute_definition`, `attribute_definition_category` | creadas (0012) | 4 |
+| vehiculo | `vehicle` | creada (0012) | 4 |
+| producto_compatibilidad | `product_compatibility` | creada (0012) | 4 |
+| producto_equivalencia (y su vista en los dos sentidos) | `product_equivalence`, `product_equivalence_view` | creadas (0012) | 4 |
 | lote de importación / errores | `import_batch`, `import_error` | planificadas | 4 |
 | ubicacion | `location` | planificada | 5 |
 | producto_sucursal | `product_branch` | planificada | 5 |

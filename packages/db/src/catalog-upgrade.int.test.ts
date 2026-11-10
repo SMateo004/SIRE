@@ -9,8 +9,8 @@ import { createDatabase } from './index.js';
 import { migrationsFolder, runMigrations } from './migrate.js';
 import { startTestDatabase, type TestDatabase } from './testing/postgres.js';
 
-// 0009 sobre una base que ya existe: migraciones 0000–0008 con roles, usuarios y estaciones.
-const MIGRATIONS_BEFORE_CATALOG = 9;
+// 0012 sobre una base que ya existe: migraciones 0000–0011 con roles, usuarios y estaciones.
+const MIGRATIONS_BEFORE_CATALOG = 12;
 const EXISTING_TABLES = [
   'organization',
   'branch',
@@ -107,7 +107,7 @@ async function seedExistingData(client: pg.Client): Promise<string> {
   return org;
 }
 
-describe('0009 sobre una base existente', () => {
+describe('0012 sobre una base existente', () => {
   let db: TestDatabase;
   let owner: pg.Client;
   let org: string;
@@ -149,7 +149,7 @@ describe('0009 sobre una base existente', () => {
     for (const table of EXISTING_TABLES) expect(before[table]!.total).toBeGreaterThan(0);
   });
 
-  it('aplica 0009, no toca lo existente y queda registrada una sola vez', async () => {
+  it('aplica 0012, no toca lo existente y queda registrada una sola vez', async () => {
     await runMigrations(db.url('app_owner'));
     expect(await fingerprint(owner)).toEqual(before);
 

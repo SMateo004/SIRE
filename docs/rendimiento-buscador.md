@@ -87,3 +87,11 @@ El job `search-performance` mide 3 corridas sobre los mismos 50.000 productos. C
 3. **No sirve un tope de candidatos** (variante E): no mejora el p95 frente a D y puede dejar fuera los resultados más relevantes.
 4. **Volver a medir si se agrega un filtro "solo con stock"** o facetas por stock: ahí el cruce con stock se hace sobre todas las coincidencias, y esta medición no lo cubre.
 5. **Agregar una clase con stock real** a `catalog-search.perf.test.ts` en cuanto exista `stock_balance` (HITO 5), y luego medir en la API (BUS-07).
+
+## Renumeración de la migración del catálogo
+
+El 2026-11-09, al integrar `main` en la rama, la migración del catálogo pasó de `0009_catalog` a `0012_catalog`, porque `main` ya trae 0009, 0010 y 0011 (reauth y MFA).
+
+- El journal y el snapshot `0012_snapshot.json` se regeneraron con `drizzle-kit generate`. El snapshot encadena con el de 0011.
+- Las 52 sentencias generadas ya estaban idénticas en el SQL anterior. El archivo conserva lo escrito a mano (funciones, triggers, vista y permisos), y solo cambió el número del encabezado.
+- Las mediciones de este documento se hicieron con el número anterior. La renumeración no cambia tablas ni índices.
