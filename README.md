@@ -40,7 +40,20 @@ pnpm test        # unitarios
 pnpm test:int    # integración con PostgreSQL real (requiere Docker)
 ```
 
-El hook `pre-push` revisa secretos con gitleaks: `pnpm setup:gitleaks` instala una vez el binario, y así no depende de Docker.
+El hook `pre-push` revisa secretos con gitleaks 8.30.1, la misma versión que CI. Busca el binario en este orden:
+
+1. la variable `GITLEAKS_BIN`;
+2. `.tools/` de este checkout, que llena `pnpm setup:gitleaks`;
+3. un gitleaks de esa versión en el `PATH`;
+4. la imagen de Docker ya descargada, si Docker responde.
+
+Si no encuentra ninguno, el push falla: sin revisión no se empuja. `.tools/` es de cada checkout, así que un worktree nuevo no lo tiene. Para no instalarlo en cada uno, apunta `GITLEAKS_BIN` a un binario ya instalado:
+
+```bash
+GITLEAKS_BIN=/ruta/al/checkout/.tools/gitleaks-8.30.1/gitleaks git push
+```
+
+El hook no comprueba la versión de lo que indica `GITLEAKS_BIN`: tiene que ser la 8.30.1. En Windows, el binario termina en `.exe`.
 
 Ese hook también rechaza el push directo a `main`. Es un freno local contra errores, no una protección: `--no-verify` lo salta, una copia sin el hook no lo tiene y no afecta lo que se fusiona desde GitHub.
 
