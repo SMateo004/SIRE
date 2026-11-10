@@ -2,7 +2,7 @@ import { Injectable, RequestMethod } from '@nestjs/common';
 import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants.js';
 import { DiscoveryService, MetadataScanner, Reflector } from '@nestjs/core';
 import { z } from 'zod';
-import { errorResponseSchema } from '../http/index.js';
+import { errorResponseSchema, readSensitiveFields } from '../http/index.js';
 import { API_DOC, type ApiDocOptions } from './api-doc.decorator.js';
 import { routePath } from './routes.js';
 
@@ -65,8 +65,10 @@ export class OpenApiBuilder {
           };
         }
 
+        const sensitive = readSensitiveFields(handler).flatMap((rule) => rule.fields);
         (paths[path] ??= {})[RequestMethod[method].toLowerCase()] = {
           summary: doc.summary,
+          ...(sensitive.length > 0 && { 'x-sensitive-fields': sensitive }),
           ...(doc.tags && { tags: doc.tags }),
           ...(doc.body && {
             requestBody: {

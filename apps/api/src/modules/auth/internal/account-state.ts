@@ -68,6 +68,33 @@ export async function accessibleBranchIds(db: Executor, account: AccountState): 
   return rows.map((r) => r.id).sort();
 }
 
+// La sucursal activa accesible con ese código, o null: una ajena y una inexistente dan lo mismo.
+export async function accessibleBranchIdByCode(
+  db: Executor,
+  account: AccountState,
+  code: string,
+): Promise<string | null> {
+  const [row] = await db
+    .select({ id: branch.id })
+    .from(branch)
+    .innerJoin(
+      userRoleAssignment,
+      and(
+        eq(userRoleAssignment.userId, account.id),
+        sql`(${userRoleAssignment.branchId} is null or ${userRoleAssignment.branchId} = ${branch.id})`,
+      ),
+    )
+    .where(
+      and(
+        eq(branch.organizationId, account.organizationId),
+        eq(branch.active, true),
+        eq(branch.code, code),
+      ),
+    )
+    .limit(1);
+  return row?.id ?? null;
+}
+
 // Sucursal activa al iniciar sesión: la única accesible, o ninguna (la web le pide elegir).
 export async function defaultBranchId(db: Executor, account: AccountState): Promise<string | null> {
   const ids = await accessibleBranchIds(db, account);

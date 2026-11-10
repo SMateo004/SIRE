@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { PasswordHasher } from '../../infra/crypto/index.js';
+import { PermissionGuard } from '../access/index.js';
 import { AuthController } from './internal/auth.controller.js';
 import { AuthGuard } from './internal/auth.guard.js';
 import { AuthPolicyService } from './internal/auth-policy.js';
@@ -15,11 +16,13 @@ import { SessionService } from './internal/session.service.js';
 import { TokenService } from './internal/token.service.js';
 import { UserPasswordController } from './internal/user-password.controller.js';
 
-// ADR-005. El guard es global: ninguna ruta queda abierta sin @Public().
+// ADR-005 y ADR-006. Los guards son globales: ninguna ruta queda abierta sin declarar su acceso.
 @Module({
   controllers: [AuthController, MfaController, UserPasswordController, UserMfaController],
   providers: [
+    // En este orden: el de permisos lee la sesión que deja el de autenticación.
     { provide: APP_GUARD, useClass: AuthGuard },
+    { provide: APP_GUARD, useClass: PermissionGuard },
     { provide: PasswordHasher, useValue: new PasswordHasher() },
     AuthPolicyService,
     AttemptClock,

@@ -45,7 +45,7 @@ Hasta 0A.5, cada rol se asigna por sucursal (`user_branch_role`), y el rol de ad
 
 ### 5. Catálogo (49 permisos) y roles por defecto
 
-**A** = Admin (`ADMIN`, ORGANIZATION) · **V** = Vendedor (BRANCH) · **AL** = Almacenista (BRANCH). V y AL son provisionales hasta E-28 y el admin los puede editar.
+**A** = Admin (`ADMIN`, ORGANIZATION) · **V** = Vendedor (BRANCH) · **AL** = Almacenista (BRANCH). V y AL son provisionales hasta E-28 (`role.provisional`) y el admin los puede editar.
 
 **Alcance:** **O** = organización · **S** = sucursal. ✓ = fuente explícita (CLAUDE o FLUJOS); [S] = supuesto, porque los documentos no lo dicen.
 
@@ -59,9 +59,7 @@ Hasta 0A.5, cada rol se asigna por sucursal (`user_branch_role`), y el rol de ad
 | Inventario | `stock.ver` · `stock.ver_otras_sucursales` (solo cantidad) | S | ✓ | ✓ | ✓ |
 | | `stock.ver_ubicacion_otras` · `stock.ajustar` · `stock.ajuste.aprobar` · `conteo.gestionar` · `incidencia.resolver` | S | ✓ | | |
 | | `stock.reubicar` | S | ✓ | | ✓ |
-| Transferencias | `transferencia.solicitar` | S | ✓ | ✓ | [S] |
-| | `transferencia.enviar` · `transferencia.recibir` | S | ✓ | | ✓ |
-| | `transferencia.cancelar` | S | ✓ | | |
+| Transferencias | `transferencia.solicitar` · `transferencia.enviar` · `transferencia.recibir` · `transferencia.cancelar` | S | ✓ | | |
 | Compras | `proveedor.gestionar` · `tipo_cambio.gestionar` · `compra.crear` · `compra.registrar_costo` · `compra.confirmar` · `compra.anular` | O | ✓ | | |
 | | `compra.recepcionar` | S | ✓ | | ✓ |
 | Ventas | `venta.crear` | S | ✓ | ✓ | |
@@ -72,6 +70,8 @@ Hasta 0A.5, cada rol se asigna por sucursal (`user_branch_role`), y el rol de ad
 **Número de factura física:** quien tiene `venta.crear` registra `numero_factura_fisica` **una sola vez**, mientras esté vacío. Cambiar un número ya registrado exige `venta.factura_fisica.editar` (solo ADMIN) y deja un evento con el antes y el después (ADR-021).
 
 Algunos permisos pertenecen a funciones de v1.1 (`stock.ajuste.aprobar`, `conteo.gestionar`, `cliente.gestionar`). Se siembran ahora para que los roles queden completos.
+
+**Reducción del 2026-11-09 (B6-21, aprobada en la revisión de 0B.6):** a Vendedor se le quitó `transferencia.solicitar`, y conserva `stock.ver_otras_sucursales` y `cliente.gestionar`. A Almacenista se le quitaron `transferencia.solicitar`, `transferencia.enviar` y `transferencia.recibir`, y conserva `stock.ver_otras_sucursales`. Desde entonces, por defecto solo ADMIN opera transferencias, hasta que el admin asigne esos permisos a un rol. La migración 0012 lo aplica a las organizaciones existentes y sube `perm_version` de sus usuarios. No deja evento de auditoría, porque no hay datos reales (D-01).
 
 ## Alternativas descartadas
 
@@ -85,9 +85,27 @@ Algunos permisos pertenecen a funciones de v1.1 (`stock.ajuste.aprobar`, `conteo
 - Agregar un permiso exige una migración: el catálogo en `shared` más la fila de ADMIN.
 - `docs/equivalencias-tablas.md`: `usuario_rol_sucursal` pasa a `user_role_assignment`.
 
+## Cierre de 0B.6 (2026-11-09)
+
+**Quedó:**
+
+- Cada ruta declara `@Public`, `@Self` o `@RequirePermission`. La API no arranca con una ruta sin declarar, y un meta-test lo revisa en CI. `@Self` es la tercera forma, que §4 no preveía: la cuenta sale de la sesión y el cuerpo y la query rechazan campos de identidad ajena.
+- Un recurso de otra sucursal u organización responde el mismo 404 que uno inexistente.
+- `@SensitiveFields` saca del JSON los campos sin permiso, con un barrido estático sobre OpenAPI y uno dinámico sobre las rutas GET.
+- `create-user`, provisional hasta la API de usuarios. Un ADMIN adicional exige `--confirm` y deja `user.admin_created` (amplía ADR-021).
+
+**Se movió:**
+
+- La API de usuarios y roles y `GET /audit-events` pasan al HITO 3.
+- El meta-test de que toda acción con paso reciente lo declare (ADR-025) pasa al HITO 3, con esas rutas.
+
+**Provisionales:** Vendedor y Almacenista (`role.provisional = true`), con los permisos de §5, hasta E-28. Admin no lo es.
+
+**Abierto:** un permiso de organización dado por un rol de sucursal hoy no es efectivo. Vendedor y Almacenista tienen `producto.ver` así; se decide antes de la primera ruta de productos (`PLAN.md` §1).
+
 ## Verificación (tests de 0B)
 
-- **Meta-test:** toda ruta declara `@RequirePermission` o `@Public`.
+- **Meta-test:** toda ruta declara `@RequirePermission`, `@Self` o `@Public`.
 - ADMIN tiene el catálogo completo; un rol `ORGANIZATION` con sucursal, o un `BRANCH` sin ella, es rechazado.
 - IDOR: un recurso de otra sucursal sin permiso → 404.
 - Quitar un permiso vale desde el siguiente request (`perm_version`).

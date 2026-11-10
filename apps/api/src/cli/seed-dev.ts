@@ -12,9 +12,9 @@ import {
   ADMIN_ROLE_KEY,
   BASE_CURRENCY,
   DEFAULT_LOCALE,
-  DEFAULT_ROLE_PERMISSIONS,
   DEFAULT_TIME_ZONE,
   PERMISSION_KEYS,
+  PROVISIONAL_ROLES,
 } from '@sisrep/shared';
 import { inArray, ne } from 'drizzle-orm';
 import { generateTemporaryPassword, PasswordHasher } from '../infra/crypto/index.js';
@@ -64,23 +64,20 @@ export const DEV_SEED = {
       description: 'Administrador: rol del sistema.',
       scope: 'ORGANIZATION',
       systemKey: ADMIN_ROLE_KEY,
+      provisional: false,
       permissions: PERMISSION_KEYS,
     },
     {
       id: '019a2b00-0000-7000-8000-000000000202',
-      name: 'Vendedor',
-      description: 'Provisional hasta confirmar E-28.',
-      scope: 'BRANCH',
+      ...PROVISIONAL_ROLES[0],
       systemKey: null,
-      permissions: DEFAULT_ROLE_PERMISSIONS.seller,
+      provisional: true,
     },
     {
       id: '019a2b00-0000-7000-8000-000000000203',
-      name: 'Almacenista',
-      description: 'Provisional hasta confirmar E-28.',
-      scope: 'BRANCH',
+      ...PROVISIONAL_ROLES[1],
       systemKey: null,
-      permissions: DEFAULT_ROLE_PERMISSIONS.warehouse,
+      provisional: true,
     },
   ],
   users: [
@@ -185,6 +182,7 @@ export async function seedDev(
           description: r.description,
           scope: r.scope,
           systemKey: r.systemKey,
+          provisional: r.provisional,
         })),
       )
       .onConflictDoNothing();
