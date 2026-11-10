@@ -1,0 +1,29 @@
+import { apiRequest } from '../api/client';
+import { ApiError } from '../api/errors';
+import { clearAccessToken } from './access-token';
+import { refreshSession } from './refresh';
+
+type Options<T> = Parameters<typeof apiRequest<T>>[1];
+
+// Solo este código es un access token rechazado. LOGIN_FAILED o MFA_FAILED también son 401, pero
+// un refresh no los arregla.
+function isAccessRejected(error: unknown): error is ApiError {
+  return error instanceof ApiError && error.status === 401 && error.code === 'UNAUTHORIZED';
+}
+
+/** Para rutas con sesión: ante un access token rechazado, un refresh y un solo reintento. */
+export async function authedRequest<T>(path: string, options: Options<T>): Promise<T> {
+  try {
+    return await apiRequest(path, options);
+  } catch (error) {
+    if (!isAccessRejected(error)) throw error;
+    if (!(await refreshSession())) throw error;
+  }
+
+  try {
+    return await apiRequest(path, options);
+  } catch (error) {
+    if (isAccessRejected(error)) clearAccessToken();
+    throw error;
+  }
+}

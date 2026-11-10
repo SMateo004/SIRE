@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import { createMemoryHistory } from '@tanstack/react-router';
 import { StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 import { clearAccessToken, getAccessToken } from '../session/access-token';
+import { authedRequest } from '../session/authed-request';
 import { App } from './App';
 import { createAppRouter } from './router';
 
@@ -78,12 +80,33 @@ describe('recuperación de la sesión al abrir', () => {
     expect(router.state.location.pathname).toBe('/entrar');
   });
 
-  it('mientras comprueba no muestra ninguna pantalla', () => {
-    stubFetch(() => new Promise<Response>(() => undefined));
+  it('mientras comprueba no muestra ninguna pantalla', async () => {
+    let answer: (response: Response) => void = () => undefined;
+    stubFetch(() => new Promise<Response>((resolve) => (answer = resolve)));
 
     renderApp('/');
 
     expect(screen.getByRole('status').textContent).toBe('Cargando…');
     expect(screen.queryByRole('heading')).toBeNull();
+
+    // Sin responder, el refresh en curso quedaría compartido con el test siguiente.
+    answer(unauthorized());
+    await screen.findByRole('heading', { name: 'Entrar' });
+  });
+});
+
+describe('pérdida de la sesión', () => {
+  it('si el refresh falla ante un 401, vuelve al login sin navegar a mano', async () => {
+    const fetchMock = stubFetch(() => tokenResponse('full'));
+    const router = renderApp('/');
+    await screen.findByRole('heading', { name: 'Inicio' });
+
+    fetchMock.mockImplementation(() => Promise.resolve(unauthorized()));
+    await act(async () => {
+      await authedRequest('/recurso', { schema: z.object({}) }).catch(() => undefined);
+    });
+
+    await screen.findByRole('heading', { name: 'Entrar' });
+    expect(router.state.location.pathname).toBe('/entrar');
   });
 });
