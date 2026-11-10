@@ -19,6 +19,7 @@
     "prepare": "node -e \"import('./scripts/install-hooks.mjs').catch(() => {})\"",
     "test": "pnpm -r run test",
     "test:int": "pnpm -r --workspace-concurrency=1 run test:int",
+    "test:perf": "pnpm --filter @sisrep/db test:perf",
     "db:migrate": "pnpm --filter @sisrep/db... build && pnpm --filter @sisrep/db migrate",
     "db:reset": "pnpm --filter @sisrep/db... build && pnpm --filter @sisrep/db db:reset",
     "db:seed": "pnpm --filter @sisrep/api... build && pnpm --filter @sisrep/api seed:dev",

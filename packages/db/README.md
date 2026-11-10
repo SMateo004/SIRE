@@ -10,6 +10,7 @@ pnpm db:reset       # borra todo y vuelve a migrar; prohibido con NODE_ENV=produ
 pnpm --filter @sisrep/db db:generate -- --name=<nombre>            # migración desde el esquema TS
 pnpm --filter @sisrep/db db:generate -- --custom --name=<nombre>   # migración SQL a mano
 pnpm --filter @sisrep/db test:int   # tests contra PostgreSQL real (requiere Docker)
+pnpm test:perf      # p95 del buscador; 5.000 productos ficticios en local y 50.000 en CI (PERF_PRODUCT_COUNT cambia el tamaño; requiere Docker)
 ```
 
 `@sisrep/db/testing` exporta el helper de Testcontainers (`startTestDatabase`) **directamente desde el fuente TS**. Es solo para tests: Vitest lo transforma, `tsconfig.build.json` lo excluye y `pnpm verify:dist` falla si llega a `dist/`.
@@ -32,6 +33,7 @@ Sin `MIGRATION_DATABASE_URL`, los scripts usan los valores de desarrollo de `doc
 | `0001_tenancy_identity_platform.sql` | Tablas de la Fase 0A (generadas desde `src/schema`) |
 | `0002_guards.sql` | Inmutabilidad de `audit_event` (REVOKE + triggers) y triggers de `updated_at` |
 | `0003_rbac_workstation.sql` | Roles por alcance (`scope`, `system_key`), `user_role_assignment` en lugar de `user_branch_role`, `workstation` y `workstation_user`, sus triggers de consistencia y el catálogo de 49 permisos (ADR-006, ADR-018) |
+| `0013_catalog.sql` | Catálogo (ADR-027): `product`, `product_code`, `category`, `brand`, `unit`, `vehicle`, `product_compatibility`, `product_equivalence` y su vista, `attribute_definition`; `normalize_code()`; SKU generado cuando falta y código INTERNAL automático; productos sin DELETE ni TRUNCATE |
 
 El inventario (`docs/inventario-implementacion.md` §3) numeraba esto como 0001–0007. Quedó agrupado en tres archivos con el mismo contenido. El catálogo de permisos se siembra en 0003 desde `PERMISSIONS` de `@sisrep/shared`.
 

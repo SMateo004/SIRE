@@ -1,0 +1,98 @@
+# Rendimiento del buscador: margen y costo de sumar stock
+
+Medición local del 2026-11-09 con 50.000 productos, 4 búsquedas a la vez, 200 muestras por variante y SQL de referencia como `app_rw`. Una sola corrida, en una PC con Docker compartido con otras tareas: las diferencias menores a unos 50 ms no son concluyentes. No incluye HTTP, autenticación, permisos, serialización ni precios. La medición de CI queda en el resumen del job `search-performance`.
+
+## Margen de la clase más lenta
+
+La clase más lenta es **texto + facetas**, porque recorre todas las coincidencias dos veces: una para la página y otra para las facetas.
+
+| Medición | p95 | Margen frente a 300 ms |
+|---|---|---|
+| Sin stock (prueba de rendimiento) | 243 ms | 57 ms (19 %) |
+| Sin stock (variante A de abajo) | 231 ms | 69 ms (23 %) |
+
+## Al sumar stock
+
+Las tablas `stock_balance` y `location` llegan en el HITO 5. Para estimar el costo se creó una tabla descartable, sin versionar, con 104.994 filas y clave `(product_id, branch_id)`.
+
+| Variante | p50 | p95 | Margen | p99 |
+|---|---|---|---|---|
+| A. Página y facetas en serie, sin stock | 93 | 231 | 69 | 235 |
+| B1. A + stock, escrito antes de ordenar | 96 | 235 | 65 | 277 |
+| B2. A + stock de las 20 filas de la página | 119 | 292 | **8** | 321 |
+| C. B2 con facetas en paralelo | 93 | 208 | 92 | 269 |
+| D. B2 en una sola lectura | 57 | 143 | **157** | 153 |
+| E. D con tope de 1.000 candidatos | 32 | 151 | 149 | 160 |
+
+Tiempos en milisegundos. B1 y B2 son equivalentes dentro del ruido: PostgreSQL calcula la subconsulta de stock después de ordenar en los dos casos. Lo que importa es que, sumando stock sin cambiar la forma de la consulta, el margen puede caer a menos de 10 ms y el p99 ya pasa de 300 ms.
+
+## Regla para el endpoint
+
+El endpoint de búsqueda (`GET /api/v1/catalog/search`, aún sin implementar) tiene que cumplir estas dos condiciones:
+
+1. **Una sola lectura de coincidencias por búsqueda.** La página y las facetas salen del mismo conjunto de coincidencias (un CTE `MATERIALIZED` en una sola sentencia). No se ejecuta el filtro de texto una vez para la página y otra para las facetas.
+2. **Stock solo de las filas de la página.** El stock por sucursal se consulta para los productos de la página ya ordenada y recortada, nunca para todas las coincidencias.
+
+Un filtro o una faceta que dependa del stock rompe la condición 2, así que no se agrega sin volver a medir (punto 4 de abajo).
+
+La consulta de referencia está en `catalog-search.perf.test.ts`. Además de estas dos condiciones, busca en dos niveles (sección siguiente), y el endpoint tiene que hacer lo mismo.
+
+## Primera corrida en CI: falló, y qué cambió
+
+El runner de CI es de un repositorio privado y se reprodujo su resultado en local limitando PostgreSQL a 2 CPU. Primera corrida (commit c661805), con 50.000 productos y 4 búsquedas a la vez:
+
+| Clase | p50 | p95 | Margen |
+|---|---|---|---|
+| Código exacto | 3 | 6 | 294 |
+| Código por prefijo | 3 | 6 | 294 |
+| Texto | 129 | 357 | −57 |
+| Texto con errores de tipeo | 124 | 338 | −38 |
+| Vehículo y año + texto | 313 | 412 | −112 |
+| Texto + atributo filtrable | 38 | 64 | 236 |
+| Texto + facetas | 242 | 601 | −301 |
+| Sin resultados | 3 | 9 | 291 |
+
+p95 total: 386,9 ms. Las mediciones de arriba se hicieron en una PC con más CPU y por eso no mostraron el problema.
+
+**Causa.** La consulta unía el trigrama y el texto completo con un `OR`. "filtro de aceite" traía 5.750 filas, en su mayoría coincidencias parciales como "filtro de aire", y cada una calculaba `word_similarity` tres veces. Se descartaron JIT y la lista pendiente de los índices GIN tras la carga: desactivar JIT o hacer `VACUUM` no cambió nada fuera del ruido.
+
+**Cambio.** Se busca en dos niveles: primero el texto completo, y el trigrama solo si eso no llena la página (menos de 20 filas). El límite de 300 ms, los 50.000 productos y las 4 búsquedas a la vez no cambiaron.
+
+Con 2 CPU en local, p95 antes y después: texto de 295 a unos 70 ms; facetas de 505 a unos 75 ms. En las 18 búsquedas de la prueba, los 20 primeros resultados fueron idénticos a los de antes.
+
+**Consecuencia funcional.** Si hay 20 o más coincidencias exactas, las parciales ya no aparecen ni cuentan en las facetas. Es un [SUPUESTO] que decide el dueño (ADR-027 §8). Con datos reales conviene revisarlo con la tabla de 50 consultas de BUS-01.
+
+Las tablas de margen de arriba se midieron con la consulta anterior: sirven para comparar variantes, no como valores actuales.
+
+## Segunda corrida en CI: tipeo seguía fallando
+
+Con la búsqueda en dos niveles (commit acb8daf), todas las clases bajaron de 100 ms salvo tipeo, con p50 de 106 ms y **p95 de 362 ms**.
+
+**Causa, según el plan de consulta.** Había dos búsquedas caras: "pastiya freno" (5.903 filas) y "filtro aseite" (5.750). El trigrama comparaba la frase entera, así que una sola palabra bien escrita alcanzaba para traer todos los filtros. Cada fila pasaba por el `Bitmap Heap Scan` con dos cálculos de similitud.
+
+**Cambio.** En el segundo nivel, el trigrama exige que coincida cada palabra de 3 letras o más. PostgreSQL combina las condiciones dentro del índice: "filtro aseite" pasó de 5.750 a 1.456 filas. El umbral por palabra es 0,3: con 0,4, "bugia platino" dejaba de encontrar "Bujía". Con 2 CPU en local, el p95 de tipeo bajó de 210–283 ms a 101–151 ms, y los 20 primeros resultados de las 8 búsquedas fueron idénticos.
+
+## Regla de evaluación en CI
+
+El job `search-performance` mide 3 corridas sobre los mismos 50.000 productos. Cada corrida recorre todas las clases, con 4 búsquedas a la vez y 300 muestras por clase.
+
+- Por clase se calcula el p95 de cada corrida, y se evalúa la **mediana de esos 3 valores**. También se evalúa la mediana del p95 total de cada corrida.
+- El job falla si alguna mediana llega a 300 ms. El límite sigue siendo 300 ms; la mediana solo evita que un pico aislado del runner decida.
+- El resumen del job muestra los 3 valores de cada clase, de modo que un pico siga a la vista aunque no haga fallar el job.
+
+## Qué hace falta para recuperar el margen
+
+1. **Una sola lectura de las coincidencias** (variante D): un CTE `MATERIALIZED` con las coincidencias, del que salen la página y las facetas. Es el cambio que más recupera: unos 150 ms de p95 frente a B2.
+2. **Stock solo para las filas de la página**, nunca para todas las coincidencias, con `stock_balance` indexada por `product_id`.
+3. **No sirve un tope de candidatos** (variante E): no mejora el p95 frente a D y puede dejar fuera los resultados más relevantes.
+4. **Volver a medir si se agrega un filtro "solo con stock"** o facetas por stock: ahí el cruce con stock se hace sobre todas las coincidencias, y esta medición no lo cubre.
+5. **Agregar una clase con stock real** a `catalog-search.perf.test.ts` en cuanto exista `stock_balance` (HITO 5), y luego medir en la API (BUS-07).
+
+## Renumeración de la migración del catálogo
+
+La migración del catálogo cambió de número dos veces al integrar `main` en la rama, el 2026-11-09: de `0009_catalog` a `0012_catalog`, porque `main` trajo 0009, 0010 y 0011 (reauth y MFA), y de `0012_catalog` a `0013_catalog`, porque #27 trajo `0012_role_provisional_defaults`.
+
+- El journal y el snapshot `0013_snapshot.json` se regeneraron con `drizzle-kit generate`. El snapshot encadena con el de 0012 de `main`.
+- Las 52 sentencias generadas ya estaban idénticas en el SQL anterior. El archivo conserva lo escrito a mano (funciones, triggers, vista y permisos), y solo cambió el número del encabezado.
+- El test de upgrade parte de una base con 0000–0012.
+- Las mediciones de este documento se hicieron con números anteriores. La renumeración no cambia tablas ni índices.
