@@ -1,4 +1,4 @@
--- 0012 · Catálogo (ADR-027): productos, códigos, vehículos, compatibilidad, equivalencias y atributos.
+-- 0013 · Catálogo (ADR-027): productos, códigos, vehículos, compatibilidad, equivalencias y atributos.
 -- Generada con drizzle-kit desde src/schema/catalog.ts. A mano: normalize_code (antes de las tablas,
 -- porque una columna generada la usa) y, al final, los bloqueos, los triggers y la vista.
 

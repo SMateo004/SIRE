@@ -107,7 +107,7 @@ export const unit = pgTable(
   ],
 );
 
-// Conceptual: producto. Nunca se borra (ADR-027 §1): DELETE y TRUNCATE los bloquea la migración 0012.
+// Conceptual: producto. Nunca se borra (ADR-027 §1): DELETE y TRUNCATE los bloquea la migración 0013.
 // El precio no vive aquí (ADR-027 §1, F13); solo su estado.
 // Marca, categoría y unidad admiten nulo porque el importador solo exige nombre y un código.
 export const product = pgTable(
@@ -166,7 +166,7 @@ export const product = pgTable(
 );
 
 // Conceptual: producto_codigo. normalized_code lo calcula la base con normalize_code() (migración
-// 0012), así que no puede desincronizarse del valor original.
+// 0013), así que no puede desincronizarse del valor original.
 // Un OEM o un código de proveedor se puede repetir entre productos; el INTERNAL y el EAN, no
 // (ADR-027 §2, CAT-02). supplier_id llega con la tabla supplier (HITO 5).
 export const productCode = pgTable(
@@ -267,7 +267,7 @@ export const productCompatibility = pgTable(
 );
 
 // Conceptual: producto_equivalencia. Una fila por par con product_a_id < product_b_id; se lee en los
-// dos sentidos con la vista product_equivalence_view (migración 0012). No se infiere transitividad.
+// dos sentidos con la vista product_equivalence_view (migración 0013). No se infiere transitividad.
 export const productEquivalence = pgTable(
   'product_equivalence',
   {
@@ -299,7 +299,7 @@ export const productEquivalence = pgTable(
 
 // Conceptual: atributo_definicion. La clave es la de product.attributes. Sin filas en
 // attribute_definition_category, el atributo no aplica a ninguna categoría en particular: lo decide
-// el servicio. Cambiar la clave o el tipo con valores existentes lo rechaza un trigger (0012).
+// el servicio. Cambiar la clave o el tipo con valores existentes lo rechaza un trigger (0013).
 export const attributeDefinition = pgTable(
   'attribute_definition',
   {

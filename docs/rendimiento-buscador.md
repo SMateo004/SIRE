@@ -90,8 +90,9 @@ El job `search-performance` mide 3 corridas sobre los mismos 50.000 productos. C
 
 ## Renumeración de la migración del catálogo
 
-El 2026-11-09, al integrar `main` en la rama, la migración del catálogo pasó de `0009_catalog` a `0012_catalog`, porque `main` ya trae 0009, 0010 y 0011 (reauth y MFA).
+La migración del catálogo cambió de número dos veces al integrar `main` en la rama, el 2026-11-09: de `0009_catalog` a `0012_catalog`, porque `main` trajo 0009, 0010 y 0011 (reauth y MFA), y de `0012_catalog` a `0013_catalog`, porque #27 trajo `0012_role_provisional_defaults`.
 
-- El journal y el snapshot `0012_snapshot.json` se regeneraron con `drizzle-kit generate`. El snapshot encadena con el de 0011.
+- El journal y el snapshot `0013_snapshot.json` se regeneraron con `drizzle-kit generate`. El snapshot encadena con el de 0012 de `main`.
 - Las 52 sentencias generadas ya estaban idénticas en el SQL anterior. El archivo conserva lo escrito a mano (funciones, triggers, vista y permisos), y solo cambió el número del encabezado.
-- Las mediciones de este documento se hicieron con el número anterior. La renumeración no cambia tablas ni índices.
+- El test de upgrade parte de una base con 0000–0012.
+- Las mediciones de este documento se hicieron con números anteriores. La renumeración no cambia tablas ni índices.
