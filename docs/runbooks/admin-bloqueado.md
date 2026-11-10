@@ -15,7 +15,7 @@ Pide al ADMIN el mensaje exacto que ve. Muchos bloqueos se resuelven solos y no 
 | 429 al poner el código TOTP | Contador del TOTP en espera: hasta 1 h con 50 fallos acumulados | **Entrar con un código de recuperación**: la espera del TOTP no los bloquea. Si no tiene códigos, §3 o §4.1 |
 | 429 con un código de recuperación | 5 códigos de recuperación fallidos en la última hora | Esperar a que se cumpla la hora, o `unlock-user` (§4.1) |
 | 401 "Demasiados códigos incorrectos" | 5 códigos incorrectos en esta sesión: la sesión se cerró | Volver a entrar con la contraseña |
-| Perdió el teléfono y los códigos | Sin segundo factor | Reset del 2FA (§3 o §4.3) |
+| Perdió el teléfono y los códigos | Sin segundo factor | Reset del 2FA **y** de contraseña (§3 o §4): sin contraseña temporal no puede volver a enrolar (ADR-031) |
 | Olvidó la contraseña y perdió el teléfono | Las dos cosas | Reset de contraseña **y** del 2FA, en ese orden |
 
 **Si el ADMIN dice que él no causó los fallos**, alguien más tiene su contraseña. En ese caso el reset de contraseña es obligatorio, aunque la espera se resuelva sola. Revisa además los eventos de §5.
@@ -49,7 +49,7 @@ Sirve si hay otro ADMIN activo con su 2FA (cómo crearlo: §4.4). Un empleado co
 | 9 | ADMIN bloqueado | Si el 2FA no se reseteó: pone su TOTP | La sesión pasa a completa. El acierto queda en `mfa_attempt`, no en la auditoría |
 | 10 | Segundo ADMIN | Revisa los eventos del bloqueado (§5) | — |
 
-Si se resetean contraseña y 2FA juntos, el orden es 3 → 4, y el bloqueado hace 6 → 7 → 8. Cada reset revoca las sesiones abiertas, también las de un posible atacante.
+Si se resetean contraseña y 2FA juntos, el orden es 3 → 4, y el bloqueado hace 6 → 7 → 8. **Para volver a enrolar hacen falta los dos resets:** desde ADR-031, un ADMIN sin 2FA solo enrola desde la sesión que abre el paso 7. Si esa sesión se cierra o vence antes de enrolar, se repite el reset de contraseña. Cada reset revoca las sesiones abiertas, también las de un posible atacante.
 
 ## 4. Camino B: con acceso al servidor
 
@@ -79,7 +79,7 @@ Imprime la temporal **una sola vez, por la salida estándar** (nunca va al log).
 pnpm reset-mfa -- --username <usuario>
 ```
 
-Mismo efecto que el paso 4 del camino A. Falla si el usuario no tiene 2FA. Evento: `mfa.reset`, con `request_id = cli:reset-mfa`.
+Mismo efecto que el paso 4 del camino A. Falla si el usuario no tiene 2FA. Evento: `mfa.reset`, con `request_id = cli:reset-mfa`. Para volver a enrolar, el ADMIN necesita además `reset-password` (§4.2), ADR-031.
 
 Después, el ADMIN sigue los pasos 6 a 9 del camino A. Con varias organizaciones, agrega `--org <slug>` a cada comando.
 

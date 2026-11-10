@@ -29,6 +29,7 @@ import {
   activeBranchBody,
   type ChangePasswordBody,
   changePasswordBody,
+  reauthBody,
   type LoginBody,
   loginBody,
   meResponse,
@@ -144,6 +145,26 @@ export class AuthController {
   ): Promise<TokenResponse> {
     const tokens = await this.passwords.changePassword(authOf(request), body, clientMeta(request));
     return this.respondWithTokens(reply, tokens);
+  }
+
+  @Post('reauth')
+  @HttpCode(204)
+  @rateLimited
+  @ApiDoc({
+    summary: 'Confirma la contraseña: renueva el paso reciente para enrolar el 2FA (ADR-031)',
+    tags: ['auth'],
+    body: reauthBody,
+    responses: {
+      204: { description: 'Paso reciente registrado' },
+      401: { description: 'Contraseña incorrecta (mismo mensaje que el login)' },
+      429: { description: 'Demasiados intentos (LOGIN_THROTTLED, con Retry-After)' },
+    },
+  })
+  async reauth(
+    @Body(new ZodPipe(reauthBody)) body: z.infer<typeof reauthBody>,
+    @Req() request: FastifyRequest,
+  ): Promise<void> {
+    await this.passwords.reauthenticate(authOf(request), body.currentPassword, clientMeta(request));
   }
 
   @Post('logout')

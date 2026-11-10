@@ -1,0 +1,2 @@
+ALTER TABLE "user_mfa" ADD COLUMN "enroll_session_id" uuid;--> statement-breakpoint
+ALTER TABLE "user_mfa" ADD CONSTRAINT "user_mfa_enroll_session_id_auth_session_id_fk" FOREIGN KEY ("enroll_session_id") REFERENCES "public"."auth_session"("id") ON DELETE no action ON UPDATE no action;

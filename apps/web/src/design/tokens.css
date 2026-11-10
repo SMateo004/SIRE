@@ -1,0 +1,70 @@
+/* Tokens del sistema de diseño (ADR-010). Los componentes solo usan estas variables. */
+:root {
+  /* Color: superficies y texto */
+  --color-bg: #f4f5f7;
+  --color-surface: #ffffff;
+  --color-text: #1b2230;
+  --color-text-muted: #5d6778;
+
+  /* Color: bordes. El de control delimita campos y necesita contraste 3:1. */
+  --color-border: #dde1e8;
+  --color-border-control: #7a8494;
+
+  /* Color: acción y foco */
+  --color-accent: #14508c;
+  --color-accent-hover: #0f3f70;
+  --color-on-accent: #ffffff;
+  --color-focus: #14508c;
+
+  /* Color: estados */
+  --color-warning-bg: #fff3d6;
+  --color-warning-text: #6b4a00;
+  --color-danger: #b3261e;
+  --color-danger-bg: #fdecea;
+  --color-success: #1b6e3c;
+  --color-success-bg: #e5f4ea;
+
+  /* Tipografía */
+  --font-sans: system-ui, 'Segoe UI', Roboto, sans-serif;
+  --text-sm: 0.8125rem;
+  --text-md: 0.9375rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.5rem;
+  --leading-tight: 1.25;
+  --leading-normal: 1.5;
+  --weight-normal: 400;
+  --weight-strong: 600;
+
+  /* Espacio */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+
+  /* Tamaño mínimo de un objetivo interactivo: 44 px (FLUJOS.md §5) */
+  --size-target: 2.75rem;
+
+  /* Radio */
+  --radius-sm: 0.25rem;
+  --radius-md: 0.375rem;
+
+  /* Movimiento: 200 ms como máximo */
+  --motion-fast: 150ms;
+  --motion-slow: 200ms;
+  --ease-standard: ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-fast: 0ms;
+    --motion-slow: 0ms;
+  }
+}
+
+/* En mostrador nada se anima: una animación no puede alargar la venta (FLUJOS.md §5). */
+[data-mode='counter'] {
+  --motion-fast: 0ms;
+  --motion-slow: 0ms;
+}
