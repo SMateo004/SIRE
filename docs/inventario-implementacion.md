@@ -109,7 +109,7 @@ Endpoints: `GET/POST /products` · `GET/PATCH /products/{id}` · `POST /products
 | ID | Qué | Flujos | Fase | Dep. | Aceptación | Tests |
 |---|---|---|---|---|---|---|
 | BUS-01 | Clasificador de la consulta: ¿parece un código? (alfanumérico, con dígitos, sin espacios tras normalizar) → coincidencia exacta y por prefijo en `codigo_normalizado`; si no, búsqueda de texto | F4 | F1 | CAT-02 | Tabla de 50 consultas reales con su resultado esperado en el top 3 | unit + integración |
-| BUS-02 | Texto: `unaccent` (con una función envoltorio `IMMUTABLE` para poder indexarla) + `pg_trgm` (similitud, tolera errores de tipeo) + full-text en español; ranking combinado | F4 | F1 | CAT-01 | "pastiya freno" encuentra "pastilla de freno"; "bujia" encuentra "Bujía" | integración |
+| BUS-02 | Texto: `unaccent` (con una función envoltorio `IMMUTABLE` para poder indexarla) + `pg_trgm` (similitud, tolera errores de tipeo) + full-text en español; ranking combinado. Búsqueda en dos niveles [SUPUESTO] (ADR-027 §8) | F4 | F1 | CAT-01 | "pastiya freno" encuentra "pastilla de freno"; "bujia" encuentra "Bujía" | integración |
 | BUS-03 | Detección de vehículo y año en el texto ("corolla 2010 filtro aceite") → filtra por compatibilidad | F4 | F1 | VEH-01, COMP-01 | La consulta del ejemplo devuelve primero los filtros compatibles con ese Corolla | integración |
 | BUS-04 | Resultado: nombre, marca, precio, stock por sucursal, ubicación, badge de compatibilidad; **sin costo** si falta el permiso | F4 | F1 (stock desde F2) | RBAC-05, INV-02 | Contrato OpenAPI con dos variantes de salida según permiso | contrato + e2e |
 | BUS-05 | Equivalentes con stock cuando no hay stock (el orden depende de ⚠ E-29) | F4 | F1/F2 | EQV-01, INV-02 | Un producto sin stock muestra sus equivalentes con stock y en qué sucursal están | integración |
@@ -213,6 +213,8 @@ Endpoints: `GET /audit-events` · `GET /audit-events/export`
 ## 3. Migraciones (en orden)
 
 Todas versionadas y con reversa cuando sea posible. Ningún cambio manual en la base [CLAUDE §8].
+
+> **Esta numeración es de planificación, no la real.** Los archivos reales están en `packages/db/migrations/` y no corresponden a esta tabla. Las filas 0008 a 0011, que son el catálogo, se implementan en una sola migración, `0013_catalog` (PR #28). `producto_precio_historial` queda fuera de esa migración (ADR-027 §1, F13), y `importacion_lote` e `importacion_error` todavía no existen.
 
 | # | Contenido | Fase |
 |---|---|---|
