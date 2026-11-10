@@ -146,7 +146,9 @@ Cada bloque es un PR en borrador. Un bloque empieza cuando el anterior está fus
 
 **Tope de 600 líneas:** antes de confirmar una tarea se suma el bloque hasta ese punto. Si con ella pasa de 600, esa tarea y las siguientes van a un bloque nuevo, con su parte de la puerta.
 
-**Partir antes de abrir el PR:** si un bloque supera 600 líneas revisables al terminar, se parte antes de abrir el PR. Las últimas tareas pasan a un bloque nuevo, con su parte de la puerta. Como CI solo corre en PR, en `main` o a mano, mientras no haya PR el CI de cada tarea se lanza a mano sobre la rama (`workflow_dispatch`), y el PR en borrador se abre con el bloque terminado y medido.
+**PR en borrador desde la primera tarea:** el PR en borrador se abre con la primera tarea del bloque, para tener CI automático.
+
+**Partir antes de sacarlo del borrador:** si el bloque supera 600 líneas revisables, se parte antes de sacarlo del borrador. Las últimas tareas pasan a un bloque nuevo, con su parte de la puerta.
 
 **Puerta común a todos los bloques:**
 
@@ -169,7 +171,7 @@ Cada bloque es un PR en borrador. Un bloque empieza cuando el anterior está fus
 | **5. Sesión** | W-15 a W-17 | ~280 → ~448 | La sesión se recupera al recargar contra la API real; ante 401, un refresh y un reintento; si falla, vuelve al login; `MFA_FAILED` se muestra y `MFA_ATTEMPTS_EXCEEDED` vuelve al login | Registro de red: un solo `POST /refresh` al recargar |
 | **6. Refresh entre pestañas** | W-18 a W-20 | ~420 → **~672** | Dos pestañas con el token vencido hacen un solo refresh y la sesión sigue activa; salir en una cierra la otra; sin Web Locks no refresca en paralelo y pide volver a entrar | Registro de red de dos pestañas reales contra la API real |
 | **7. Login y cambio de contraseña** | W-21 a W-24 | ~550 → **~880** | Entra y dirige según `scope`; el mensaje es el mismo con usuario inexistente y con contraseña incorrecta; 429 con cuenta regresiva; el cambio avanza al siguiente alcance; 422 muestra cada motivo | Login, error, cuenta regresiva; cambio con sus motivos |
-| **8. Enrolamiento del 2FA** | W-25 a W-26 | ~370 → ~592 | Una app autenticadora lee el QR y su código confirma el enrolamiento; la clave no aparece en almacenamiento, logs ni URL; dibujar el QR no hace peticiones de red; al volver, los códigos no se pueden ver; si W-25 usa el diálogo, su foco se prueba en un navegador real | QR, clave y códigos, **tapados en la captura** aunque sean ficticios |
+| **8. Enrolamiento del 2FA** (en vigilancia) | W-25 a W-26 | ~370 → ~592 | Una app autenticadora lee el QR y su código confirma el enrolamiento; la clave no aparece en almacenamiento, logs ni URL; dibujar el QR no hace peticiones de red; al volver, los códigos no se pueden ver; si W-25 usa el diálogo, su foco se prueba en un navegador real | QR, clave y códigos, **tapados en la captura** aunque sean ficticios |
 | **9. Verificación e inicio** | W-27 a W-28 | ~340 → ~544 | Entra con TOTP y con código de recuperación; errores visibles; salir revoca la sesión y el refresh anterior da 401 | Verificación con error; inicio vacío con `me` |
 | **10. E2E: camino completo** | W-29 a W-30 | ~300 → ~480 | Corre en CI contra la API real: login, cambio de contraseña, enrolamiento y entrada | Informe de la corrida de CI |
 | **11. E2E y accesibilidad** | W-31 a W-34 | ~310 → ~528 (496 de W-31 a W-33 y ~32 de W-34) | En CI: 2FA incorrecto, 429, códigos y salir entre pestañas; axe sin fallos AA; recorrido por teclado; el foco del diálogo en un navegador real, con prueba aparte si W-25 no lo usa; la página de fondo no se desplaza con el diálogo abierto; el test de almacenamiento falla si se guarda un token | Informe de axe y de la corrida de CI. **Cierra el cascarón** |
@@ -186,7 +188,7 @@ Los bloques 2 y 3 midieron 1,60 y 1,59 veces lo estimado. Primero se aplicó 1,5
 | 5. Sesión | ~280 | ~420 | ~448 | No |
 | 6. Refresh entre pestañas | ~420 | ~630 | ~672 | **Sí** |
 | 7. Login y cambio de contraseña | ~550 | ~825 | ~880 | **Sí** |
-| 8. Enrolamiento del 2FA | ~370 | ~555 | ~592 | No, por 8 líneas |
+| 8. Enrolamiento del 2FA (en vigilancia) | ~370 | ~555 | ~592 | No, por 8 líneas |
 | 9. Verificación e inicio | ~340 | ~510 | ~544 | No |
 | 10. E2E: camino completo | ~300 | ~450 | ~480 | No |
 | 11. E2E y accesibilidad | ~310 | ~465, y ~495 con W-34 | ~496, y ~528 con W-34 | No |
@@ -205,7 +207,9 @@ W-34 se estimó en ~20 líneas, que con el factor vigente son ~32.
 | **7a. Login** | W-21, W-22 | ~440 | Entra y dirige según `scope`; el mensaje es el mismo con usuario inexistente y con contraseña incorrecta; 429 con cuenta regresiva | Login, error, cuenta regresiva |
 | **7b. Cambio de contraseña** | W-23, W-24 | ~440 | El cambio avanza al siguiente alcance; 422 muestra cada motivo | Cambio con sus motivos |
 
-Con la partición, los ocho bloques restantes pasan a once PR. El bloque 8 queda a 8 líneas del tope, así que se vigila al medir cada tarea.
+Con la partición, los ocho bloques restantes pasan a once PR.
+
+**Bloque 8 en vigilancia:** queda a 8 líneas del tope. Se mide al confirmar W-25 y W-26, y si pasa de 600 se parte antes de sacarlo del borrador.
 
 **Dependencias previstas, a justificar en su bloque:** `jsdom` y Testing Library en W-07 (primer test de componente), primitivas Radix a evaluar en W-09 (ADR-002), Playwright en W-29 y axe en W-32 (ADR-002).
 
