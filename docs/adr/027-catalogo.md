@@ -12,23 +12,12 @@ El buscador es el diferenciador del producto: un solo cuadro para código intern
 Nombres conceptuales; en base y código van en inglés (ADR-014).
 
 1. **Producto.** SKU interno único por organización, nombre, marca, categoría, unidad y estado ACTIVO o DESCONTINUADO: nunca se borra. El precio no vive aquí: va en su propia tabla con historial (F13).
-   - **SKU generado [SUPUESTO]:** si un producto llega sin SKU (el importador acepta filas solo con OEM o código de proveedor), la base lo genera con el formato `SIS-0000001`, a partir de una secuencia. Vale igual para SKU nulo, vacío o solo con espacios; salta los valores ya cargados a mano con ese formato; y un rollback puede dejar huecos, nunca repetidos. Todo SKU, generado o informado, queda registrado como código INTERNAL, para que se pueda buscar. Pendiente de confirmar con el dueño: si acepta el SKU generado y ese formato.
 2. **Códigos.** `producto_codigo` con tipo INTERNO, OEM, PROVEEDOR, EAN u OTRO, el valor original y `codigo_normalizado` (mayúsculas, sin espacios, guiones, puntos ni barras). **Un OEM se puede repetir** entre productos de marcas distintas; el INTERNO, no. Índice por código normalizado para búsqueda exacta y por prefijo.
 3. **Vehículos.** Marca, modelo, generación, año desde, año hasta, motor y combustible, sin duplicados por marca + modelo + generación + motor.
 4. **Compatibilidad.** `producto_compatibilidad` (producto, vehículo, notas). Una búsqueda con año filtra por el rango del vehículo.
 5. **Equivalencias simétricas.** Una sola fila por par, con `producto_a < producto_b` (CHECK) y UNIQUE, tipo IDENTICO o ALTERNATIVO, y notas. Se lee con una vista en los dos sentidos. **No se infiere transitividad:** que A equivalga a B y B a C no crea A con C.
 6. **Atributos configurables.** Catálogo `atributo_definicion` (clave, etiqueta, tipo texto, número, booleano o lista; unidad, obligatorio, filtrable, categorías a las que aplica) y valores en `producto.atributos` JSONB, **validados en el servidor contra el catálogo**. Índice GIN para los filtrables. Un cambio de tipo con valores existentes se rechaza.
 7. **Permisos.** `producto.ver`, `producto.crear`, `producto.editar` y los de gestión de ADR-006. Todo cambio deja auditoría.
-8. **Búsqueda por texto en dos niveles [SUPUESTO].** Primero se buscan las coincidencias exactas: todas las palabras, sin importar tildes ni terminaciones. **Con 20 o más coincidencias exactas no se muestran parciales**, ni cuentan en las facetas. Con menos de 20, las parciales se agregan después de las exactas. Una parcial exige que cada palabra de 3 letras o más se parezca a una del nombre. Se eligió así porque el `OR` entre los dos índices no entra en 300 ms con 50.000 productos (`docs/rendimiento-buscador.md`).
-
-   | Búsqueda | Exactas | Qué ve el vendedor |
-   |---|---|---|
-   | `filtro de aceite` | 20 o más | Solo filtros de aceite. "Filtro de aire" no aparece ni suma en las facetas. |
-   | `radiador aluminio` | 8, por ejemplo | Esos 8 primero; después, los parecidos que tengan las dos palabras. |
-   | `pastiya freno` | 0 | "Pastilla de freno", por parecido de cada palabra. |
-   | `filtro aseite` | 0 | "Filtro de aceite". "Filtro de aire" no aparece, porque "aire" no se parece a "aseite". |
-
-   **Decisión del dueño, pendiente:** si acepta ocultar las parciales cuando hay 20 o más exactas. El riesgo es que el vendedor no vea una alternativa cercana sin refinar la búsqueda. Si no lo acepta, hay que volver a medir, porque mostrar siempre las parciales es lo que hizo fallar el límite de 300 ms. Las equivalencias registradas no dependen de esta regla.
 
 ## Alternativas descartadas
 
@@ -46,13 +35,11 @@ Nombres conceptuales; en base y código van en inglés (ADR-014).
 
 - Normalización: `0 986-AF 0143` y `0986AF0143` encuentran el mismo producto.
 - Un INTERNO repetido se rechaza; un OEM repetido, no.
-- SKU: sin SKU se genera y se puede buscar; uno informado se conserva; no se repite con inserciones concurrentes.
 - Compatibilidad: con año dentro y fuera del rango.
 - Equivalencia: A↔B no se duplica como B↔A, se lee en los dos sentidos, A↔A se rechaza y no hay transitividad.
 - Atributo nuevo sin deploy: aparece en el formulario y en los filtros; un valor de tipo inválido da 422; un atributo obligatorio de otra categoría no se exige.
 - Sin `producto.ver_costo`, ninguna respuesta del catálogo trae costo.
 - Rendimiento: p95 < 300 ms con 50.000 productos.
-- Búsqueda en dos niveles: "pastiya freno" y "bugia platino" encuentran el producto correcto, también filtrando por vehículo.
 
 ## Estimación
 
