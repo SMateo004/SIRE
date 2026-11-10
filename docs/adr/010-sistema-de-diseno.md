@@ -21,7 +21,7 @@ El único aspecto visual que el dueño ha visto es el del prototipo de la rama `
 ## Fuera de esta decisión
 
 - Presupuestos de JS, LCP e INP: siguen sin definir.
-- Primitivas Radix (ADR-002): se evalúan en W-09.
+- Primitivas Radix (ADR-002): evaluadas en W-09, ver ADR-030.
 - Paleta definitiva: la validará el dueño más adelante, según `docs/arranque.md`.
 
 ## Consecuencias

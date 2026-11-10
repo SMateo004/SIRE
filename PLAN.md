@@ -24,6 +24,8 @@ Respuestas del dueño del 2026-10-25: decisiones D-01…D-09 de `PLAN_DE_TRABAJO
 - [ ] ¿Qué costos de importación hay (flete, aduana, arancel, otros) y cómo se reparten (por valor, peso o unidad)? [bloquea HITO 4 y 5]
 - [ ] ¿El precio es único para todas las sucursales? ¿Existe precio mayorista y minorista? [bloquea HITO 6]
 - [ ] ¿Se vende a crédito, hay cotizaciones o cierre de caja diario? [bloquea HITO 6]
+- [ ] Un permiso de organización dado por un rol de sucursal, ¿vale? Hoy no: Vendedor tiene `producto.ver` (alcance organización) por un rol de sucursal y el guard lo deniega, aunque ADR-006 §5 se lo asigna. Decidir antes de la primera ruta de productos: contarlo en la sucursal activa o cambiar el alcance de la clave. Lo fija `organization-permission-branch-role.int.test.ts` (0B.6). [bloquea HITO 4]
+- [x] ¿El empleado opera transferencias por defecto? No: Vendedor y Almacenista ven el stock de otras sucursales, pero no traen `transferencia.solicitar`, `enviar` ni `recibir`; las opera ADMIN hasta que asigne esos permisos a un rol (`CLAUDE.md` §4 y ADR-006 §5, aprobado el 2026-11-09). `FLUJOS.md` se alinea en el PR #33. Falta: E-28, que confirma o cambia estos roles provisionales.
 
 **Resto:**
 

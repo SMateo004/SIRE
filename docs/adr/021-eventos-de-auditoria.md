@@ -17,7 +17,7 @@
 
    | Categoría | Acciones (0B) |
    |---|---|
-   | `security` | `auth.login_succeeded`, `auth.locked`, `auth.unlocked`, `auth.suspicious_attempts`, `auth.refresh_reuse_detected`, `auth.logout_all`, `auth.password_changed`, `auth.password_reset`, `mfa.enrolled`, `mfa.recovery_codes_regenerated`, `mfa.reset`, `pin.set`, `pin.locked`, `pin.unlocked`, `pin.authorization_granted`, `station.registered`, `station.revoked`, `user.bootstrap_admin` |
+   | `security` | `auth.login_succeeded`, `auth.locked`, `auth.unlocked`, `auth.suspicious_attempts`, `auth.refresh_reuse_detected`, `auth.logout_all`, `auth.password_changed`, `auth.password_reset`, `mfa.enrolled`, `mfa.recovery_codes_regenerated`, `mfa.reset`, `pin.set`, `pin.locked`, `pin.unlocked`, `pin.authorization_granted`, `station.registered`, `station.revoked`, `user.bootstrap_admin`, `user.admin_created` |
    | `domain` | `user.created`, `user.updated`, `user.deactivated`, `user.reactivated`, `role.created`, `role.updated`, `role.permissions_changed`, `role.assigned`, `role.unassigned`, `setting.changed` |
 
 5. **Volumen:** los intentos de login fallidos normales van a `login_attempt`, no a la auditoría. La auditoría registra los hechos que alguien tiene que poder revisar: bloqueo, desbloqueo, intentos sospechosos sobre ADMIN y reutilización de refresh.

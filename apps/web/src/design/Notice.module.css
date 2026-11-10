@@ -1,0 +1,26 @@
+.notice {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+}
+
+/* Vacío no ocupa lugar, pero sigue en el árbol de accesibilidad (por eso no display: none). */
+.notice:empty {
+  position: absolute;
+  padding: 0;
+}
+
+.notice[data-tone='warning'] {
+  background: var(--color-warning-bg);
+  color: var(--color-warning-text);
+}
+
+.notice[data-tone='danger'] {
+  background: var(--color-danger-bg);
+  color: var(--color-danger);
+}
+
+.notice[data-tone='success'] {
+  background: var(--color-success-bg);
+  color: var(--color-success);
+}

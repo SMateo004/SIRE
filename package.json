@@ -26,7 +26,8 @@
     "create-admin": "pnpm --filter @sisrep/api... build && pnpm --filter @sisrep/api create-admin",
     "unlock-user": "pnpm --filter @sisrep/api... build && pnpm --filter @sisrep/api unlock-user",
     "reset-password": "pnpm --filter @sisrep/api... build && pnpm --filter @sisrep/api reset-password",
-    "reset-mfa": "pnpm --filter @sisrep/api... build && pnpm --filter @sisrep/api reset-mfa"
+    "reset-mfa": "pnpm --filter @sisrep/api... build && pnpm --filter @sisrep/api reset-mfa",
+    "create-user": "pnpm --filter @sisrep/api... build && pnpm --filter @sisrep/api create-user"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

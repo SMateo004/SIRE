@@ -179,6 +179,29 @@ describe('seed de desarrollo y create-admin', () => {
       expect(await count('select count(*) as n from app_user')).toBe(0);
     });
 
+    it('en una organización nueva crea Vendedor y Almacenista provisionales con sus permisos (B6-22)', async () => {
+      const result = await bootstrapAdmin(
+        conn.db,
+        { organizationName: 'Repuestos SC', username: 'dueno', fullName: 'Dueño' },
+        hasher,
+      );
+      const { rows } = await conn.pool.query<{
+        id: string;
+        name: string;
+        scope: string;
+        provisional: boolean;
+      }>('select id, name, scope, provisional from role where organization_id = $1 order by name', [
+        result.organizationId,
+      ]);
+      expect(rows.map((r) => [r.name, r.scope, r.provisional])).toEqual([
+        ['Admin', 'ORGANIZATION', false],
+        ['Almacenista', 'BRANCH', true],
+        ['Vendedor', 'BRANCH', true],
+      ]);
+      expect(await permissionsOf(rows[1]!.id)).toEqual(sorted(DEFAULT_ROLE_PERMISSIONS.warehouse));
+      expect(await permissionsOf(rows[2]!.id)).toEqual(sorted(DEFAULT_ROLE_PERMISSIONS.seller));
+    });
+
     it('crea organización, central, rol Admin y un admin pendiente de cambiar la contraseña', async () => {
       const result = await bootstrapAdmin(
         conn.db,
