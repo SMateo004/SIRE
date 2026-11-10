@@ -85,8 +85,6 @@ Después, el ADMIN sigue los pasos 6 a 9 del camino A. Con varias organizaciones
 
 ### 4.4 Crear el segundo ADMIN: `create-user --role ADMIN --confirm`
 
-> **Pendiente de 0B.6: este comando todavía no existe.** Hasta entonces, el único ADMIN de una instalación depende del servidor para recuperarse.
-
 Conviene que cada instalación tenga dos ADMIN desde el primer día: es lo que hace posible el camino A. El segundo se crea solo desde el servidor, nunca editando la base:
 
 ```bash
@@ -94,11 +92,27 @@ pnpm create-user -- --username <usuario> --full-name "<nombre>" --role ADMIN --c
 ```
 
 - Sin `--confirm`, el comando no asigna ADMIN y no escribe nada.
+- Si el host de la base no es local, agrega además `--confirm-host` (§4.5).
 - `create-admin` no sirve para esto: solo crea el primer ADMIN y se niega si ya hay uno no deshabilitado.
 - Imprime la contraseña temporal **una sola vez**. Vence a las 72 h. Se entrega **en persona o por un canal cifrado, nunca por chat en claro** (§2).
 - En el primer ingreso, el ADMIN nuevo cambia la contraseña y **enrola el 2FA obligatoriamente**; sin eso no llega a una sesión completa. Sigue los pasos 6 a 8 del camino A.
 
 Eventos: `user.created`, `role.assigned` y `user.admin_created`, con el sistema como actor y `request_id = cli:create-user`.
+
+### 4.5 Destino de la base y `--confirm-host`
+
+`create-user`, `create-admin` y `db:migrate` imprimen `Destino: host X, base Y.` antes de conectar. Léelo antes de seguir: dice a qué base apunta el `.env`. `unlock-user`, `reset-password` y `reset-mfa` todavía no lo hacen.
+
+Si el host no es `localhost`, `127.0.0.1` o `::1`, el comando no conecta sin `--confirm-host`. Es una confirmación aparte de `--confirm`, que solo autoriza dar el rol ADMIN.
+
+**Un host de servicio Docker (`db`, `postgres`) cuenta como no local**, por dos motivos:
+
+- El comando compara el texto del host y no resuelve el nombre. Un nombre no dice dónde está la base: `db` puede ser un contenedor de esta máquina o un servidor de otra red, según desde dónde se corra.
+- Un `.env` de producción copiado por error se ve igual que uno de desarrollo si los dos usan un nombre. La confirmación obliga a mirar el destino antes de escribir.
+
+El servicio `migrate` de `docker-compose.yml` pasa `--confirm-host` porque ahí el destino lo fija el propio compose. A mano, dentro de un contenedor, se agrega igual: `docker compose run --rm api node dist/cli/create-user.js --confirm-host …`.
+
+`localhost` tampoco prueba que la base sea de prueba: un túnel SSH se ve como local. Lee la línea de destino aunque el comando no pida confirmación.
 
 ## 5. Eventos que conviene revisar
 
