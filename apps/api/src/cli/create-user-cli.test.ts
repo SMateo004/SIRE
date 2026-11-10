@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
-import { databaseTarget, runCreateUser } from './create-user-cli.js';
+import { databaseTarget } from '@sisrep/db';
+import { runCreateUser } from './create-user-cli.js';
 
 // La contraseña de la URL y la temporal se generan en cada corrida.
 const secret = randomBytes(12).toString('hex');

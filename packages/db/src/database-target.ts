@@ -1,0 +1,43 @@
+// Los comandos de servidor dicen a qué base van a escribir antes de conectar, y un host que no se
+// puede afirmar como local exige una confirmación propia.
+
+export interface DatabaseTarget {
+  host: string;
+  database: string;
+  isLocal: boolean;
+}
+
+export class HostConfirmationError extends Error {
+  override readonly name = 'HostConfirmationError';
+}
+
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1']);
+
+// Sigue las reglas de pg: `?host=` reemplaza al host de la URL y la base sale siempre de la ruta. Lo
+// que no se puede afirmar como local (sin host, socket, un nombre de servicio) cuenta como no local.
+// No resuelve nombres ni lee la contraseña.
+export function databaseTarget(databaseUrl: string): DatabaseTarget {
+  const url = new URL(databaseUrl);
+  const fromUrl = decodeURIComponent(url.hostname.replace(/^\[(.+)\]$/, '$1'));
+  const host = (url.searchParams.get('host') || fromUrl).toLowerCase();
+  return {
+    host: host || '(sin host)',
+    database: decodeURI(url.pathname.slice(1)) || '(sin base)',
+    isLocal: LOCAL_HOSTS.has(host),
+  };
+}
+
+// Se llama antes de abrir la conexión: sin confirmación, no se conecta.
+export function announceDatabaseTarget(
+  databaseUrl: string,
+  confirmHost: boolean,
+  write: (text: string) => void,
+): void {
+  const target = databaseTarget(databaseUrl);
+  write(`Destino: host ${target.host}, base ${target.database}.\n`);
+  if (!target.isLocal && !confirmHost) {
+    throw new HostConfirmationError(
+      `El host "${target.host}" no es local: repite con --confirm-host. No se conectó ni se escribió nada.`,
+    );
+  }
+}

@@ -1,4 +1,9 @@
-import { createDatabase, type Database } from '@sisrep/db';
+import {
+  announceDatabaseTarget,
+  createDatabase,
+  type Database,
+  HostConfirmationError,
+} from '@sisrep/db';
 import { parseArgs } from 'node:util';
 import { ZodError } from 'zod';
 import { ConfigError, loadCliConfig } from '../infra/config/index.js';
@@ -12,27 +17,6 @@ import {
 
 const USAGE =
   'Uso: pnpm create-user -- --username <usuario> --full-name "<nombre>" --role <rol> [--branch <sucursal>] [--org <slug>] [--confirm] [--confirm-host]';
-
-export interface DatabaseTarget {
-  host: string;
-  database: string;
-  isLocal: boolean;
-}
-
-const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1']);
-
-// Sigue las reglas de pg: `?host=` reemplaza al host de la URL y la base sale siempre de la ruta. Lo
-// que no se puede afirmar como local (sin host, socket) cuenta como no local. No lee la contraseña.
-export function databaseTarget(databaseUrl: string): DatabaseTarget {
-  const url = new URL(databaseUrl);
-  const fromUrl = decodeURIComponent(url.hostname.replace(/^\[(.+)\]$/, '$1'));
-  const host = (url.searchParams.get('host') || fromUrl).toLowerCase();
-  return {
-    host: host || '(sin host)',
-    database: decodeURI(url.pathname.slice(1)) || '(sin base)',
-    isLocal: LOCAL_HOSTS.has(host),
-  };
-}
 
 export interface CreateUserCliDeps {
   connect: (url: string) => { db: Database; pool: { end(): Promise<void> } };
@@ -74,13 +58,7 @@ export async function runCreateUser(
       strict: true,
     });
     const config = loadCliConfig(env);
-    const target = databaseTarget(config.databaseUrl);
-    deps.write(`Destino: host ${target.host}, base ${target.database}.\n`);
-    if (!target.isLocal && !values['confirm-host']) {
-      throw new CreateUserError(
-        `El host "${target.host}" no es local: repite con --confirm-host. No se conectó ni se escribió nada.`,
-      );
-    }
+    announceDatabaseTarget(config.databaseUrl, values['confirm-host'], deps.write);
     const { db, pool } = deps.connect(config.databaseUrl);
     try {
       const result = await deps.create(db, {
@@ -97,7 +75,11 @@ export async function runCreateUser(
     }
     return 0;
   } catch (error) {
-    if (error instanceof CreateUserError || error instanceof ConfigError) {
+    if (
+      error instanceof CreateUserError ||
+      error instanceof ConfigError ||
+      error instanceof HostConfirmationError
+    ) {
       deps.writeError(error.message);
     } else if (error instanceof ZodError) {
       deps.writeError(
