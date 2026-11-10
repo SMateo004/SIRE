@@ -54,7 +54,11 @@ Página derecha ("Sistema de Repuestos de Autos"):
 ## 4. Roles y permisos
 
 - **Admin** (dueño/gerente): todo; configuración; ver costos y márgenes; usuarios; sucursales; reportes.
-- **Empleado** (vendedor/almacenista): según permisos que el admin asigne. Por defecto: buscar, vender, ver stock de su sucursal y de otras (solo cantidad), pedir transferencias. **No ve costos ni márgenes** por defecto.
+- **Empleado** (vendedor/almacenista): según permisos que el admin asigne. Los roles por defecto son provisionales hasta E-28 (ADR-006 §5):
+  - **Vendedor:** `producto.ver`, `stock.ver`, `stock.ver_otras_sucursales` (solo cantidad), `venta.crear`, `cliente.gestionar`.
+  - **Almacenista:** `producto.ver`, `stock.ver`, `stock.ver_otras_sucursales` (solo cantidad), `stock.reubicar`, `compra.recepcionar`.
+  - Ninguno de los dos opera transferencias: hasta que el admin asigne esos permisos a un rol, las solicita, envía y recibe ADMIN.
+  - **No ve costos ni márgenes** por defecto.
 - Modelo: **RBAC con permisos granulares** (`producto.ver_costo`, `venta.descuento`, `stock.ajustar`, etc.), roles editables desde la UI. Usuario pertenece a una o más sucursales.
 - Compras usan dos permisos separados de `producto.ver_costo`:
   - `compra.recepcionar`: registra cantidades recibidas y ubicación, **sin ver costos**.
