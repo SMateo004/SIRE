@@ -18,8 +18,8 @@
 | Actor | Puede | No puede por defecto |
 |---|---|---|
 | Admin | Todo: configuración, usuarios, roles, costos, márgenes, cargas tributarias, precios (F13), estaciones y PIN, auditoría, ajustes, anulaciones | — |
-| Empleado (vendedor) | Buscar, vender, ver stock (cantidad) de otras sucursales, solicitar transferencias | Ver costos/márgenes, ajustar stock, vender bajo margen, anular |
-| Empleado (almacenista) | Recibir/enviar transferencias, recepcionar compras (cantidades y ubicación, `compra.recepcionar`), reubicar productos (`stock.reubicar`) | Vender, ver costos, registrar costos de compra |
+| Empleado (vendedor) | Buscar, vender, ver stock (cantidad) de otras sucursales | Ver costos/márgenes, ajustar stock, vender bajo margen, anular, operar transferencias (por defecto; el admin puede asignarle esos permisos) |
+| Empleado (almacenista) | Ver stock (cantidad) de otras sucursales, recepcionar compras (cantidades y ubicación, `compra.recepcionar`), reubicar productos (`stock.reubicar`) | Vender, ver costos, registrar costos de compra, operar transferencias (por defecto; el admin puede asignarle esos permisos) |
 | Cliente final | Nada en el sistema (no hay e-commerce en MVP) | — |
 
 Roles editables desde UI. Permisos granulares: `producto.ver_costo`, `venta.crear`, `venta.descuento`, `venta.bajo_margen`, `venta.anular`, `venta.devolver`, `stock.ajustar`, `transferencia.solicitar|enviar|recibir|cancelar`, `compra.crear`, `compra.recepcionar`, `compra.registrar_costo`, `precio.editar`, `stock.reubicar`, `estacion.gestionar`, `atributo.gestionar`, `usuario.gestionar`, `auditoria.ver`, `reporte.ver`.
@@ -59,9 +59,9 @@ Organización → sucursales (+ marcar la central) → ubicaciones por sucursal 
 ### F4. Buscar un repuesto (flujo estrella)
 1. Un cuadro de búsqueda; el sistema detecta si es código (normaliza) o texto/vehículo.
 2. Lista de resultados: nombre, marca, precio, stock por sucursal, **ubicación exacta**, badge de compatibilidad.
-3. Si stock = 0 en mi sucursal: muestra stock en otras sucursales + botón "Solicitar transferencia".
+3. Si stock = 0 en mi sucursal: muestra stock en otras sucursales y, a quien tiene `transferencia.solicitar`, el botón "Solicitar transferencia".
 4. Si stock = 0 en todas: muestra **equivalentes con stock** (IDENTICO primero, ALTERNATIVO después) y dónde están.
-5. Acciones desde el resultado: agregar a venta, solicitar transferencia, ver detalle.
+5. Acciones desde el resultado: agregar a venta, ver detalle y, con `transferencia.solicitar`, solicitar transferencia.
 - Empleado sin `producto.ver_costo` nunca recibe costo en la respuesta (el campo no viaja).
 - Un producto en `PRECIO_PENDIENTE` aparece en la búsqueda, marcado "sin precio aprobado", y no se puede agregar a una venta.
 
