@@ -45,5 +45,5 @@
   padding-left: var(--space-6);
   font-family: ui-monospace, monospace;
   gap: var(--space-1);
-  grid-template-columns: repeat(2, 1fr);
+  white-space: nowrap;
 }
