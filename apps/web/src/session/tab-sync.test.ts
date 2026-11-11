@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fakeLocks } from '../testing/fake-locks';
 
 // Dos pestañas: cada import tras resetModules es una memoria de sesión aparte, y lo único que
 // comparten es lo que comparte un navegador: la cola del lock y el canal.
@@ -20,16 +21,6 @@ class FakeBroadcastChannel {
   }
 }
 
-function fakeLocks() {
-  let tail: Promise<unknown> = Promise.resolve();
-  const request = vi.fn((_name: string, work: () => Promise<unknown>) => {
-    const result = tail.then(work);
-    tail = result.catch(() => undefined);
-    return result;
-  });
-  return { request };
-}
-
 let locks: ReturnType<typeof fakeLocks>;
 
 beforeEach(() => {
@@ -46,13 +37,14 @@ afterEach(() => {
 
 async function openTab() {
   vi.resetModules();
-  const [session, refresh, sync] = await Promise.all([
+  const [session, refresh, sync, signOut] = await Promise.all([
     import('./access-token'),
     import('./refresh'),
     import('./tab-sync'),
+    import('./sign-out'),
   ]);
-  sync.listenForRenewals();
-  return { ...session, ...refresh, ...sync };
+  sync.listenToOtherTabs();
+  return { ...session, ...refresh, ...sync, ...signOut };
 }
 
 function renewedResponse() {
@@ -168,10 +160,71 @@ describe('refresh entre pestañas', () => {
     const tab = await openTab();
     FakeBroadcastChannel.open.clear();
 
-    const stop = tab.listenForRenewals();
+    const stop = tab.listenToOtherTabs();
     expect(FakeBroadcastChannel.open.size).toBe(1);
 
     stop();
     expect(FakeBroadcastChannel.open.size).toBe(0);
+  });
+});
+
+describe('salir entre pestañas', () => {
+  async function twoSignedInTabs() {
+    const first = await openTab();
+    const second = await openTab();
+    first.setAccessToken(crypto.randomUUID(), 'full');
+    second.setAccessToken(crypto.randomUUID(), 'full');
+    return { first, second };
+  }
+
+  it('salir en una cierra la otra, con una sola llamada a la API', async () => {
+    const { first, second } = await twoSignedInTabs();
+    const fetchMock = stubFetch(() => new Response(null, { status: 204 }));
+
+    await first.signOut();
+
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/api/v1/auth/logout']);
+    expect(first.getAccessToken()).toBeNull();
+    expect(second.getAccessToken()).toBeNull();
+  });
+
+  it('si la sesión ya no existía, también sale en las dos', async () => {
+    const { first, second } = await twoSignedInTabs();
+    stubFetch(unauthorized);
+
+    await expect(first.signOut()).resolves.toBeUndefined();
+
+    expect(first.getAccessToken()).toBeNull();
+    expect(second.getAccessToken()).toBeNull();
+  });
+
+  it('si la API no confirma, no sale en ninguna y devuelve el error', async () => {
+    const { first, second } = await twoSignedInTabs();
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockRejectedValue(new TypeError('failed')));
+
+    await expect(first.signOut()).rejects.toMatchObject({ code: 'NETWORK_ERROR' });
+
+    expect(first.getAccessToken()).not.toBeNull();
+    expect(second.getAccessToken()).not.toBeNull();
+  });
+});
+
+describe('sin Web Locks', () => {
+  it('dos pestañas con el token vencido no refrescan y vuelven a pedir entrar', async () => {
+    vi.stubGlobal('navigator', {});
+    const first = await openTab();
+    const second = await openTab();
+    first.setAccessToken(crypto.randomUUID(), 'full');
+    second.setAccessToken(crypto.randomUUID(), 'full');
+    const fetchMock = stubFetch(renewedResponse);
+
+    await expect(Promise.all([first.refreshSession(), second.refreshSession()])).resolves.toEqual([
+      false,
+      false,
+    ]);
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(first.getAccessToken()).toBeNull();
+    expect(second.getAccessToken()).toBeNull();
   });
 });

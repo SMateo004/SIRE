@@ -1,12 +1,18 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { ApiError } from '../api/errors';
 import { clearAccessToken, getAccessToken, setAccessToken } from './access-token';
 import { authedRequest } from './authed-request';
+import { installFakeLocks, removeFakeLocks } from '../testing/fake-locks';
 
 const schema = z.object({ ok: z.boolean() });
 
+beforeEach(() => {
+  installFakeLocks();
+});
+
 afterEach(() => {
+  removeFakeLocks();
   clearAccessToken();
   vi.unstubAllGlobals();
 });
