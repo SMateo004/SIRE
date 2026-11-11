@@ -1,15 +1,14 @@
 import { TOKEN_SCOPES, type TokenScope } from '@sisrep/shared';
 import { z } from 'zod';
-import { setAccessToken } from './access-token';
+import { clearAccessToken, setAccessToken } from './access-token';
 
 const CHANNEL_NAME = 'sisrep-session';
 const REFRESH_LOCK = 'sisrep-refresh';
 
-const renewal = z.object({
-  type: z.literal('renewed'),
-  accessToken: z.string(),
-  scope: z.enum(TOKEN_SCOPES),
-});
+const message = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('renewed'), accessToken: z.string(), scope: z.enum(TOKEN_SCOPES) }),
+  z.object({ type: z.literal('signed-out') }),
+]);
 
 /** Corre `work` con exclusión entre pestañas: presentar dos veces un refresh revoca la sesión. */
 export function withRefreshLock<T>(work: () => Promise<T>): Promise<T> {
@@ -18,18 +17,31 @@ export function withRefreshLock<T>(work: () => Promise<T>): Promise<T> {
   return navigator.locks.request(REFRESH_LOCK, work);
 }
 
-export function announceRenewal(accessToken: string, scope: TokenScope): void {
+function broadcast(data: z.infer<typeof message>): void {
   const channel = new BroadcastChannel(CHANNEL_NAME);
-  channel.postMessage({ type: 'renewed', accessToken, scope });
+  channel.postMessage(data);
   channel.close();
 }
 
-/** Adopta el token que renovó otra pestaña. Devuelve la función para dejar de escuchar. */
-export function listenForRenewals(): () => void {
+export function announceRenewal(accessToken: string, scope: TokenScope): void {
+  broadcast({ type: 'renewed', accessToken, scope });
+}
+
+export function announceSignOut(): void {
+  broadcast({ type: 'signed-out' });
+}
+
+/**
+ * Adopta el token que renovó otra pestaña y sale cuando otra sale, sin llamar a la API: la sesión
+ * ya está cerrada. Devuelve la función para dejar de escuchar.
+ */
+export function listenToOtherTabs(): () => void {
   const channel = new BroadcastChannel(CHANNEL_NAME);
   channel.onmessage = (event: MessageEvent<unknown>) => {
-    const message = renewal.safeParse(event.data);
-    if (message.success) setAccessToken(message.data.accessToken, message.data.scope);
+    const parsed = message.safeParse(event.data);
+    if (!parsed.success) return;
+    if (parsed.data.type === 'renewed') setAccessToken(parsed.data.accessToken, parsed.data.scope);
+    else clearAccessToken();
   };
   return () => channel.close();
 }
