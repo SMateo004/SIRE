@@ -38,3 +38,12 @@
   letter-spacing: 0.05em;
   overflow-wrap: anywhere;
 }
+
+.codes {
+  display: grid;
+  margin: 0;
+  padding-left: var(--space-6);
+  font-family: ui-monospace, monospace;
+  gap: var(--space-1);
+  grid-template-columns: repeat(2, 1fr);
+}

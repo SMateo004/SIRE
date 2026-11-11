@@ -1,3 +1,4 @@
+import { TOKEN_SCOPES } from '@sisrep/shared';
 import { QRCodeSVG } from 'qrcode.react';
 import { useState } from 'react';
 import { z } from 'zod';
@@ -5,11 +6,26 @@ import { ApiError } from '../../api/errors';
 import { Button } from '../../design/Button';
 import { Card } from '../../design/Card';
 import { Dialog } from '../../design/Dialog';
+import { Field } from '../../design/Field';
+import { Form } from '../../design/Form';
 import { Notice } from '../../design/Notice';
+import { setAccessToken } from '../../session/access-token';
 import { authedRequest } from '../../session/authed-request';
+import { announceRenewal } from '../../session/tab-sync';
 import styles from './EnrollMfaScreen.module.css';
 
 const enrollResponse = z.object({ otpauthUri: z.string().startsWith('otpauth://') });
+const confirmResponse = z.object({
+  accessToken: z.string(),
+  scope: z.enum(TOKEN_SCOPES),
+  recoveryCodes: z.array(z.string()),
+});
+type Confirmed = z.infer<typeof confirmResponse>;
+
+const totpCode = z
+  .string()
+  .transform((value) => value.replace(/\s/g, ''))
+  .pipe(z.string().regex(/^\d{6}$/, 'Escribe los 6 dígitos que muestra la app.'));
 
 /** La clave de la URI, en grupos de 4 para escribirla a mano sin perderse. */
 function manualKey(otpauthUri: string): string {
@@ -29,6 +45,44 @@ export function EnrollMfaScreen() {
   const [keyOpen, setKeyOpen] = useState(false);
   const [notice, setNotice] = useState('');
   const [starting, setStarting] = useState(false);
+  const [code, setCode] = useState('');
+  const [codeError, setCodeError] = useState<string | undefined>(undefined);
+  const [confirming, setConfirming] = useState(false);
+  // Los códigos y la sesión nueva solo viven aquí hasta "Ya los guardé": al salir no se pueden ver.
+  const [confirmed, setConfirmed] = useState<Confirmed | null>(null);
+
+  async function confirm() {
+    const parsed = totpCode.safeParse(code);
+    if (!parsed.success) {
+      setCodeError(parsed.error.issues[0]?.message);
+      return;
+    }
+    setCodeError(undefined);
+    setNotice('');
+    setConfirming(true);
+    try {
+      setConfirmed(
+        await authedRequest('/auth/mfa/enroll/confirm', {
+          method: 'POST',
+          schema: confirmResponse,
+          body: { code: parsed.data },
+        }),
+      );
+      setOtpauthUri(null);
+    } catch (error) {
+      setCode('');
+      setNotice(describeError(error));
+    } finally {
+      setConfirming(false);
+    }
+  }
+
+  // Recién aquí la sesión pasa a full: antes, la guardia sacaría de la pantalla sin ver los códigos.
+  function finish(session: Confirmed) {
+    setConfirmed(null);
+    setAccessToken(session.accessToken, session.scope);
+    announceRenewal(session.accessToken, session.scope);
+  }
 
   // Con un botón y no al montar: pedirlo dos veces emitiría otro secreto y dejaría el QR inválido.
   async function start() {
@@ -56,7 +110,20 @@ export function EnrollMfaScreen() {
           autenticadora del teléfono.
         </p>
         <Notice tone="danger">{notice}</Notice>
-        {otpauthUri === null ? (
+        {confirmed !== null ? (
+          <>
+            <p>
+              <strong>Guarda estos códigos de recuperación ahora.</strong> Sirven para entrar si
+              pierdes el teléfono, cada uno una sola vez, y no se volverán a mostrar.
+            </p>
+            <ol className={styles.codes}>
+              {confirmed.recoveryCodes.map((recoveryCode) => (
+                <li key={recoveryCode}>{recoveryCode}</li>
+              ))}
+            </ol>
+            <Button onClick={() => finish(confirmed)}>Ya los guardé</Button>
+          </>
+        ) : otpauthUri === null ? (
           <Button loading={starting} onClick={() => void start()}>
             Empezar
           </Button>
@@ -84,6 +151,17 @@ export function EnrollMfaScreen() {
                 <Button onClick={() => setKeyOpen(false)}>Listo</Button>
               </div>
             </Dialog>
+            <Form submitLabel="Activar" submitting={confirming} onSubmit={() => void confirm()}>
+              <Field
+                label="Código de 6 dígitos"
+                name="code"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                value={code}
+                error={codeError}
+                onChange={(event) => setCode(event.target.value)}
+              />
+            </Form>
           </>
         )}
       </Card>

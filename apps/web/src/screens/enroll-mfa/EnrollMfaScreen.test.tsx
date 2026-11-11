@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryHistory } from '@tanstack/react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../app/App';
 import { createAppRouter } from '../../app/router';
-import { clearAccessToken } from '../../session/access-token';
+import { clearAccessToken, getTokenScope } from '../../session/access-token';
 import { installFakeLocks, removeFakeLocks } from '../../testing/fake-locks';
 
 // jsdom no implementa showModal ni close (ver Dialog.test.tsx).
@@ -43,7 +43,7 @@ function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status });
 }
 
-function stubApi(enroll: () => Response) {
+function stubApi(enroll: () => Response, confirm: () => Response = () => json({})) {
   const fetchMock = vi.fn<typeof fetch>().mockImplementation((input) => {
     const url = urlOf(input);
     if (url.endsWith('/auth/refresh')) {
@@ -56,6 +56,7 @@ function stubApi(enroll: () => Response) {
         }),
       );
     }
+    if (url.endsWith('/auth/mfa/enroll/confirm')) return Promise.resolve(confirm());
     return Promise.resolve(enroll());
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -129,5 +130,73 @@ describe('enrolamiento del 2FA', () => {
 
     expect(await screen.findByText('Motivo ficticio de la API')).toBeTruthy();
     expect(screen.queryByTitle('Código QR para la app autenticadora')).toBeNull();
+  });
+});
+
+describe('confirmación del 2FA', () => {
+  const recoveryCodes = Array.from({ length: 10 }, () => crypto.randomUUID().slice(0, 16));
+
+  async function startAndType(confirm: () => Response, typed: string) {
+    stubApi(() => json({ otpauthUri: `otpauth://totp/ficticio?secret=${fakeSecret()}` }), confirm);
+    const router = await openScreen();
+    fireEvent.click(screen.getByRole('button', { name: 'Empezar' }));
+    await screen.findByTitle('Código QR para la app autenticadora');
+    fireEvent.change(screen.getByLabelText('Código de 6 dígitos'), { target: { value: typed } });
+    fireEvent.click(screen.getByRole('button', { name: 'Activar' }));
+    return router;
+  }
+
+  it('muestra los códigos antes de pasar a full, y al volver ya no se pueden ver', async () => {
+    const router = await startAndType(
+      () =>
+        json({
+          accessToken: crypto.randomUUID(),
+          tokenType: 'Bearer',
+          expiresIn: 600,
+          scope: 'full',
+          recoveryCodes,
+        }),
+      '123 456',
+    );
+
+    expect(await screen.findByText(recoveryCodes[0] as string)).toBeTruthy();
+    expect(router.state.location.pathname).toBe('/enrolar-2fa');
+    expect(getTokenScope()).toBe('mfa_enroll');
+    expect(screen.queryByTitle('Código QR para la app autenticadora')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ya los guardé' }));
+    await screen.findByRole('heading', { name: 'Inicio' });
+    expect(getTokenScope()).toBe('full');
+
+    router.history.back();
+    await waitFor(() => expect(router.state.status).toBe('idle'));
+    expect(router.state.location.pathname).toBe('/');
+    for (const recoveryCode of recoveryCodes) {
+      expect(document.body.textContent).not.toContain(recoveryCode);
+    }
+    expect(localStorage.length).toBe(0);
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it('un código con otro formato no llega a la API', async () => {
+    await startAndType(() => json({}), '12ab');
+
+    expect(await screen.findByText('Escribe los 6 dígitos que muestra la app.')).toBeTruthy();
+  });
+
+  it('un código incorrecto muestra el motivo y conserva el QR', async () => {
+    await startAndType(
+      () =>
+        json(
+          { error: { code: 'MFA_FAILED', message: 'Código incorrecto ficticio', requestId: 'r' } },
+          401,
+        ),
+      '000000',
+    );
+
+    expect(await screen.findByText('Código incorrecto ficticio')).toBeTruthy();
+    expect(screen.getByTitle('Código QR para la app autenticadora')).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>('Código de 6 dígitos').value).toBe('');
+    expect(getTokenScope()).toBe('mfa_enroll');
   });
 });
