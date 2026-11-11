@@ -5,8 +5,8 @@ import {
   redirect,
   type RouterHistory,
 } from '@tanstack/react-router';
-import { Card } from '../design/Card';
 import { ChangePasswordScreen } from '../screens/change-password/ChangePasswordScreen';
+import { HomeScreen } from '../screens/home/HomeScreen';
 import { EnrollMfaScreen } from '../screens/enroll-mfa/EnrollMfaScreen';
 import { LoginScreen } from '../screens/login/LoginScreen';
 import { VerifyMfaScreen } from '../screens/verify-mfa/VerifyMfaScreen';
@@ -21,20 +21,9 @@ export const SCREEN_TITLES: Record<ScreenPath, string> = {
   '/verificar-2fa': 'Verificación en dos pasos',
 };
 
-// Pantallas que todavía no existen.
-function Placeholder({ title }: { title: string }) {
-  return (
-    <main>
-      <Card>
-        <h1>{title}</h1>
-        <p>Pantalla de relleno.</p>
-      </Card>
-    </main>
-  );
-}
-
-const SCREENS: Partial<Record<ScreenPath, () => React.JSX.Element>> = {
+const SCREENS: Record<ScreenPath, () => React.JSX.Element> = {
   [LOGIN_PATH]: LoginScreen,
+  '/': HomeScreen,
   '/cambiar-contrasena': ChangePasswordScreen,
   '/enrolar-2fa': EnrollMfaScreen,
   '/verificar-2fa': VerifyMfaScreen,
@@ -55,7 +44,7 @@ export function createAppRouter(history?: RouterHistory) {
       beforeLoad: () => {
         if (screenForScope(getTokenScope()) !== path) redirectToAllowedScreen();
       },
-      component: SCREENS[path] ?? (() => <Placeholder title={SCREEN_TITLES[path]} />),
+      component: SCREENS[path],
     }),
   );
   const unknownPath = createRoute({
