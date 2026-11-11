@@ -114,7 +114,7 @@ Sin código. Detalla `docs/plan-0b6-y-staging.md` §1 y `docs/plan-cascaron-web.
 
 | ID | Tarea | Hecho cuando | Depende de | Tope (dp) |
 |---|---|---|---|---|
-| W-21 | Login | Entra y dirige según `scope` | W-08, W-14 | 0,25 |
+| W-21 | Login | Entra y dirige según `scope`. Si el navegador no tiene Web Locks, explica que por eso se pide iniciar sesión cada vez que se abre o recarga la página, o vence el token (W-20) | W-08, W-14 | 0,25 |
 | W-22 | Login: 401 genérico y 429 con cuenta regresiva | No revela si la cuenta existe | W-10, W-21 | 0,25 |
 | W-23 | Cambio de contraseña | Avanza al siguiente alcance | W-08, W-14 | 0,25 |
 | W-24 | Cambio de contraseña: 422 con sus motivos | Muestra cada motivo | W-23 | 0,25 |
@@ -172,7 +172,7 @@ Cada bloque es un PR en borrador. Un bloque empieza cuando el anterior está fus
 | **5. Sesión** | W-15 a W-17 | ~280 → ~448 | La sesión se recupera al recargar contra la API real; ante 401, un refresh y un reintento; si falla, vuelve al login; `MFA_FAILED` se muestra y `MFA_ATTEMPTS_EXCEEDED` vuelve al login | Registro de red: un solo `POST /refresh` al recargar |
 | **6a. Un solo refresh** | W-18 | ~336 | Dos pestañas con el token vencido hacen un solo refresh y la sesión sigue activa | Registro de red de dos pestañas reales contra la API real |
 | **6b. Avisos entre pestañas** | W-19, W-20 | ~336 | Salir en una cierra la otra; sin Web Locks no refresca en paralelo y pide volver a entrar | Registro de red de dos pestañas reales contra la API real |
-| **7a. Login** | W-21, W-22 | ~440 | Entra y dirige según `scope`; el mensaje es el mismo con usuario inexistente y con contraseña incorrecta; 429 con cuenta regresiva | Login, error, cuenta regresiva |
+| **7a. Login** | W-21, W-22 | ~440 | Entra y dirige según `scope`; sin Web Locks explica por qué se pide iniciar sesión; el mensaje es el mismo con usuario inexistente y con contraseña incorrecta; 429 con cuenta regresiva | Login, error, cuenta regresiva |
 | **7b. Cambio de contraseña** | W-23, W-24 | ~440 | El cambio avanza al siguiente alcance; 422 muestra cada motivo | Cambio con sus motivos |
 | **8. Enrolamiento del 2FA** (en vigilancia) | W-25 a W-26 | ~370 → ~592 | Una app autenticadora lee el QR y su código confirma el enrolamiento; la clave no aparece en almacenamiento, logs ni URL; dibujar el QR no hace peticiones de red; al volver, los códigos no se pueden ver; si W-25 usa el diálogo, su foco se prueba en un navegador real | QR, clave y códigos, **tapados en la captura** aunque sean ficticios |
 | **9. Verificación e inicio** | W-27 a W-28 | ~340 → ~544 | Entra con TOTP y con código de recuperación; errores visibles; salir revoca la sesión y el refresh anterior da 401 | Verificación con error; inicio vacío con `me` |
