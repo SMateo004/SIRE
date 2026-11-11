@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { LOGIN_FAILED_MESSAGE, LOGIN_THROTTLED_MESSAGE } from '@sisrep/shared';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryHistory } from '@tanstack/react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../app/App';
@@ -131,5 +132,59 @@ describe('login', () => {
     await openLogin();
 
     expect(screen.queryByText(/no permite mantener la sesión/)).toBeNull();
+  });
+});
+
+describe('login rechazado', () => {
+  it('con usuario inexistente y con contraseña incorrecta muestra el mismo mensaje', async () => {
+    const messages = ['Mensaje ficticio A de la API', 'Mensaje ficticio B de la API'];
+    const fetchMock = stubApi(() => apiError(401, 'LOGIN_FAILED', messages.shift()));
+    await openLogin();
+
+    const shown: string[] = [];
+    for (const [attempt, username] of ['no.existe.ficticio', 'vendedor.ficticio'].entries()) {
+      fill(username, crypto.randomUUID());
+      submit();
+      await waitFor(() => expect(loginCalls(fetchMock)).toHaveLength(attempt + 1));
+      await waitFor(() =>
+        expect(screen.getByLabelText<HTMLInputElement>('Contraseña').value).toBe(''),
+      );
+      shown.push(screen.getByText(LOGIN_FAILED_MESSAGE).textContent ?? '');
+      expect(screen.queryByText(/Mensaje ficticio/)).toBeNull();
+    }
+
+    expect(shown).toEqual([LOGIN_FAILED_MESSAGE, LOGIN_FAILED_MESSAGE]);
+  });
+
+  it('con 429 y Retry-After muestra la cuenta regresiva y bloquea el envío hasta cero', async () => {
+    stubApi(() => {
+      const response = apiError(429, 'LOGIN_THROTTLED');
+      response.headers.set('retry-after', '1');
+      return response;
+    });
+    await openLogin();
+
+    fill('vendedor.ficticio', crypto.randomUUID());
+    submit();
+
+    expect(await screen.findByRole('timer')).toBeTruthy();
+    expect(screen.getByText(/Podrás volver a intentarlo en/)).toBeTruthy();
+    const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Entrar' });
+    expect(button.disabled).toBe(true);
+
+    await waitFor(() => expect(button.disabled).toBe(false), { timeout: 3000 });
+    expect(screen.queryByRole('timer')).toBeNull();
+  });
+
+  it('con 429 sin Retry-After muestra el mensaje de espera sin bloquear', async () => {
+    stubApi(() => apiError(429, 'LOGIN_THROTTLED', 'Mensaje ficticio de la API'));
+    await openLogin();
+
+    fill('vendedor.ficticio', crypto.randomUUID());
+    submit();
+
+    expect(await screen.findByText(LOGIN_THROTTLED_MESSAGE)).toBeTruthy();
+    expect(screen.queryByRole('timer')).toBeNull();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Entrar' }).disabled).toBe(false);
   });
 });

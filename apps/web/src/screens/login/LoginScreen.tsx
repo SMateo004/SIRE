@@ -1,9 +1,10 @@
-import { TOKEN_SCOPES } from '@sisrep/shared';
+import { LOGIN_FAILED_MESSAGE, LOGIN_THROTTLED_MESSAGE, TOKEN_SCOPES } from '@sisrep/shared';
 import { useState } from 'react';
 import { z } from 'zod';
 import { apiRequest } from '../../api/client';
 import { ApiError } from '../../api/errors';
 import { Card } from '../../design/Card';
+import { Countdown } from '../../design/Countdown';
 import { Field } from '../../design/Field';
 import { Form } from '../../design/Form';
 import { Notice } from '../../design/Notice';
@@ -22,7 +23,16 @@ const tokenResponse = z.object({ accessToken: z.string(), scope: z.enum(TOKEN_SC
 type FieldErrors = { username?: string | undefined; password?: string | undefined };
 
 function describeError(error: unknown): string {
-  return error instanceof ApiError ? error.message : 'No se pudo entrar. Vuelve a intentarlo.';
+  if (!(error instanceof ApiError)) return 'No se pudo entrar. Vuelve a intentarlo.';
+  // Mensaje único, nunca el de la respuesta: no revela si la cuenta existe (ADR-005 §1).
+  if (error.status === 401) return LOGIN_FAILED_MESSAGE;
+  if (error.status === 429) return LOGIN_THROTTLED_MESSAGE;
+  return error.message;
+}
+
+function waitUntil(error: unknown): number | null {
+  if (!(error instanceof ApiError) || error.status !== 429) return null;
+  return error.retryAfterSeconds === undefined ? null : Date.now() + error.retryAfterSeconds * 1000;
 }
 
 export function LoginScreen() {
@@ -31,6 +41,7 @@ export function LoginScreen() {
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [notice, setNotice] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [retryAt, setRetryAt] = useState<number | null>(null);
 
   async function submit() {
     const parsed = credentials.safeParse({ username, password });
@@ -53,6 +64,7 @@ export function LoginScreen() {
     } catch (error) {
       setPassword('');
       setNotice(describeError(error));
+      setRetryAt(waitUntil(error));
     } finally {
       setSubmitting(false);
     }
@@ -68,8 +80,29 @@ export function LoginScreen() {
             a tener que entrar cada vez que abras o recargues la página, o cuando venza la sesión.
           </p>
         )}
-        <Form submitLabel="Entrar" submitting={submitting} onSubmit={() => void submit()}>
-          <Notice tone="danger">{notice}</Notice>
+        <Form
+          submitLabel="Entrar"
+          submitting={submitting}
+          submitDisabled={retryAt !== null}
+          onSubmit={() => void submit()}
+        >
+          <Notice tone={retryAt === null ? 'danger' : 'warning'}>
+            {retryAt === null ? (
+              notice
+            ) : (
+              <>
+                Demasiados intentos. Podrás volver a intentarlo en{' '}
+                <Countdown
+                  until={retryAt}
+                  onDone={() => {
+                    setRetryAt(null);
+                    setNotice('');
+                  }}
+                />
+                .
+              </>
+            )}
+          </Notice>
           <Field
             label="Usuario"
             name="username"
