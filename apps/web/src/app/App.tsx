@@ -2,6 +2,7 @@ import { RouterProvider } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { subscribeSession } from '../session/access-token';
 import { refreshSession } from '../session/refresh';
+import { listenForRenewals } from '../session/tab-sync';
 import { createAppRouter } from './router';
 
 const defaultRouter = createAppRouter();
@@ -11,11 +12,13 @@ export function App({ router = defaultRouter }: { router?: ReturnType<typeof cre
 
   useEffect(() => {
     let mounted = true;
+    const stopListening = listenForRenewals();
     void refreshSession().then(() => {
       if (mounted) setSessionChecked(true);
     });
     return () => {
       mounted = false;
+      stopListening();
     };
   }, []);
 

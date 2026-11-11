@@ -112,6 +112,23 @@ describe('authedRequest', () => {
   });
 });
 
+describe('token renovado por otra pestaña', () => {
+  it('si llegó mientras la petición volvía, reintenta sin refrescar', async () => {
+    const newer = crypto.randomUUID();
+    setAccessToken(crypto.randomUUID(), 'full');
+    const fetchMock = stubSequence(() => {
+      setAccessToken(newer, 'full');
+      return unauthorized();
+    }, success);
+
+    await expect(request()).resolves.toEqual({ ok: true });
+
+    expect(urls(fetchMock)).toEqual(['/api/v1/recurso', '/api/v1/recurso']);
+    const [, retry] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(retry.headers).toMatchObject({ authorization: `Bearer ${newer}` });
+  });
+});
+
 describe('errores del 2FA', () => {
   it('MFA_FAILED llega con su mensaje, sin refresh y sin perder la sesión', async () => {
     setAccessToken(crypto.randomUUID(), 'mfa_verify');

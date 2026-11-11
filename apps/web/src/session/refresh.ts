@@ -2,19 +2,25 @@ import { TOKEN_SCOPES } from '@sisrep/shared';
 import { z } from 'zod';
 import { apiRequest } from '../api/client';
 import { ApiError } from '../api/errors';
-import { clearAccessToken, setAccessToken } from './access-token';
+import { clearAccessToken, getAccessToken, setAccessToken } from './access-token';
+import { announceRenewal, withRefreshLock } from './tab-sync';
 
 const tokenResponse = z.object({ accessToken: z.string(), scope: z.enum(TOKEN_SCOPES) });
 
 let inFlight: Promise<boolean> | null = null;
 
-async function renew(): Promise<boolean> {
+async function renew(staleToken: string | null): Promise<boolean> {
+  // Mientras esta pestaña esperaba el lock, otra pudo renovar y anunciar su token.
+  const current = getAccessToken();
+  if (current !== null && current !== staleToken) return true;
+
   try {
     const { accessToken, scope } = await apiRequest('/auth/refresh', {
       method: 'POST',
       schema: tokenResponse,
     });
     setAccessToken(accessToken, scope);
+    announceRenewal(accessToken, scope);
     return true;
   } catch (error) {
     if (!(error instanceof ApiError)) throw error;
@@ -25,10 +31,11 @@ async function renew(): Promise<boolean> {
 
 /**
  * Renueva la sesión con la cookie y dice si lo logró. Las llamadas simultáneas comparten una sola
- * petición: presentar dos veces el mismo refresh revoca la sesión entera (ADR-005).
+ * petición, y entre pestañas va una a la vez: presentar dos veces el mismo refresh revoca la sesión
+ * entera (ADR-005). `staleToken` es el token que se rechazó; si ya hay otro, no hace falta renovar.
  */
-export function refreshSession(): Promise<boolean> {
-  inFlight ??= renew().finally(() => {
+export function refreshSession(staleToken: string | null = getAccessToken()): Promise<boolean> {
+  inFlight ??= withRefreshLock(() => renew(staleToken)).finally(() => {
     inFlight = null;
   });
   return inFlight;
