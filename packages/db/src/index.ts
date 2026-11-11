@@ -1,6 +1,7 @@
 import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
 
+export * from './database-target.js';
 export * from './schema/index.js';
 
 export type Database = ReturnType<typeof drizzle>;

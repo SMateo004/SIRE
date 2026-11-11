@@ -95,7 +95,7 @@ pnpm create-admin -- --org "Nombre de la tienda" --username dueno --full-name "N
 
 - Muestra una contraseña temporal una sola vez y obliga a cambiarla en el primer ingreso.
 - Se niega a correr si ya hay un admin activo.
-- Dentro de Docker: `docker compose run --rm api node dist/cli/create-admin.js --org …`
+- Dentro de Docker: `docker compose run --rm api node dist/cli/create-admin.js --confirm-host --org …`. Un host de servicio cuenta como no local (`docs/runbooks/admin-bloqueado.md` §4.5).
 
 ## Estructura
 
