@@ -5,10 +5,17 @@ import { Form } from './Form';
 
 afterEach(cleanup);
 
-function renderForm(props: { submitting?: boolean; onSubmit?: () => void } = {}) {
+function renderForm(
+  props: { submitting?: boolean; submitDisabled?: boolean; onSubmit?: () => void } = {},
+) {
   const onSubmit = props.onSubmit ?? vi.fn();
   const { container } = render(
-    <Form submitLabel="Entrar" onSubmit={onSubmit} submitting={props.submitting ?? false}>
+    <Form
+      submitLabel="Entrar"
+      onSubmit={onSubmit}
+      submitting={props.submitting ?? false}
+      submitDisabled={props.submitDisabled ?? false}
+    >
       <input aria-label="Usuario" />
     </Form>,
   );
@@ -50,5 +57,17 @@ describe('Form', () => {
     const { form } = renderForm();
 
     expect(form.noValidate).toBe(true);
+  });
+});
+
+describe('Form con el envío deshabilitado', () => {
+  it('no envía y no se anuncia como ocupado', () => {
+    const { button, onSubmit } = renderForm({ submitDisabled: true });
+
+    fireEvent.click(button);
+
+    expect(button.disabled).toBe(true);
+    expect(button.hasAttribute('aria-busy')).toBe(false);
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 });

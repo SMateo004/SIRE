@@ -13,10 +13,13 @@ function secondsLeft(until: number): number {
   return Math.max(0, Math.ceil((until - Date.now()) / 1000));
 }
 
+// Espacio sin corte: el número nunca queda en una línea y su unidad en la otra.
+const NBSP = ' ';
+
 function format(seconds: number): string {
-  if (seconds < 60) return `${seconds} s`;
+  if (seconds < 60) return `${seconds}${NBSP}s`;
   const rest = String(seconds % 60).padStart(2, '0');
-  return `${Math.floor(seconds / 60)}:${rest} min`;
+  return `${Math.floor(seconds / 60)}:${rest}${NBSP}min`;
 }
 
 export function Countdown({ until, onDone }: CountdownProps) {
