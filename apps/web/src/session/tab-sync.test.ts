@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fakeLocks } from '../testing/fake-locks';
 
 // Dos pestañas: cada import tras resetModules es una memoria de sesión aparte, y lo único que
 // comparten es lo que comparte un navegador: la cola del lock y el canal.
@@ -18,16 +19,6 @@ class FakeBroadcastChannel {
   close() {
     FakeBroadcastChannel.open.delete(this);
   }
-}
-
-function fakeLocks() {
-  let tail: Promise<unknown> = Promise.resolve();
-  const request = vi.fn((_name: string, work: () => Promise<unknown>) => {
-    const result = tail.then(work);
-    tail = result.catch(() => undefined);
-    return result;
-  });
-  return { request };
 }
 
 let locks: ReturnType<typeof fakeLocks>;
@@ -215,5 +206,25 @@ describe('salir entre pestañas', () => {
 
     expect(first.getAccessToken()).not.toBeNull();
     expect(second.getAccessToken()).not.toBeNull();
+  });
+});
+
+describe('sin Web Locks', () => {
+  it('dos pestañas con el token vencido no refrescan y vuelven a pedir entrar', async () => {
+    vi.stubGlobal('navigator', {});
+    const first = await openTab();
+    const second = await openTab();
+    first.setAccessToken(crypto.randomUUID(), 'full');
+    second.setAccessToken(crypto.randomUUID(), 'full');
+    const fetchMock = stubFetch(renewedResponse);
+
+    await expect(Promise.all([first.refreshSession(), second.refreshSession()])).resolves.toEqual([
+      false,
+      false,
+    ]);
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(first.getAccessToken()).toBeNull();
+    expect(second.getAccessToken()).toBeNull();
   });
 });

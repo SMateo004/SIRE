@@ -10,10 +10,13 @@ const message = z.discriminatedUnion('type', [
   z.object({ type: z.literal('signed-out') }),
 ]);
 
+/** Sin Web Locks no hay forma de evitar que dos pestañas presenten el mismo refresh. */
+export function canCoordinateRefresh(): boolean {
+  return typeof (navigator as { locks?: LockManager }).locks?.request === 'function';
+}
+
 /** Corre `work` con exclusión entre pestañas: presentar dos veces un refresh revoca la sesión. */
 export function withRefreshLock<T>(work: () => Promise<T>): Promise<T> {
-  // Sin Web Locks solo queda la protección dentro de la pestaña; W-20 define ese caso.
-  if (!('locks' in navigator)) return work();
   return navigator.locks.request(REFRESH_LOCK, work);
 }
 

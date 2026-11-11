@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { apiRequest } from '../api/client';
 import { ApiError } from '../api/errors';
 import { clearAccessToken, getAccessToken, setAccessToken } from './access-token';
-import { announceRenewal, withRefreshLock } from './tab-sync';
+import { announceRenewal, canCoordinateRefresh, withRefreshLock } from './tab-sync';
 
 const tokenResponse = z.object({ accessToken: z.string(), scope: z.enum(TOKEN_SCOPES) });
 
@@ -35,6 +35,11 @@ async function renew(staleToken: string | null): Promise<boolean> {
  * entera (ADR-005). `staleToken` es el token que se rechazó; si ya hay otro, no hace falta renovar.
  */
 export function refreshSession(staleToken: string | null = getAccessToken()): Promise<boolean> {
+  // Sin Web Locks no se refresca nunca: arriesgar la sesión entera es peor que volver a entrar.
+  if (!canCoordinateRefresh()) {
+    clearAccessToken();
+    return Promise.resolve(false);
+  }
   inFlight ??= withRefreshLock(() => renew(staleToken)).finally(() => {
     inFlight = null;
   });

@@ -1,8 +1,14 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearAccessToken, getAccessToken, getTokenScope, setAccessToken } from './access-token';
 import { refreshSession } from './refresh';
+import { installFakeLocks, removeFakeLocks } from '../testing/fake-locks';
+
+beforeEach(() => {
+  installFakeLocks();
+});
 
 afterEach(() => {
+  removeFakeLocks();
   clearAccessToken();
   vi.unstubAllGlobals();
 });
@@ -90,5 +96,18 @@ describe('refreshSession', () => {
     await expect(refreshSession()).resolves.toBe(true);
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('sin Web Locks', () => {
+  it('no refresca y borra la sesión', async () => {
+    removeFakeLocks();
+    setAccessToken(crypto.randomUUID(), 'full');
+    const fetchMock = stubFetch(() => new Response(tokenBody(crypto.randomUUID())));
+
+    await expect(refreshSession()).resolves.toBe(false);
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(getAccessToken()).toBeNull();
   });
 });

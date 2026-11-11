@@ -1,15 +1,21 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryHistory } from '@tanstack/react-router';
 import { StrictMode } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { clearAccessToken, getAccessToken } from '../session/access-token';
 import { authedRequest } from '../session/authed-request';
+import { installFakeLocks, removeFakeLocks } from '../testing/fake-locks';
 import { App } from './App';
 import { createAppRouter } from './router';
 
+beforeEach(() => {
+  installFakeLocks();
+});
+
 afterEach(() => {
+  removeFakeLocks();
   cleanup();
   clearAccessToken();
   vi.unstubAllGlobals();
@@ -82,14 +88,16 @@ describe('recuperación de la sesión al abrir', () => {
 
   it('mientras comprueba no muestra ninguna pantalla', async () => {
     let answer: (response: Response) => void = () => undefined;
-    stubFetch(() => new Promise<Response>((resolve) => (answer = resolve)));
+    const fetchMock = stubFetch(() => new Promise<Response>((resolve) => (answer = resolve)));
 
     renderApp('/');
 
     expect(screen.getByRole('status').textContent).toBe('Cargando…');
     expect(screen.queryByRole('heading')).toBeNull();
 
-    // Sin responder, el refresh en curso quedaría compartido con el test siguiente.
+    // Sin responder, el refresh en curso quedaría compartido con el test siguiente. La petición
+    // sale después de obtener el lock, así que primero hay que esperarla.
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     answer(unauthorized());
     await screen.findByRole('heading', { name: 'Entrar' });
   });
@@ -135,5 +143,18 @@ describe('pérdida de la sesión', () => {
 
     await screen.findByRole('heading', { name: 'Entrar' });
     expect(router.state.location.pathname).toBe('/entrar');
+  });
+});
+
+describe('sin Web Locks', () => {
+  it('al abrir no refresca y pide entrar', async () => {
+    removeFakeLocks();
+    const fetchMock = stubFetch(() => tokenResponse('full'));
+
+    const router = renderApp('/');
+
+    await screen.findByRole('heading', { name: 'Entrar' });
+    expect(router.state.location.pathname).toBe('/entrar');
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
