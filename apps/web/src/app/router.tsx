@@ -7,6 +7,7 @@ import {
 } from '@tanstack/react-router';
 import { Card } from '../design/Card';
 import { ChangePasswordScreen } from '../screens/change-password/ChangePasswordScreen';
+import { EnrollMfaScreen } from '../screens/enroll-mfa/EnrollMfaScreen';
 import { LoginScreen } from '../screens/login/LoginScreen';
 import { getTokenScope } from '../session/access-token';
 import { LOGIN_PATH, type ScreenPath, screenForScope } from '../session/scope-screen';
@@ -34,6 +35,7 @@ function Placeholder({ title }: { title: string }) {
 const SCREENS: Partial<Record<ScreenPath, () => React.JSX.Element>> = {
   [LOGIN_PATH]: LoginScreen,
   '/cambiar-contrasena': ChangePasswordScreen,
+  '/enrolar-2fa': EnrollMfaScreen,
 };
 
 function redirectToAllowedScreen(): void {
