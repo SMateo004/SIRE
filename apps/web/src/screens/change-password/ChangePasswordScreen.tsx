@@ -40,6 +40,13 @@ function describeError(error: unknown): string {
   return error.message;
 }
 
+// Solo los motivos de la política sobre la contraseña nueva vienen pensados para mostrarse, en
+// español. Los de otros campos son validación de forma (zod, en inglés) y nunca se muestran.
+function policyReasons(error: unknown): string[] | null {
+  if (!(error instanceof ApiError) || error.status !== 422) return null;
+  return error.issues.filter((issue) => issue.path === 'newPassword').map((issue) => issue.message);
+}
+
 function waitUntil(error: unknown): number | null {
   if (!(error instanceof ApiError) || error.status !== 429) return null;
   return error.retryAfterSeconds === undefined ? null : Date.now() + error.retryAfterSeconds * 1000;
@@ -88,7 +95,14 @@ export function ChangePasswordScreen() {
       announceRenewal(accessToken, scope);
     } catch (error) {
       setValues({ currentPassword: '', newPassword: '', confirmation: '' });
-      setNotice(describeError(error));
+      const reasons = policyReasons(error);
+      if (reasons !== null && reasons.length > 0) {
+        setFieldErrors({ newPassword: reasons.join(' ') });
+      } else {
+        setNotice(
+          reasons === null ? describeError(error) : 'Revisa los datos y vuelve a intentarlo.',
+        );
+      }
       setRetryAt(waitUntil(error));
     } finally {
       setSubmitting(false);

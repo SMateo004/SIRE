@@ -149,3 +149,43 @@ describe('cambio de contraseña', () => {
     await waitFor(() => expect(button.disabled).toBe(false), { timeout: 3000 });
   });
 });
+
+describe('contraseña nueva rechazada por la política', () => {
+  it('muestra cada motivo en el campo de la contraseña nueva', async () => {
+    const reasons = [
+      'Es una contraseña demasiado común.',
+      'No puede contener el nombre de usuario.',
+    ];
+    stubApi(() =>
+      apiError(422, 'VALIDATION_ERROR', {
+        issues: reasons.map((message) => ({ path: 'newPassword', message })),
+      }),
+    );
+    await openScreen();
+
+    fill(crypto.randomUUID(), newPassword());
+    submit();
+
+    const field = screen.getByLabelText('Contraseña nueva');
+    await waitFor(() => expect(field.getAttribute('aria-invalid')).toBe('true'));
+    const description = document.getElementById(field.getAttribute('aria-describedby') ?? '');
+    for (const reason of reasons) expect(description?.textContent).toContain(reason);
+    expect(screen.queryByText('Mensaje de la API')).toBeNull();
+    expect(getAccessToken()).not.toBeNull();
+  });
+
+  it('no muestra motivos de otros campos, que llegan en inglés', async () => {
+    stubApi(() =>
+      apiError(422, 'VALIDATION_ERROR', {
+        issues: [{ path: 'currentPassword', message: 'Invalid input: expected string' }],
+      }),
+    );
+    await openScreen();
+
+    fill(crypto.randomUUID(), newPassword());
+    submit();
+
+    expect(await screen.findByText('Revisa los datos y vuelve a intentarlo.')).toBeTruthy();
+    expect(screen.queryByText(/Invalid input/)).toBeNull();
+  });
+});
