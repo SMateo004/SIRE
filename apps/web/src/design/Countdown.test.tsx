@@ -28,16 +28,16 @@ describe('Countdown', () => {
   it('baja hasta cero y avisa una sola vez', () => {
     const onDone = vi.fn();
     render(<Countdown until={NOW + 3000} onDone={onDone} />);
-    expect(shown()).toBe('3 s');
+    expect(shown()).toBe('3 s');
 
     advance(1000);
-    expect(shown()).toBe('2 s');
+    expect(shown()).toBe('2 s');
     advance(1000);
-    expect(shown()).toBe('1 s');
+    expect(shown()).toBe('1 s');
     expect(onDone).not.toHaveBeenCalled();
 
     advance(1000);
-    expect(shown()).toBe('0 s');
+    expect(shown()).toBe('0 s');
     expect(onDone).toHaveBeenCalledTimes(1);
 
     advance(5000);
@@ -48,7 +48,7 @@ describe('Countdown', () => {
     const onDone = vi.fn();
     render(<Countdown until={NOW + 500} onDone={onDone} />);
 
-    expect(shown()).toBe('1 s');
+    expect(shown()).toBe('1 s');
     expect(onDone).not.toHaveBeenCalled();
   });
 
@@ -60,7 +60,7 @@ describe('Countdown', () => {
     });
     advance(250);
 
-    expect(shown()).toBe('1 s');
+    expect(shown()).toBe('1 s');
   });
 
   it('una hora límite nueva reinicia la cuenta', () => {
@@ -71,7 +71,7 @@ describe('Countdown', () => {
 
     rerender(<Countdown until={NOW + 3000} onDone={onDone} />);
 
-    expect(shown()).toBe('2 s');
+    expect(shown()).toBe('2 s');
     advance(2000);
     expect(onDone).toHaveBeenCalledTimes(2);
   });
@@ -101,10 +101,16 @@ describe('Countdown', () => {
     expect(second).not.toHaveBeenCalled();
   });
 
+  it('no se corta entre el número y su unidad al saltar de línea', () => {
+    render(<Countdown until={NOW + 90_000} onDone={vi.fn()} />);
+
+    expect(shown()).not.toMatch(/ /);
+  });
+
   it('muestra minutos desde los 60 segundos', () => {
     render(<Countdown until={NOW + 90_000} onDone={vi.fn()} />);
 
-    expect(shown()).toBe('1:30 min');
+    expect(shown()).toBe('1:30 min');
   });
 
   it('al desmontarse detiene el timer y no avisa', () => {
