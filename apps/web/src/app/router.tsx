@@ -6,6 +6,7 @@ import {
   type RouterHistory,
 } from '@tanstack/react-router';
 import { Card } from '../design/Card';
+import { LoginScreen } from '../screens/login/LoginScreen';
 import { getTokenScope } from '../session/access-token';
 import { LOGIN_PATH, type ScreenPath, screenForScope } from '../session/scope-screen';
 
@@ -17,7 +18,7 @@ export const SCREEN_TITLES: Record<ScreenPath, string> = {
   '/verificar-2fa': 'Verificación en dos pasos',
 };
 
-// Las pantallas reales llegan desde W-21.
+// Pantallas que todavía no existen.
 function Placeholder({ title }: { title: string }) {
   return (
     <main>
@@ -28,6 +29,10 @@ function Placeholder({ title }: { title: string }) {
     </main>
   );
 }
+
+const SCREENS: Partial<Record<ScreenPath, () => React.JSX.Element>> = {
+  [LOGIN_PATH]: LoginScreen,
+};
 
 function redirectToAllowedScreen(): void {
   redirect({ to: screenForScope(getTokenScope()), replace: true, throw: true });
@@ -44,7 +49,7 @@ export function createAppRouter(history?: RouterHistory) {
       beforeLoad: () => {
         if (screenForScope(getTokenScope()) !== path) redirectToAllowedScreen();
       },
-      component: () => <Placeholder title={SCREEN_TITLES[path]} />,
+      component: SCREENS[path] ?? (() => <Placeholder title={SCREEN_TITLES[path]} />),
     }),
   );
   const unknownPath = createRoute({
