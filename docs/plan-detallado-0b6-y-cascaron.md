@@ -133,21 +133,21 @@ Sin código. Detalla `docs/plan-0b6-y-staging.md` §1 y `docs/plan-cascaron-web.
 | W-32 | axe y recorrido por teclado | Sin fallos AA. El foco del diálogo se prueba en un navegador real, en CI: con el diálogo abierto ningún control de la página lo recibe, aunque salga al navegador (ADR-030), y vuelve al cerrar. W-25 usa el diálogo, así que no hace falta una prueba aparte | W-30 | 0,25 |
 | W-33 | Test de que no hay tokens en almacenamiento persistente | Falla si aparece uno | W-30 | 0,25 |
 | W-34 | Bloquear el desplazamiento de la página de fondo con el diálogo abierto | Con el diálogo abierto, ni la rueda ni Av Pág mueven la página, comprobado en un navegador real en CI | W-09, W-29 | 0,25 |
-| W-35 | Decidir qué hace Atrás después de las redirecciones de entrada | Lo que se decida queda anotado y comprobado en un navegador real en CI. En ningún caso Atrás vuelve a mostrar la clave ni los códigos | W-14, W-29 | 0,25 |
-| W-36 | Prueba con lector de pantalla del login y el enrolamiento, antes del staging | **Dueño: quien revisa** [SUPUESTO: lo confirma quien revisa]. **Puerta:** se hace antes de exponer el staging de nivel 1, con NVDA en Windows y el navegador del mostrador. En el login, el lector lee cada campo con su etiqueta, anuncia el error del 401 y anuncia la cuenta regresiva del 429 sin repetirla cada segundo. En el enrolamiento, lee el título del QR, el botón "No puedo escanear el código", el diálogo con su título y la clave, la lista de códigos con su cantidad y "Ya los guardé". Lo que lee cada paso queda anotado en el PR. Cada fallo se corrige, o queda como defecto con su tarea y fecha antes del staging | W-22, W-26 | 0,5 |
-| W-37 | Test: con la API en nivel `info`, el enrolamiento no deja secretos en los registros | Un test de la API corre el enrolamiento y su confirmación con el logger en `info` y guarda la salida. Falla si aparece la clave en base32 (con espacios o sin ellos), la URI `otpauth://` o cualquiera de los códigos de recuperación. Se comprueba que falla si se registra el cuerpo de la respuesta | API de enrolamiento (0B.5) | 0,25 |
+| W-35 | Atrás después de iniciar sesión se queda en Inicio | Decidido por quien revisa (2026-11-11): tras iniciar sesión, Atrás no vuelve a `/entrar` ni sale de la app; se queda en Inicio. Comprobado en un navegador real en CI. En ningún caso Atrás vuelve a mostrar la clave ni los códigos | W-14, W-29 | 0,25 |
+| W-36 | Prueba con lector de pantalla del login y el enrolamiento | **Fuera de los bloques del cascarón: es requisito explícito de la puerta del staging de nivel 1** (`docs/plan-0b6-y-staging.md`). **Quien hace la prueba: pendiente de asignar.** Se hace con NVDA en Windows y el navegador del mostrador [SUPUESTO]. En el login, el lector lee cada campo con su etiqueta, anuncia el error del 401 y anuncia la cuenta regresiva del 429 sin repetirla cada segundo. En el enrolamiento, lee el título del QR, el botón "No puedo escanear el código", el diálogo con su título y la clave, la lista de códigos con su cantidad y "Ya los guardé". Lo que lee cada paso queda anotado. Cada fallo se corrige, o queda como defecto con su tarea, antes de exponer el staging | W-22, W-26 | 0,5 |
+| W-37 | Completar el test de registros del enrolamiento | El test 16 de `apps/api/src/modules/auth/mfa.int.test.ts` ya captura los registros en nivel `debug`, que incluye `info`, durante el enrolamiento, la confirmación y las dos entradas. Ya falla si aparece la clave en hex, base64 o base32, o un código de recuperación. W-37 le agrega la URI `otpauth://` y la clave en grupos de 4, y comprueba con una mutación que falla si se registra el cuerpo de la respuesta del enrolamiento | API de enrolamiento (0B.5) | 0,25 |
 
-**Suma de topes: 12,25 dp.** Son 11 dp originales más W-34 a W-37, y quedan 1,25 dp por encima del extremo alto de la estimación vigente de 7 – 11 dp. Esa estimación no se cambió. Las estimaciones no están medidas.
+**Suma de topes: 11,75 dp.** Son 11 dp originales más W-34, W-35 y W-37, y quedan 0,75 dp por encima del extremo alto de la estimación vigente de 7 – 11 dp. Esa estimación no se cambió. Las estimaciones no están medidas.
 
 **Defecto pendiente (W-34):** el diálogo de W-09 usa `<dialog>` con `showModal()`, que no bloquea el desplazamiento de fondo. Comprobado en Chromium 152 sobre una página de 4.000 px con un `<dialog>` modal: la rueda sobre el fondo la movió 500 px y Av Pág 672 px. No afecta al foco, y solo se nota en páginas más altas que la ventana. Va en el bloque 11 porque ahí ya existe Playwright para comprobarlo en CI.
 
-**Defecto pendiente (W-35):** en la prueba real del bloque 8 (PR #44), Atrás sacó de la app. Las redirecciones de la guardia entre `/entrar`, `/cambiar-contrasena`, `/enrolar-2fa` e Inicio reemplazan la entrada del historial en vez de añadir una. Después de enrolar, Atrás llevó a la página anterior a la app. No expuso la clave ni los códigos: al volver a `/enrolar-2fa` por la URL, dentro de la app y recargando, no se ven. Falta decidir qué debe hacer Atrás, y la decisión es de quien revisa. Va en el bloque 11, con Playwright.
+**Defecto pendiente (W-35):** en la prueba real del bloque 8 (PR #44), Atrás sacó de la app. Las redirecciones de la guardia entre `/entrar`, `/cambiar-contrasena`, `/enrolar-2fa` e Inicio reemplazan la entrada del historial en vez de añadir una. Después de enrolar, Atrás llevó a la página anterior a la app. No expuso la clave ni los códigos: al volver a `/enrolar-2fa` por la URL, dentro de la app y recargando, no se ven. Decisión de quien revisa (2026-11-11): tras iniciar sesión, Atrás no vuelve a `/entrar` ni sale de la app; se queda en Inicio. Va en el bloque 11, con Playwright.
 
 **Sin probar con lector de pantalla:** hasta el bloque 8, ninguna prueba usó un lector de pantalla real. Están sin comprobar el título del QR, el diálogo de la clave, la lista de códigos, los avisos de error y la cuenta regresiva. Los tests comprueban atributos, y axe (W-32) tampoco reemplaza esa prueba. Ninguna tarea la cubre todavía.
 
 ### Bloques y puertas de verificación
 
-Cada bloque es un PR en borrador. Un bloque empieza cuando el anterior está fusionado en `main`. La división respeta las dependencias de las tablas anteriores. Las tareas agregadas después de definirla son W-34 a W-37.
+Cada bloque es un PR en borrador. Un bloque empieza cuando el anterior está fusionado en `main`. La división respeta las dependencias de las tablas anteriores. Las tareas agregadas después de definirla son W-34, W-35 y W-37. W-36 está en la tabla, pero es requisito del staging de nivel 1 y no entra en ningún bloque.
 
 **Línea revisable:** cada línea añadida o quitada, con tests incluidos, sin contar `pnpm-lock.yaml` ni imágenes.
 
@@ -184,7 +184,7 @@ Cada bloque es un PR en borrador. Un bloque empieza cuando el anterior está fus
 | **8. Enrolamiento del 2FA** | W-25 a W-26 | ~370 → 439 medidas (PR #44) | Una app autenticadora lee el QR y su código confirma el enrolamiento; la clave no aparece en almacenamiento, logs ni URL; dibujar el QR no hace peticiones de red; al volver, los códigos no se pueden ver; el foco del diálogo se prueba en un navegador real: con el diálogo abierto ningún control de la página lo recibe, y al cerrar vuelve al botón que lo abrió. Con `<dialog>` nativo, el foco sale al navegador (ADR-030) | QR, clave y códigos, **tapados en la captura** aunque sean ficticios |
 | **9. Verificación e inicio** | W-27 a W-28 | ~340 → ~544 | Entra con TOTP y con código de recuperación; errores visibles; salir revoca la sesión y el refresh anterior da 401 | Verificación con error; inicio vacío con `me` |
 | **10. E2E: camino completo** | W-29 a W-30 | ~300 → ~480 | Corre en CI contra la API real: login, cambio de contraseña, enrolamiento y entrada | Informe de la corrida de CI |
-| **11. E2E y accesibilidad** (partición propuesta abajo, sin aplicar) | W-31 a W-37 | ~310 → ~624 (496 de W-31 a W-33, ~32 de W-34, ~32 de W-35, ~0 de W-36 y ~64 de W-37) | En CI: 2FA incorrecto, 429, códigos y salir entre pestañas; axe sin fallos AA; recorrido por teclado; el foco del diálogo en un navegador real: ningún control de la página lo recibe y vuelve al cerrar; la página de fondo no se desplaza con el diálogo abierto; Atrás hace lo decidido en W-35; el test de almacenamiento falla si se guarda un token; la prueba con lector de pantalla queda anotada (W-36); el test de registros falla si aparece la clave, la URI o un código (W-37) | Informe de axe y de la corrida de CI. **Cierra el cascarón** |
+| **11. E2E y accesibilidad** (en vigilancia) | W-31 a W-35 y W-37 | ~310 → ~576 (496 de W-31 a W-33, ~32 de W-34, ~32 de W-35 y ~16 de W-37) | En CI: 2FA incorrecto, 429, códigos y salir entre pestañas; axe sin fallos AA; recorrido por teclado; el foco del diálogo en un navegador real: ningún control de la página lo recibe y vuelve al cerrar; la página de fondo no se desplaza con el diálogo abierto; tras iniciar sesión, Atrás se queda en Inicio; el test de almacenamiento falla si se guarda un token; el test de registros falla si aparece la clave, la URI o un código (W-37) | Informe de axe y de la corrida de CI. **Cierra el cascarón** |
 
 Los bloques 1 a 3 están medidos. Las líneas de los bloques 4 a 11 son [estimación, sin medir]. El bloque 6 conviene revisarlo solo porque un error ahí cierra la sesión del usuario (ADR-005).
 
@@ -208,25 +208,18 @@ W-34 se estimó en ~20 líneas, que con el factor vigente son ~32. W-35 se estim
 
 #### Bloque 11 recalculado (2026-11-11)
 
-Con factor 1,6. W-36 es una prueba manual, así que solo deja texto en el PR: ~0 líneas. Si encuentra fallos, cada corrección es una tarea propia. W-37 es un test de la API, de ~40 líneas, ~64 con el factor. Todo es [estimación, sin medir].
+Con factor 1,6. Primero se estimó W-37 como un test nuevo, de ~40 líneas (~64), y el bloque llegaba a ~624, así que se propuso partirlo en 11a/11b. Después se comprobó que el test 16 de `mfa.int.test.ts` ya captura los registros. W-37 queda en ~10 líneas (~16), y W-36 pasó a la puerta del staging de nivel 1. Todo es [estimación, sin medir].
 
-| Tareas | Antes (×1,6) | Después (×1,6) |
-|---|---|---|
-| W-31 a W-33 | ~496 | ~496 |
-| W-34 | ~32 | ~32 |
-| W-35 | ~32 | ~32 |
-| W-36 | — | ~0 |
-| W-37 | — | ~64 |
-| **Bloque 11** | **~560** | **~624, pasa de 600** |
-
-**Partición propuesta, sin aplicar hasta que la apruebe quien revisa.** Las ~496 líneas de W-31 a W-33 se reparten según el tope en dp, igual que en las particiones anteriores: ~248 de W-31, ~124 de W-32 y ~124 de W-33.
-
-| Bloque | Tareas | Líneas | Puerta |
+| Tareas | Antes de W-36 y W-37 | Con W-37 nueva | Con W-37 reducida y sin W-36 (vigente) |
 |---|---|---|---|
-| **11a. E2E de errores y navegación** | W-31, W-33, W-34, W-35 | ~436 | En CI: 2FA incorrecto, 429, códigos y salir entre pestañas; el test de almacenamiento falla si se guarda un token; la página de fondo no se desplaza con el diálogo abierto; Atrás hace lo decidido en W-35 |
-| **11b. Accesibilidad y registros** | W-32, W-36, W-37 | ~188 | axe sin fallos AA; recorrido por teclado; el foco del diálogo en un navegador real; prueba con lector de pantalla anotada; el test de registros en `info`. **Cierra el cascarón** |
+| W-31 a W-33 | ~496 | ~496 | ~496 |
+| W-34 | ~32 | ~32 | ~32 |
+| W-35 | ~32 | ~32 | ~32 |
+| W-36 | — | ~0 | fuera del bloque |
+| W-37 | — | ~64 | ~16 |
+| **Bloque 11** | **~560** | **~624** | **~576** |
 
-Las dependencias se respetan: 11a solo necesita W-29 y W-30 (bloque 10), y 11b no depende de 11a. W-36 tiene que estar hecha antes del staging de nivel 1. Si el staging llega antes que el bloque 11b, W-36 se adelanta.
+**Sin partición:** con ~576 no pasa de 600, así que la partición 11a/11b ya no hace falta. Queda **en vigilancia**, a ~24 líneas del tope. Si al medirlo pasa de 600, se parte antes de sacarlo del borrador: W-31, W-33, W-34 y W-35 en 11a, y W-32 y W-37 en 11b.
 
 **Partición aplicada (4a/4b, 6a/6b, 7a/7b):** aprobada por quien revisa y pasada a la tabla de bloques al fusionarse el PR #30. Las líneas de cada parte reparten el total del bloque (×1,6) según el tope en dp de sus tareas, así que son una estimación sobre otra.
 

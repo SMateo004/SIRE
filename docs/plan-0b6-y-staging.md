@@ -124,12 +124,15 @@ Con la condición en dos niveles:
 | 0B.6 recortado, con `create-user` (también para el segundo ADMIN), los dos roles y los meta-tests de `@Self()` | 5 – 6,5 |
 | Respaldo verificado de las llaves del 2FA | 0,5 – 0,75 |
 | TLS en el staging privado (opción A) | 0,5 – 0,75 |
-| **Nivel 1, staging privado (VPN o lista de IP, solo datos de prueba)** | **6 – 8** |
+| Prueba con lector de pantalla del login y el enrolamiento (W-36 del plan detallado). Quien hace la prueba: pendiente de asignar | 0,5 |
+| **Nivel 1, staging privado (VPN o lista de IP, solo datos de prueba)** | **6,5 – 8,5** |
 | HSTS, cabeceras, CORS, imagen multietapa, límite de R-03 | 1,25 – 1,5 |
 | Respaldos de la base con restauración probada (0B.10 sin la purga) y rol de solo lectura | 1,25 – 2,25 |
 | Purga de `login_attempt` y `mfa_attempt` a 90 días, con test | 0,25 – 0,5 |
 | ZAP baseline | 0,5 – 0,75, más las correcciones |
 | Prueba de penetración externa | La hace un tercero; el trabajo interno es preparar el entorno y corregir lo que encuentre, sin estimar hasta ver el alcance |
 | **Nivel 2, exposición pública o datos reales, además del nivel 1** | **3,25 – 5**, más las correcciones y la prueba externa |
+
+**Requisito explícito del nivel 1 (2026-11-11):** antes de exponer el staging privado, el login y el enrolamiento del 2FA se prueban con un lector de pantalla real (W-36 de `docs/plan-detallado-0b6-y-cascaron.md`). Lo que lee el lector en cada paso queda anotado. Cada fallo se corrige o queda como defecto con su tarea. **Quien hace la prueba: pendiente de asignar.**
 
 Además, ningún entorno se puede exponer hasta que se fusionen el #15 y la rama `fase-0/0b-4`, que dependen de tu decisión. Este plan no toca ninguno de los dos.
