@@ -41,6 +41,11 @@ function unauthorized() {
   );
 }
 
+function urlOf(input: RequestInfo | URL): string {
+  if (typeof input === 'string') return input;
+  return input instanceof URL ? input.href : input.url;
+}
+
 function stubFetch(respond: () => Promise<Response> | Response) {
   const fetchMock = vi.fn<typeof fetch>().mockImplementation(() => Promise.resolve(respond()));
   vi.stubGlobal('fetch', fetchMock);
@@ -74,7 +79,9 @@ describe('recuperación de la sesión al abrir', () => {
     renderApp('/');
 
     await screen.findByRole('heading', { name: 'Inicio' });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    // Inicio pide además /auth/me (W-28): solo se cuentan los refresh.
+    const refreshes = fetchMock.mock.calls.filter(([url]) => urlOf(url).endsWith('/auth/refresh'));
+    expect(refreshes).toHaveLength(1);
   });
 
   it('sin sesión recuperable va al login', async () => {
