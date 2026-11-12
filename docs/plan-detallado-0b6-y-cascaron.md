@@ -188,14 +188,14 @@ Cada bloque es un PR en borrador. Un bloque empieza cuando el anterior está fus
 | **8. Enrolamiento del 2FA** | W-25 a W-26 | ~370 → 439 medidas (PR #44) | Una app autenticadora lee el QR y su código confirma el enrolamiento; la clave no aparece en almacenamiento, logs ni URL; dibujar el QR no hace peticiones de red; al volver, los códigos no se pueden ver; el foco del diálogo se prueba en un navegador real: con el diálogo abierto ningún control de la página lo recibe, y al cerrar vuelve al botón que lo abrió. Con `<dialog>` nativo, el foco sale al navegador (ADR-030) | QR, clave y códigos, **tapados en la captura** aunque sean ficticios |
 | **9. Verificación e inicio** | W-27 a W-28 | ~340 → ~544 | Entra con TOTP y con código de recuperación; errores visibles; salir revoca la sesión y el refresh anterior da 401 | Verificación con error; inicio vacío con `me` |
 | **10. E2E: camino completo** | W-29 a W-30 | ~300 → 245 medidas (PR #46) | Corre en CI contra la API real: login, cambio de contraseña, enrolamiento y entrada | Informe de la corrida de CI |
-| **10b. Eco de avisos entre pestañas** | W-38 | ~40 → ~64 | Un test unitario que hoy falla: la pestaña que avisa no adopta su propio aviso y sí el de otra. En CI, el E2E de W-30 falla al quitar cualquiera de los dos `setAccessToken` | Sin pantalla nueva: resultado de las dos mutaciones |
-| **11. E2E y accesibilidad** (en vigilancia) | W-31 a W-35, W-37 y W-39 | ~375 → ~600 (496 de W-31 a W-33, ~32 de W-34, ~32 de W-35, ~16 de W-37 y ~24 de W-39) | En CI: 2FA incorrecto, 429, códigos y salir entre pestañas; axe sin fallos AA; recorrido por teclado; el foco del diálogo en un navegador real: ningún control de la página lo recibe y vuelve al cerrar; la página de fondo no se desplaza con el diálogo abierto; tras iniciar sesión, Atrás se queda en Inicio; el test de almacenamiento falla si se guarda un token; el test de registros falla si aparece la clave, la URI o un código (W-37); con un E2E que falla, el informe y la traza quedan como artefacto de CI (W-39) | Informe de axe y de la corrida de CI. **Cierra el cascarón** |
+| **10b. Eco de avisos entre pestañas** | W-38 | ~40 → ~56 (techo ~64) | Un test unitario que hoy falla: la pestaña que avisa no adopta su propio aviso y sí el de otra. En CI, el E2E de W-30 falla al quitar cualquiera de los dos `setAccessToken` | Sin pantalla nueva: resultado de las dos mutaciones |
+| **11. E2E y accesibilidad** (en vigilancia) | W-31 a W-35, W-37 y W-39 | ~375 → ~525 (techo ~600: 496 de W-31 a W-33, ~32 de W-34, ~32 de W-35, ~16 de W-37 y ~24 de W-39) | En CI: 2FA incorrecto, 429, códigos y salir entre pestañas; axe sin fallos AA; recorrido por teclado; el foco del diálogo en un navegador real: ningún control de la página lo recibe y vuelve al cerrar; la página de fondo no se desplaza con el diálogo abierto; tras iniciar sesión, Atrás se queda en Inicio; el test de almacenamiento falla si se guarda un token; el test de registros falla si aparece la clave, la URI o un código (W-37); con un E2E que falla, el informe y la traza quedan como artefacto de CI (W-39) | Informe de axe y de la corrida de CI. **Cierra el cascarón** |
 
 Están medidos los bloques 1 a 10. La tabla anota la medida de 1, 2, 3, 8 y 10, y la de los demás está en su PR y en "Factor recalculado con los bloques medidos". Las líneas de 10b y 11 son [estimación, sin medir]. El bloque 6 conviene revisarlo solo porque un error ahí cierra la sesión del usuario (ADR-005).
 
 #### Recálculo de estimaciones (2026-11-09)
 
-Los bloques 2 y 3 midieron 1,60 y 1,59 veces lo estimado. Primero se aplicó 1,5, y el factor vigente, fijado por quien revisa, es 1,6. La columna "Antes" es la estimación original.
+Los bloques 2 y 3 midieron 1,60 y 1,59 veces lo estimado. Primero se aplicó 1,5, y después quien revisa fijó 1,6. La columna "Antes" es la estimación original. **Desde el 2026-11-11 el factor central es 1,4 y 1,6 queda como techo** (ver "Factor recalculado con los bloques medidos"). Esta tabla es registro y no se recalculó.
 
 | Bloque | Antes | ×1,5 | ×1,6 (vigente) | ¿Pasa de 600 con 1,6? |
 |---|---|---|---|---|
@@ -228,10 +228,13 @@ Con factor 1,6. Primero se estimó W-37 como un test nuevo, de ~40 líneas (~64)
 
 **Con W-39 (2026-11-11):** quien revisa pidió subir el informe y las trazas de Playwright en el 11a. W-39 se estima en ~15 líneas, ~24 con el factor 1,6, y el bloque 11 llega a **~600: justo en el tope y sin margen**. La regla parte el bloque solo si pasa de 600, así que todavía no obliga a partir. La partición prevista queda así, repartiendo W-31 a W-33 (~496) según su tope en dp:
 
-| Parte | Tareas | Líneas con 1,6 |
-|---|---|---|
-| 11a | W-31 (~248), W-33 (~124), W-34 (~32), W-35 (~32) y W-39 (~24) | ~460 |
-| 11b | W-32 (~124) y W-37 (~16) | ~140 |
+| Parte | Tareas | Líneas con 1,6 (techo) | Líneas con 1,4 (central) |
+|---|---|---|---|
+| 11a | W-31, W-33, W-34, W-35 y W-39 | ~460 (248 + 124 + 32 + 32 + 24) | ~403 (217 + 109 + 28 + 28 + 21) |
+| 11b | W-32 y W-37 | ~140 (124 + 16) | ~123 (109 + 14) |
+| Bloque 11 entero | | ~600 | ~525 |
+
+Con el factor central (ver "Factor recalculado con los bloques medidos"), el bloque 11 entero queda en ~525, ~75 líneas bajo el tope.
 
 **Pendiente de quien revisa:** decidir si el bloque 11 se parte desde el principio o se sigue midiendo como un solo bloque.
 
@@ -260,12 +263,17 @@ Bloques que pidió quien revisa: 2, 3, 4a, 6b, 7b, 8 y 10. "Antes" es la estimac
 - **Dispersión alta:** van de 0,82 a 1,60. Los bloques 2 y 3, los primeros componentes, son los más altos. Los cuatro últimos de la lista promedian 1,13.
 - **Con los otros cinco bloques medidos** (4b: 260, 5: 496, 6a: 254, 7a: 407, 9: 578), que no entraron en la lista pedida, el factor agregado de los doce es 1,39 (4.733 / 3.410).
 
-**El factor vigente sigue siendo 1,6.** Este recálculo no cambia ninguna estimación del plan, y lo decide quien revisa. Así quedarían los bloques que faltan:
+**Decisión de quien revisa (2026-11-11): factor central 1,4 y techo 1,6.** La tabla de arriba es la justificación: 1,4 queda entre el agregado de los siete bloques pedidos (1,33) y el de los doce medidos (1,39), redondeado hacia arriba. 1,6 es lo que midieron los bloques 2, 3 y 4a, los más altos. Ningún bloque medido pasó de 1,60.
 
-| Bloque | Antes | ×1,6 (vigente) | ×1,39 (doce bloques) | ×1,33 (siete bloques) |
+- **Central (×1,4):** la estimación esperada de cada bloque.
+- **Techo (×1,6):** el tope de la estimación. [SUPUESTO, a confirmar por quien revisa] Si con el techo un bloque pasa de 600, queda en vigilancia. La regla de partir no cambia: se parte si la medida real pasa de 600.
+
+Las estimaciones anteriores de esta sección, de las tablas de recálculo y de la partición de 4, 6 y 7 se hicieron con 1,6 y quedan como registro, sin recalcular. Lo que falta queda así:
+
+| Bloque | Antes | Central (×1,4) | Techo (×1,6) | ¿Pasa de 600 con el techo? |
 |---|---|---|---|---|
-| 10b. Eco de avisos (W-38) | ~40 | ~64 | ~56 | ~53 |
-| 11. E2E y accesibilidad, con W-39 | ~375 | ~600 | ~521 | ~499 |
+| 10b. Eco de avisos (W-38) | ~40 | ~56 | ~64 | No |
+| 11. E2E y accesibilidad, con W-39 | ~375 | ~525 | ~600 | No, está justo en el tope: en vigilancia |
 
 **Dependencias previstas, a justificar en su bloque:** `jsdom` y Testing Library en W-07 (primer test de componente), primitivas Radix a evaluar en W-09 (ADR-002), Playwright en W-29 y axe en W-32 (ADR-002).
 
