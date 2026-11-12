@@ -109,6 +109,7 @@ Sin código. Detalla `docs/plan-0b6-y-staging.md` §1 y `docs/plan-cascaron-web.
 | W-18 | Web Locks, con comprobación dentro del lock de si otra pestaña ya renovó | Un solo refresh a la vez | W-16 | 0,5 |
 | W-19 | BroadcastChannel para token y cierre de sesión | Salir en una pestaña cierra la otra | W-18 | 0,25 |
 | W-20 | Sin Web Locks: no refresca en paralelo y pide volver a entrar; test de dos pestañas | Dos pestañas con el token vencido hacen un solo refresh | W-19 | 0,25 |
+| W-38 | Corregir `broadcast()` en `tab-sync.ts`: un solo canal reutilizado, y distinguir el eco propio del aviso de otra pestaña | La pestaña que avisa no adopta su propio aviso y sí adopta el de otra. Un test unitario que falla con el código de hoy. Con la corrección, el E2E de W-30 protege los dos `setAccessToken`: quitar el del enrolamiento o el del cambio de contraseña lo hace fallar, comprobado con esas dos mutaciones. Va antes del bloque 11 | W-19, W-30 | 0,25 |
 
 ### Pantallas
 
@@ -136,18 +137,21 @@ Sin código. Detalla `docs/plan-0b6-y-staging.md` §1 y `docs/plan-cascaron-web.
 | W-35 | Atrás después de iniciar sesión se queda en Inicio | Decidido por quien revisa (2026-11-11): tras iniciar sesión, Atrás no vuelve a `/entrar` ni sale de la app; se queda en Inicio. Comprobado en un navegador real en CI. En ningún caso Atrás vuelve a mostrar la clave ni los códigos | W-14, W-29 | 0,25 |
 | W-36 | Prueba con lector de pantalla del login y el enrolamiento | **Fuera de los bloques del cascarón: es requisito explícito de la puerta del staging de nivel 1** (`docs/plan-0b6-y-staging.md`). **Quien hace la prueba: pendiente de asignar.** Se hace con NVDA en Windows y el navegador del mostrador [SUPUESTO]. En el login, el lector lee cada campo con su etiqueta, anuncia el error del 401 y anuncia la cuenta regresiva del 429 sin repetirla cada segundo. En el enrolamiento, lee el título del QR, el botón "No puedo escanear el código", el diálogo con su título y la clave, la lista de códigos con su cantidad y "Ya los guardé". Lo que lee cada paso queda anotado. Cada fallo se corrige, o queda como defecto con su tarea, antes de exponer el staging | W-22, W-26 | 0,5 |
 | W-37 | Completar el test de registros del enrolamiento | El test 16 de `apps/api/src/modules/auth/mfa.int.test.ts` ya captura los registros en nivel `debug`, que incluye `info`, durante el enrolamiento, la confirmación y las dos entradas. Ya falla si aparece la clave en hex, base64 o base32, o un código de recuperación. W-37 le agrega la URI `otpauth://` y la clave en grupos de 4, y comprueba con una mutación que falla si se registra el cuerpo de la respuesta del enrolamiento | API de enrolamiento (0B.5) | 0,25 |
+| W-39 | Subir el informe y las trazas de Playwright como artefacto de CI | Con un E2E que falla, la corrida de CI deja descargables el informe HTML y la traza del test fallido. La acción de subida va fijada por SHA, como las demás. Las trazas se guardan solo al fallar y con retención corta, porque contienen lo que se escribió en los campos: la temporal, la clave y los códigos, ficticios y de una base desechable | W-29 | 0,25 |
 
-**Suma de topes: 11,75 dp.** Son 11 dp originales más W-34, W-35 y W-37, y quedan 0,75 dp por encima del extremo alto de la estimación vigente de 7 – 11 dp. Esa estimación no se cambió. Las estimaciones no están medidas.
+**Suma de topes: 12,25 dp.** Son 11 dp originales más W-34, W-35, W-37, W-38 y W-39, y quedan 1,25 dp por encima del extremo alto de la estimación vigente de 7 – 11 dp. Esa estimación no se cambió. Las estimaciones no están medidas.
 
 **Defecto pendiente (W-34):** el diálogo de W-09 usa `<dialog>` con `showModal()`, que no bloquea el desplazamiento de fondo. Comprobado en Chromium 152 sobre una página de 4.000 px con un `<dialog>` modal: la rueda sobre el fondo la movió 500 px y Av Pág 672 px. No afecta al foco, y solo se nota en páginas más altas que la ventana. Va en el bloque 11 porque ahí ya existe Playwright para comprobarlo en CI.
 
 **Defecto pendiente (W-35):** en la prueba real del bloque 8 (PR #44), Atrás sacó de la app. Las redirecciones de la guardia entre `/entrar`, `/cambiar-contrasena`, `/enrolar-2fa` e Inicio reemplazan la entrada del historial en vez de añadir una. Después de enrolar, Atrás llevó a la página anterior a la app. No expuso la clave ni los códigos: al volver a `/enrolar-2fa` por la URL, dentro de la app y recargando, no se ven. Decisión de quien revisa (2026-11-11): tras iniciar sesión, Atrás no vuelve a `/entrar` ni sale de la app; se queda en Inicio. Va en el bloque 11, con Playwright.
 
+**Defecto pendiente (W-38):** en el bloque 10 (PR #46), dos mutaciones no hicieron fallar el E2E de W-30: quitar `setAccessToken` en el enrolamiento y en el cambio de contraseña. `broadcast()` abre un `BroadcastChannel` nuevo para cada aviso, y la pestaña escucha con otra instancia. Un `BroadcastChannel` recibe los mensajes de cualquier otra instancia del mismo origen, también de la misma pestaña (comprobado en Node). Por eso la pestaña adopta su propio aviso de renovación, y ese eco reemplaza al `setAccessToken` quitado. Hoy no tiene efecto visible, porque el token es el mismo. Riesgo: si la pestaña obtiene un token más nuevo antes de procesar su eco, el eco lo pisa con el viejo. Va antes del bloque 11, en el bloque 10b.
+
 **Sin probar con lector de pantalla:** hasta el bloque 8, ninguna prueba usó un lector de pantalla real. Están sin comprobar el título del QR, el diálogo de la clave, la lista de códigos, los avisos de error y la cuenta regresiva. Los tests comprueban atributos, y axe (W-32) tampoco reemplaza esa prueba. Ninguna tarea la cubre todavía.
 
 ### Bloques y puertas de verificación
 
-Cada bloque es un PR en borrador. Un bloque empieza cuando el anterior está fusionado en `main`. La división respeta las dependencias de las tablas anteriores. Las tareas agregadas después de definirla son W-34, W-35 y W-37. W-36 está en la tabla, pero es requisito del staging de nivel 1 y no entra en ningún bloque.
+Cada bloque es un PR en borrador. Un bloque empieza cuando el anterior está fusionado en `main`. La división respeta las dependencias de las tablas anteriores. Las tareas agregadas después de definirla son W-34, W-35, W-37, W-38 y W-39. W-36 está en la tabla, pero es requisito del staging de nivel 1 y no entra en ningún bloque.
 
 **Línea revisable:** cada línea añadida o quitada, con tests incluidos, sin contar `pnpm-lock.yaml` ni imágenes.
 
@@ -183,10 +187,11 @@ Cada bloque es un PR en borrador. Un bloque empieza cuando el anterior está fus
 | **7b. Cambio de contraseña** | W-23, W-24 | ~440 | El cambio avanza al siguiente alcance; 422 muestra cada motivo | Cambio con sus motivos |
 | **8. Enrolamiento del 2FA** | W-25 a W-26 | ~370 → 439 medidas (PR #44) | Una app autenticadora lee el QR y su código confirma el enrolamiento; la clave no aparece en almacenamiento, logs ni URL; dibujar el QR no hace peticiones de red; al volver, los códigos no se pueden ver; el foco del diálogo se prueba en un navegador real: con el diálogo abierto ningún control de la página lo recibe, y al cerrar vuelve al botón que lo abrió. Con `<dialog>` nativo, el foco sale al navegador (ADR-030) | QR, clave y códigos, **tapados en la captura** aunque sean ficticios |
 | **9. Verificación e inicio** | W-27 a W-28 | ~340 → ~544 | Entra con TOTP y con código de recuperación; errores visibles; salir revoca la sesión y el refresh anterior da 401 | Verificación con error; inicio vacío con `me` |
-| **10. E2E: camino completo** | W-29 a W-30 | ~300 → ~480 | Corre en CI contra la API real: login, cambio de contraseña, enrolamiento y entrada | Informe de la corrida de CI |
-| **11. E2E y accesibilidad** (en vigilancia) | W-31 a W-35 y W-37 | ~310 → ~576 (496 de W-31 a W-33, ~32 de W-34, ~32 de W-35 y ~16 de W-37) | En CI: 2FA incorrecto, 429, códigos y salir entre pestañas; axe sin fallos AA; recorrido por teclado; el foco del diálogo en un navegador real: ningún control de la página lo recibe y vuelve al cerrar; la página de fondo no se desplaza con el diálogo abierto; tras iniciar sesión, Atrás se queda en Inicio; el test de almacenamiento falla si se guarda un token; el test de registros falla si aparece la clave, la URI o un código (W-37) | Informe de axe y de la corrida de CI. **Cierra el cascarón** |
+| **10. E2E: camino completo** | W-29 a W-30 | ~300 → 245 medidas (PR #46) | Corre en CI contra la API real: login, cambio de contraseña, enrolamiento y entrada | Informe de la corrida de CI |
+| **10b. Eco de avisos entre pestañas** | W-38 | ~40 → ~64 | Un test unitario que hoy falla: la pestaña que avisa no adopta su propio aviso y sí el de otra. En CI, el E2E de W-30 falla al quitar cualquiera de los dos `setAccessToken` | Sin pantalla nueva: resultado de las dos mutaciones |
+| **11. E2E y accesibilidad** (en vigilancia) | W-31 a W-35, W-37 y W-39 | ~375 → ~600 (496 de W-31 a W-33, ~32 de W-34, ~32 de W-35, ~16 de W-37 y ~24 de W-39) | En CI: 2FA incorrecto, 429, códigos y salir entre pestañas; axe sin fallos AA; recorrido por teclado; el foco del diálogo en un navegador real: ningún control de la página lo recibe y vuelve al cerrar; la página de fondo no se desplaza con el diálogo abierto; tras iniciar sesión, Atrás se queda en Inicio; el test de almacenamiento falla si se guarda un token; el test de registros falla si aparece la clave, la URI o un código (W-37); con un E2E que falla, el informe y la traza quedan como artefacto de CI (W-39) | Informe de axe y de la corrida de CI. **Cierra el cascarón** |
 
-Los bloques 1 a 3 están medidos. Las líneas de los bloques 4 a 11 son [estimación, sin medir]. El bloque 6 conviene revisarlo solo porque un error ahí cierra la sesión del usuario (ADR-005).
+Están medidos los bloques 1 a 10. La tabla anota la medida de 1, 2, 3, 8 y 10, y la de los demás está en su PR y en "Factor recalculado con los bloques medidos". Las líneas de 10b y 11 son [estimación, sin medir]. El bloque 6 conviene revisarlo solo porque un error ahí cierra la sesión del usuario (ADR-005).
 
 #### Recálculo de estimaciones (2026-11-09)
 
@@ -221,11 +226,46 @@ Con factor 1,6. Primero se estimó W-37 como un test nuevo, de ~40 líneas (~64)
 
 **Sin partición:** con ~576 no pasa de 600, así que la partición 11a/11b ya no hace falta. Queda **en vigilancia**, a ~24 líneas del tope. Si al medirlo pasa de 600, se parte antes de sacarlo del borrador: W-31, W-33, W-34 y W-35 en 11a, y W-32 y W-37 en 11b.
 
+**Con W-39 (2026-11-11):** quien revisa pidió subir el informe y las trazas de Playwright en el 11a. W-39 se estima en ~15 líneas, ~24 con el factor 1,6, y el bloque 11 llega a **~600: justo en el tope y sin margen**. La regla parte el bloque solo si pasa de 600, así que todavía no obliga a partir. La partición prevista queda así, repartiendo W-31 a W-33 (~496) según su tope en dp:
+
+| Parte | Tareas | Líneas con 1,6 |
+|---|---|---|
+| 11a | W-31 (~248), W-33 (~124), W-34 (~32), W-35 (~32) y W-39 (~24) | ~460 |
+| 11b | W-32 (~124) y W-37 (~16) | ~140 |
+
+**Pendiente de quien revisa:** decidir si el bloque 11 se parte desde el principio o se sigue midiendo como un solo bloque.
+
 **Partición aplicada (4a/4b, 6a/6b, 7a/7b):** aprobada por quien revisa y pasada a la tabla de bloques al fusionarse el PR #30. Las líneas de cada parte reparten el total del bloque (×1,6) según el tope en dp de sus tareas, así que son una estimación sobre otra.
 
 Con la partición, los ocho bloques restantes pasan a once PR.
 
 **Bloque 8:** estuvo en vigilancia por quedar a 8 líneas del tope. Midió 439, sin partirlo (PR #44).
+
+#### Factor recalculado con los bloques medidos (2026-11-11)
+
+Bloques que pidió quien revisa: 2, 3, 4a, 6b, 7b, 8 y 10. "Antes" es la estimación original, sin factor. En 4a, 6b y 7b, "Antes" sale de la estimación partida dividida por 1,6 (392/1,6, 336/1,6 y 440/1,6), así que es una estimación sobre otra.
+
+| Bloque | Antes | Medido | Medido / Antes |
+|---|---|---|---|
+| 2. Tokens y controles (PR #25) | ~320 | 513 | 1,60 |
+| 3. Formulario, diálogo y cuenta regresiva (PR #30) | ~340 | 541 | 1,59 |
+| 4a. Cliente de API (PR #34) | ~245 | 385 | 1,57 |
+| 6b. Avisos entre pestañas (PR #40) | ~210 | 237 | 1,13 |
+| 7b. Cambio de contraseña (PR #43) | ~275 | 378 | 1,37 |
+| 8. Enrolamiento del 2FA (PR #44) | ~370 | 439 | 1,19 |
+| 10. E2E: camino completo (PR #46) | ~300 | 245 | 0,82 |
+| **Total** | **~2.060** | **2.738** | **1,33** |
+
+- **Factor agregado** (suma medida entre suma estimada): **1,33**. La mediana es 1,37 y el promedio de los cocientes, 1,32.
+- **Dispersión alta:** van de 0,82 a 1,60. Los bloques 2 y 3, los primeros componentes, son los más altos. Los cuatro últimos de la lista promedian 1,13.
+- **Con los otros cinco bloques medidos** (4b: 260, 5: 496, 6a: 254, 7a: 407, 9: 578), que no entraron en la lista pedida, el factor agregado de los doce es 1,39 (4.733 / 3.410).
+
+**El factor vigente sigue siendo 1,6.** Este recálculo no cambia ninguna estimación del plan, y lo decide quien revisa. Así quedarían los bloques que faltan:
+
+| Bloque | Antes | ×1,6 (vigente) | ×1,39 (doce bloques) | ×1,33 (siete bloques) |
+|---|---|---|---|---|
+| 10b. Eco de avisos (W-38) | ~40 | ~64 | ~56 | ~53 |
+| 11. E2E y accesibilidad, con W-39 | ~375 | ~600 | ~521 | ~499 |
 
 **Dependencias previstas, a justificar en su bloque:** `jsdom` y Testing Library en W-07 (primer test de componente), primitivas Radix a evaluar en W-09 (ADR-002), Playwright en W-29 y axe en W-32 (ADR-002).
 
