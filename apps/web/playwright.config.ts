@@ -10,9 +10,11 @@ export default defineConfig({
   // Un solo admin ficticio: los tests no corren en paralelo.
   workers: 1,
   forbidOnly: !!process.env['CI'],
-  reporter: 'list',
+  // Informe HTML y traza solo de los tests que fallan: CI los sube como artefacto (W-39).
+  reporter: [['list'], ['html', { open: 'never' }]],
   use: {
     ...devices['Desktop Chrome'],
+    trace: 'retain-on-failure',
     baseURL: WEB_URL,
     // En local se puede usar el Edge instalado (E2E_CHANNEL=msedge) sin descargar navegadores.
     channel: process.env['E2E_CHANNEL'],
