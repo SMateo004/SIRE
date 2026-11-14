@@ -8,6 +8,12 @@ import { fakeLocks } from '../testing/fake-locks';
 class FakeBroadcastChannel {
   static open = new Set<FakeBroadcastChannel>();
   static created = 0;
+  // En el navegador la entrega es asíncrona: con `deferred`, los mensajes esperan a `flush()`.
+  static deferred = false;
+  static pending: (() => void)[] = [];
+  static flush() {
+    for (const deliver of FakeBroadcastChannel.pending.splice(0)) deliver();
+  }
   onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
   constructor(readonly name: string) {
     FakeBroadcastChannel.open.add(this);
@@ -16,7 +22,9 @@ class FakeBroadcastChannel {
   postMessage(data: unknown) {
     for (const other of FakeBroadcastChannel.open) {
       if (other !== this && other.name === this.name) {
-        other.onmessage?.({ data } as MessageEvent<unknown>);
+        const deliver = () => other.onmessage?.({ data } as MessageEvent<unknown>);
+        if (FakeBroadcastChannel.deferred) FakeBroadcastChannel.pending.push(deliver);
+        else deliver();
       }
     }
   }
@@ -31,6 +39,8 @@ beforeEach(() => {
   locks = fakeLocks();
   FakeBroadcastChannel.open.clear();
   FakeBroadcastChannel.created = 0;
+  FakeBroadcastChannel.deferred = false;
+  FakeBroadcastChannel.pending = [];
   vi.stubGlobal('BroadcastChannel', FakeBroadcastChannel);
   vi.stubGlobal('navigator', { locks });
 });
@@ -191,6 +201,20 @@ describe('eco del propio aviso (W-38)', () => {
     tab.announceSignOut();
 
     expect(tab.getAccessToken()).not.toBeNull();
+  });
+
+  it('el eco de un token viejo no pisa uno más nuevo de la misma pestaña', async () => {
+    FakeBroadcastChannel.deferred = true;
+    const tab = await openTab();
+    const older = crypto.randomUUID();
+    tab.setAccessToken(older, 'full');
+    tab.announceRenewal(older, 'full');
+    const newer = crypto.randomUUID();
+    tab.setAccessToken(newer, 'full');
+
+    FakeBroadcastChannel.flush();
+
+    expect(tab.getAccessToken()).toBe(newer);
   });
 
   it('el aviso de otra pestaña sí se adopta', async () => {
