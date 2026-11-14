@@ -1,0 +1,256 @@
+# Decisiones del piloto
+
+Valores por defecto para poder avanzar. Cada fila es [SUPUESTO] hasta que el dueño o el contador la confirmen en la última columna. **Respuestas del dueño del 2026-11-14:** marcadas como **[DUEÑO, 2026-11-14]**. Las decisiones del responsable del proyecto que el dueño todavía no confirmó están en su propia sección.
+
+| # | Tema | Valor por defecto [SUPUESTO] | Pendiente de | Confirmación |
+|---|---|---|---|---|
+| 1 | Tienda piloto | La central, si vende al público | Dueño | **[DUEÑO, 2026-11-14]** La central es una sucursal que vende. Sigue abierto cuántas sucursales abren en el piloto |
+| 2 | Identificación del vendedor | **El PIN entra al piloto** (PC compartida): la venta se confirma con el PIN y queda a nombre de quien lo puso | Dueño | |
+| 3 | Crédito | Fuera del piloto | Dueño | |
+| 4 | Cierre de caja | **Mínimo:** ventas del día por método de pago y moneda, efectivo contado a mano y diferencia visible | Dueño | **[DUEÑO, 2026-11-14]** Cierre de caja diario, dentro del piloto |
+| 5 | Cotizaciones | **Mínimas:** imprimibles, sin reservar stock y convertibles en venta | Dueño | **[DUEÑO, 2026-11-14]** Cotizaciones impresas, dentro del piloto |
+| 6 | Moneda | **BOB y USD**, con tipo de cambio configurable | Dueño | **[DUEÑO, 2026-11-14]** El cobro principal es en bolivianos; los registros también se llevan en dólares; el tipo de cambio es diario y editable |
+| 7 | Costos de importación | Lista de conceptos editable; reparto **por valor** como defecto | Dueño y contador | **[DUEÑO, 2026-11-14]** El reparto de los costos de importación lo configura el admin. Falta un ejemplo real de compra |
+| 8 | Valoración del inventario | Costo promedio ponderado | Dueño y contador | |
+| 9 | Margen mínimo | Global con excepciones: producto > categoría > global | Dueño | |
+| 10 | Venta bajo margen | Autorización por **permiso que asigna el admin**, con motivo y auditoría | Dueño | |
+| 11 | Cargas tributarias | Versionadas y configurables, con compra con factura y crédito fiscal (ver abajo) | Contador | **[DUEÑO, 2026-11-14]** IVA 13 % e IT 3 %, editables. Falta la validación del contador |
+| 12 | Catálogo inicial | — | Dueño | **[DUEÑO, 2026-11-14]** El catálogo empieza vacío y se carga por Excel |
+| 13 | SKU | — | Dueño | **[DUEÑO, 2026-11-14]** Si el producto no trae SKU, lo genera el sistema |
+| 14 | Códigos del producto | — | Dueño | **[DUEÑO, 2026-11-14]** Hay un código propio y el código OEM del proveedor |
+| 15 | Búsqueda sin coincidencia exacta | — | Dueño | **[DUEÑO, 2026-11-14]** Se muestran productos parecidos cuando no hay exactos |
+| 16 | Ubicaciones | — | Dueño | **[DUEÑO, 2026-11-14]** Configurables; un producto está en un solo lugar |
+| 17 | Infraestructura de la tienda | — | Dueño | **[DUEÑO, 2026-11-14]** Internet estable y PC; lector de código de barras en el futuro |
+| 18 | CRM | — | Dueño | **[DUEÑO, 2026-11-14]** El CRM es importante, con código de cliente |
+
+**Preguntas abiertas de la decisión 6:** ¿se cobra en dólares o solo se muestra el equivalente? ¿Quién fija el tipo de cambio?
+
+**Respuesta parcial (2026-11-14):** el cobro principal es en bolivianos, los registros se llevan también en dólares y el tipo de cambio es diario y editable. Sigue sin respuesta si se acepta un pago en dólares y quién edita el tipo de cambio [SUPUESTO: el admin].
+
+## Decisiones del responsable del proyecto, pendientes de confirmación del dueño (2026-11-14)
+
+| # | Tema | Decisión | Confirmación del dueño |
+|---|---|---|---|
+| R-1 | 2FA, app móvil y segundo ADMIN | Se mantiene el 2FA del único ADMIN. La app móvil y el segundo ADMIN pasan a la fase 2 | |
+| R-2 | CRM en el piloto | CRM mínimo: código de cliente, ficha e historial de ventas. Los recordatorios pasan a la fase 2 | |
+| R-3 | Venta bajo el margen mínimo | Se construye completa, con un interruptor del ADMIN que viene **desactivado** por defecto | |
+| R-4 | Estructura de ubicaciones | Sucursal → zona → estante → nivel | |
+| R-5 | Transferencias | Entran al piloto. Los permisos de transferencia vuelven a los roles Vendedor y Almacenista | |
+
+## Qué es configurable y qué no
+
+**Configurable, y nada más:**
+
+| Qué | Quién |
+|---|---|
+| Tasas de impuestos, versionadas | Admin, con lo que indique el contador |
+| Conceptos de costo y su reparto | Admin |
+| Márgenes mínimos | Admin |
+| Monedas y tipo de cambio | Admin |
+| Roles y permisos | Admin |
+| Atributos de producto (`CLAUDE.md` §3 y ADR-027) | Admin |
+| Plantillas de impresión | Admin |
+
+**El flujo de las operaciones es fijo.** Compra, recepción, precio aprobado, venta, autorización bajo margen, anulación, devolución, cotización y cierre de caja siguen siempre los mismos pasos: se cambian con desarrollo, no con configuración.
+
+## Modelo de impuestos
+
+Todas las cargas están **pendientes de contador**. No usa las lecturas A ni B de `CLAUDE.md` §3.
+
+**Datos:**
+- Cada compra lleva el campo **compra con factura** (sí o no).
+- Las cargas se guardan versionadas por vigencia: un cambio crea una vigencia nueva y nunca sobrescribe.
+- Tasas de partida [SUPUESTO, pendiente de contador]: IVA 13 % incluido en el precio, IT 3 % sobre el precio. Suman el 16 % de D-04.
+- Cada línea de venta congela su costo, sus cargas, su crédito fiscal y su margen.
+
+**Cálculo:**
+
+| Paso | Fórmula |
+|---|---|
+| Crédito fiscal de la compra | Con factura: importe × tasa de IVA. Sin factura: 0 |
+| Costo neto | Importe de compra − crédito fiscal |
+| Débito fiscal de la venta | Precio × tasa de IVA |
+| IT de la venta | Precio × tasa de IT |
+| Margen | (Precio − débito fiscal − IT − costo neto) ÷ precio |
+
+**Caso de prueba** (obligatorio en los tests de la fórmula): venta de 100 Bs con factura, compra por 60 Bs.
+
+| | Compra con factura | Compra sin factura formal |
+|---|---|---|
+| Débito fiscal | 13,00 | 13,00 |
+| IT | 3,00 | 3,00 |
+| Crédito fiscal | 7,80 | 0,00 |
+| Costo neto | 52,20 | 60,00 |
+| Queda para el negocio | 31,80 | 24,00 |
+| **Margen** | **31,8 %** | **24,0 %** |
+
+Los resultados esperados son [SUPUESTO] hasta que el contador los valide en la sesión C. **Sin validar:** el régimen tributario, la venta sin factura, si el IT se compensa con otro impuesto, y cómo mezclar compras con y sin factura en el costo promedio (aquí se promedia el costo neto).
+
+## Enmiendas que esto pide (no aplicadas)
+
+| Documento | Qué cambia |
+|---|---|
+| `CLAUDE.md` §3 y ADR-015 | La fórmula de margen (lectura A) y su ejemplo pasan a este modelo |
+| `CLAUDE.md` §6 | La compra suma "compra con factura" y la venta, crédito fiscal en su snapshot |
+| `docs/ruta-urgente.md` DP-2 y DP-3 (en la rama `docs/ruta-urgente`) | El PIN vuelve al piloto; cierre de caja y cotizaciones mínimos entran |
+| `docs/adr/004` | Se define si se cobra en USD |
+
+## Piloto mínimo (propuesta, 2026-11-14)
+
+Propuesta del responsable del proyecto. **Pendiente de aprobación** de quien revisa y del dueño.
+
+| Dentro | Fuera (pasa a después del piloto) |
+|---|---|
+| Catálogo, con SKU generado si falta (decisión 13) y código propio más OEM (decisión 14) | Transferencias (R-5) |
+| Importador de Excel, con el catálogo vacío al empezar (decisión 12) | CRM, también el mínimo (R-2) |
+| Buscador multicódigo, con productos parecidos (decisión 15) | Cierre de caja (decisión 4) |
+| Una sola sucursal: la central, que vende (decisión 1) | USD: no se cobra ni se registra en dólares (decisión 6) |
+| Kardex, con ubicación única por producto en formato plano, como en ADR-016 | Ubicaciones jerárquicas (R-4) |
+| Compras con costo real y reparto configurable por el admin (decisión 7) | |
+| Venta con alerta de margen, IVA 13 % e IT 3 % editables, y autorización bajo margen | |
+| Cotización impresa (decisión 5) | |
+
+**Lo que contradice respuestas del dueño:** el dueño confirmó el cierre de caja diario dentro del piloto (decisión 4), los registros en dólares (decisión 6) y que el CRM es importante (decisión 18). Para dejarlos fuera hace falta que el dueño acepte posponerlos.
+
+**Lo que la propuesta no nombra** [SUPUESTO, a confirmar]:
+
+- **PIN y estaciones:** quedan fuera. Cada vendedor usa su propia sesión.
+- **Interruptor de la venta bajo margen (R-3):** queda fuera. La venta bajo margen se autoriza por permiso.
+- **Se mantiene, porque sin esto no se puede poner en marcha:** seguridad del staging (HITO 2), pantallas de administración (HITO 3) y puesta en marcha (HITO 7).
+
+### Reestimación del piloto mínimo
+
+Días-persona (dp) de una persona con Claude Code, con tests y revisión. Solo trabajo pendiente desde el 2026-11-14.
+
+**Cómo se calculó:**
+
+- **Base:** las estimaciones sin factor del plan de la ruta urgente, menos lo ya fusionado en `main` (0B.3b a 0B.6, el esquema del catálogo con su benchmark en #28 y los bloques 1 a 10b del cascarón).
+- **Factores medidos en el cascarón:** **1,4 central** y **1,6 techo** para el desarrollo, y **3** para las correcciones.
+- **[SUPUESTO] Los factores se aplican a días:** se midieron en líneas revisables, no en tiempo.
+- **[SUPUESTO] Lo no delegable va sin factor.**
+- **El rango:** va del extremo bajo × 1,4 al extremo alto × 1,6. El resultado no se ajustó.
+
+| Hito | Qué queda | Base (dp) | Central ×1,4 | Techo ×1,6 |
+|---|---|---|---|---|
+| 2 | Respaldo de las llaves del 2FA 0,5–0,75; TLS del staging privado 0,5–0,75; nivel 2 de exposición (cabeceras, respaldos con restauración, purga de intentos, ZAP) 3,25–5 | 4,25 – 6,5 | 5,95 – 9,1 | 10,4 |
+| 3 | Bloque 11 del cascarón sin las correcciones 1,5; pantallas de usuarios, roles y configuración 1,5–2,5; visor de auditoría 0,5–1; atajos del POS 0,5–1 | 4 – 6 | 5,6 – 8,4 | 9,6 |
+| 4 | Catálogo, importador y buscador 20–32,5, menos benchmark y seed ya hechos 1,5–3 [SUPUESTO]; SKU generado 0,25–0,5; productos parecidos 0,5–1 | 19,25 – 31 | 26,95 – 43,4 | 49,6 |
+| 5 | Inventario y compras 15,5–23,5, sin tipo de cambio (−0,5); método de reparto configurable 0,5–1 | 15,5 – 24 | 21,7 – 33,6 | 38,4 |
+| 6 | Precios y venta 21–38, sin doble moneda (−1,5 a −3) ni cierre de caja (−2 a −4). Incluye cotizaciones 2–3,5, plantillas de impresión 1–2 e impuestos con crédito fiscal 1–2 | 17,5 – 31 | 24,5 – 43,4 | 49,6 |
+| 7 | Puesta en marcha 15–31,5, menos lo no delegable (8,5–20,5) | 6,5 – 11 | 9,1 – 15,4 | 17,6 |
+| **Desarrollo** | | **67 – 109,5** | **93,8 – 153,3** | **175,2** |
+
+| Otras partidas | dp |
+|---|---|
+| Correcciones conocidas con factor 3: W-34 y W-35, de 0,25 cada una | 1,5 |
+| No delegable, sin factor: datos del dueño 3–10, capacitación 0,5–1,5, piloto 3–5, reuniones 2–4 y prueba con lector de pantalla 0,5 | 9 – 21 |
+
+| | Bajo | Central alto | Techo |
+|---|---|---|---|
+| Desarrollo | 93,8 | 153,3 | 175,2 |
+| Correcciones | 1,5 | 1,5 | 1,5 |
+| No delegable | 9 | 21 | 21 |
+| **Total (dp)** | **104,3** | **175,8** | **197,7** |
+
+**Total del piloto mínimo: 104,3 – 197,7 dp** (central: 104,3 – 175,8). Comparado con el piloto con todo lo que pidió el dueño, calculado con el mismo método y la misma fecha, ahorra unos 17 dp en el extremo bajo y 33 en el techo: de 121,45 – 230,5 dp pasa a 104,3 – 197,7.
+
+### Calendario con 12 horas semanales de una sola persona
+
+Supuestos: 8 horas por dp y 4,33 semanas por mes. La revisión humana ocupa el 25 % de las horas de desarrollo en el extremo bajo y el 50 % en los altos [SUPUESTO, sin medir]. La escritura es el resto y la hace el agente. Las horas de desarrollo incluyen las correcciones.
+
+| Concepto, en horas | Bajo | Central alto | Techo |
+|---|---|---|---|
+| Desarrollo (factor aplicado + correcciones) | 762,4 | 1.238,4 | 1.413,6 |
+| **Revisión humana** | 190,6 | 619,2 | 706,8 |
+| **Escritura** (la hace el agente) | 571,8 | 619,2 | 706,8 |
+| Trabajo que no se delega | 72 | 168 | 168 |
+
+| Escenario, con 12 horas por semana | Bajo | Central alto | Techo |
+|---|---|---|---|
+| **La persona solo revisa y hace lo no delegable** | 262,6 h: **21,9 semanas, 5,1 meses** | 787,2 h: **65,6 semanas, 15,2 meses** | 874,8 h: **72,9 semanas, 16,8 meses** |
+| La persona también escribe todo | 834,4 h: 69,5 semanas, 16,1 meses | 1.406,4 h: 117,2 semanas, 27,1 meses | 1.581,6 h: 131,8 semanas, 30,4 meses |
+
+No incluye esperas externas (datos del dueño, respuesta del contador, cotización y ejecución de la prueba de penetración externa) ni correcciones que todavía no se conocen.
+
+## Documentos que quedan contradichos (2026-11-14)
+
+Revisé `CLAUDE.md`, `FLUJOS.md`, `PLAN.md`, `PLAN_DE_TRABAJO.md`, los ADR, `docs/alcance-realista.md`, `docs/diseno-importador.md` y esta página contra las respuestas del dueño y las decisiones R-1 a R-5. Los números de línea son los de `main` al 2026-11-14 y los comprobé uno por uno. **No se editó ningún documento:** esto es solo la lista. Los ADR aceptados no se editan; se reemplazan con un ADR nuevo.
+
+Algunos documentos que se citan aquí no están en `main`: `docs/ruta-urgente.md`, ADR-028 y ADR-029 viven solo en la rama `docs/ruta-urgente`, y son propuestas sin aceptar.
+
+### ADR aceptados
+
+| ADR | Línea | Qué dice | Lo contradice | Qué hacer |
+|---|---|---|---|---|
+| 006, autorización | 62 y 74 | En la reducción del 2026-11-09 (B6-21) se les quitaron los permisos de transferencia a Vendedor y Almacenista: "por defecto solo ADMIN opera transferencias" | R-5: los permisos de transferencia vuelven a esos dos roles | ADR-036 propuesto. El código coincide con el ADR (`DEFAULT_ROLE_PERMISSIONS` en `packages/shared/src/permissions.ts` y la migración 0012), así que el cambio también toca código y una migración |
+| 006, autorización | 72 | `cliente.gestionar` es de una función de v1.1 | R-2: CRM mínimo en el piloto | ADR-034 propuesto |
+| 015, cargas y margen (aceptado con condición) | 8, 12-13, 45 | Una sola carga del 16 % y las lecturas A y B, con los casos de 156,25 y 145,00 Bs | Decisión 11: IVA 13 % e IT 3 %, editables | Lo reemplaza ADR-028 (propuesto, en `docs/ruta-urgente`), que separa las tasas y modela el crédito fiscal. Falta que el contador lo valide (P-5) |
+| 004, dinero y moneda | 8, 31 | El USD es referencia, y un documento en USD es una compra o un costo adicional | Decisión 6, si "registros también en dólares" incluye ventas y pagos | ADR-032 propuesto, después de responder la pregunta pendiente de la decisión 6 |
+| 016, ubicación única | 8 | "una sola zona de estante por sucursal" | R-4: sucursal → zona → estante → nivel | ADR-033 propuesto. La regla de un solo lugar por sucursal no cambia (decisión 16) |
+| 018, estaciones y PIN | 25 | La autorización bajo margen con PIN siempre está disponible | R-3: interruptor del ADMIN, desactivado por defecto | Se resuelve editando ADR-029, que todavía es propuesta; ver abajo |
+
+**ADR que se esperaba contradicho y no lo está:** ADR-017 (margen y precio) trata del margen mínimo y de la aprobación de precios (F13), no de vender bajo el margen. El interruptor de R-3 no lo contradice.
+
+### ADR propuestos (se pueden editar)
+
+| ADR | Dónde está | Qué dice | Lo contradice | Qué hacer |
+|---|---|---|---|---|
+| 029, autorización bajo margen por permiso | Rama `docs/ruta-urgente`, línea 21 | Autoriza quien tenga `venta.bajo_margen`, sin excepción del ADMIN | R-3 | Editarlo antes de aceptarlo: agregar el interruptor del ADMIN, desactivado por defecto. Con el interruptor apagado no se autoriza ninguna venta bajo margen, ni por permiso ni por PIN |
+| 028, impuestos con crédito fiscal | Rama `docs/ruta-urgente`, línea 28 | IVA 13 % e IT 3 % como [SUPUESTO] | Nada: coincide con la decisión 11 | Marcar las tasas como confirmadas por el dueño; sigue pendiente el contador |
+| 027, catálogo | `main`, líneas 15 y 31 | SKU generado "pendiente de confirmar"; si los parecidos se ocultan cuando hay 20 o más exactos | Nada: la decisión 13 lo confirma | Marcar el SKU generado como confirmado. El formato `SIS-0000001` sigue sin confirmar, y la decisión 15 no responde lo de los 20 exactos |
+
+### Documentos que no son ADR
+
+| Documento | Líneas | Qué dice | Lo contradice |
+|---|---|---|---|
+| `CLAUDE.md` §3 | 44 | Vender bajo margen requiere "rol o PIN de admin" | R-3 |
+| `CLAUDE.md` §3 | 46-47 | IVA + IT, 16 % en total; la fórmula de la lectura A y su ejemplo de 156,25 Bs | Decisión 11 |
+| `CLAUDE.md` §3 | 52 | USD "como referencia", por los costos de importación | Decisión 6 |
+| `CLAUDE.md` §3 y §6 | 39, 107 | La ubicación es un código plano "pasillo/estante/nivel" | R-4 |
+| `CLAUDE.md` §4 | 58-60 | Vendedor y Almacenista no operan transferencias por defecto | R-5 |
+| `FLUJOS.md` | 21-22 (§1) | El vendedor y el almacenista no operan transferencias por defecto | R-5 |
+| `FLUJOS.md` | 47 (F2) | Ubicaciones "pasillo/estante/nivel" | R-4 |
+| `FLUJOS.md` | 104 (F7.3), 185 (§7) | Lectura A del 16 %; "IVA + IT (16 % en total)"; "BOB con USD de referencia" | Decisiones 6 y 11 |
+| `FLUJOS.md` | 106 (F7.4) | Autorización por "rol con `venta.bajo_margen` o PIN de admin" | R-3 |
+| `FLUJOS.md` | 125 (F10) | "Clientes (CRM, v1.1 — definición pendiente)" | Decisión 18 y R-2 |
+| `FLUJOS.md` | 151-152 (§3) | El cierre de caja y las cotizaciones no existen en ningún flujo | Decisiones 4 y 5 |
+| `PLAN.md` §1 | 22, 26 | Lectura A o B del 16 %; la pregunta sobre cotizaciones y cierre de caja | Decisiones 4, 5 y 11 (la pregunta ya tiene respuesta) |
+| `PLAN.md` §1 | 28 | "¿El empleado opera transferencias por defecto? No" | R-5 |
+| `PLAN.md` §2 | 57, 59 | El MVP no trae cotizaciones, cierre de caja ni CRM; el CRM básico va en v1.1 | Decisiones 4, 5 y 18, y R-2 |
+| `PLAN.md` | 143 | Venta bajo margen con autorización de admin "rol o PIN" | R-3 |
+| `PLAN_DE_TRABAJO.md` | 19, 30-31 | D-04: 16 % en total y lecturas A y B | Decisión 11 |
+| `PLAN_DE_TRABAJO.md` | 40, 116 | La pregunta sobre cotizaciones y cierre de caja; autorización "rol o PIN de admin" | Decisiones 4 y 5, y R-3 |
+| `docs/alcance-realista.md` | 206 (§4.2) | El CRM pasa a v1.1 | R-2 |
+| Esta página | Decisión 10 | Autorización por permiso, sin interruptor | R-3 |
+| `docs/ruta-urgente.md` (solo en la rama `docs/ruta-urgente`; es una propuesta) | 27, 45, 84, 97, 109, 111, 113-114, 118, 134, 136, 138, 214, 216, 231, 243, 253, 256-258, 260-261, 323 | Pospone transferencias, CRM, cotizaciones y cierre de caja; usa el 16 % con lectura A o B y el "BOB + USD de referencia" | Decisiones 4, 5, 6, 11 y 18, y R-2 y R-5 |
+
+**Contradicciones más débiles, solo de redacción:** "almacén central" en `PLAN_DE_TRABAJO.md`:18, `PLAN.md`:32 y `FLUJOS.md`:185 sugiere que la central no vende, y la decisión 1 dice que sí vende. `docs/alcance-realista.md` (líneas 8 y 136) deja el lector USB dentro del MVP, y la decisión 17 lo deja para el futuro.
+
+**Preguntas de `PLAN.md` que estas respuestas resuelven en parte:** la línea 50 (SKU generado: lo confirma la decisión 13, pero no el formato) y la línea 51 (parciales con 20 o más exactos: la decisión 15 no lo resuelve).
+
+**Sin contradicciones:** `docs/diseno-importador.md`. Las decisiones 12 a 15 coinciden con los documentos actuales: el catálogo se carga por importador (D-01), hay código propio, OEM y de proveedor, y ADR-027 ya muestra coincidencias parciales.
+
+### ADR nuevos propuestos
+
+Son solo propuestas: ninguno está escrito ni aceptado.
+
+| ADR propuesto | Qué reemplaza | Qué decide |
+|---|---|---|
+| ADR-032: moneda de cobro y de registro | ADR-004, líneas 8 y 31 | Se cobra en BOB. Ventas, compras y costos se registran también en USD con el tipo de cambio del día. El tipo de cambio es diario, editable y versionado por fecha, y cada documento congela el que usó. Antes de escribirlo hay que saber si se acepta un pago en dólares |
+| ADR-033: ubicaciones jerárquicas | ADR-016, solo la definición de "zona"; el lugar único y EN_TRÁNSITO no cambian | Sucursal → zona → estante → nivel, configurables por el admin. Cada producto ocupa un solo lugar por sucursal, en el último nivel de la jerarquía [SUPUESTO: falta confirmar si un producto puede quedar en una zona o un estante sin nivel] |
+| ADR-034: CRM mínimo en el piloto | ADR-006, línea 72, solo en lo que dice de `cliente.gestionar` | Código de cliente, ficha e historial de ventas en el piloto; los recordatorios van en la fase 2. El código de cliente es único por organización [SUPUESTO] |
+| ADR-035: alcance del piloto | La lista de "fuera del MVP" de `CLAUDE.md` §9 y `PLAN.md` §2, en lo que toca al piloto | Qué entra y qué queda fuera del piloto. Depende de la elección entre el piloto completo y el "Piloto mínimo" de esta página |
+| ADR-036: permisos de transferencia por defecto | ADR-006 §5, la reducción B6-21 (líneas 62 y 74) | Vendedor recibe `transferencia.solicitar`. Almacenista recibe `solicitar`, `enviar` y `recibir`. `cancelar` sigue solo para ADMIN [SUPUESTO]. Solo hace falta si las transferencias entran al piloto |
+| ADR-028 (ya propuesto) | ADR-015 | IVA 13 % e IT 3 % por separado, con crédito fiscal. Se acepta cuando el contador lo valide |
+| ADR-029 (ya propuesto, a editar antes de aceptarlo) | `CLAUDE.md` §3, en la frase sobre la venta bajo margen, y ADR-018 línea 25 en ese punto | Agrega el interruptor del ADMIN, desactivado por defecto |
+
+## Preguntas abiertas (2026-11-14)
+
+| # | Pregunta | Para quién | Qué bloquea |
+|---|---|---|---|
+| P-1 | **Compatibilidad de vehículos:** el dueño dijo que la información existe, pero también que no hay registros. ¿Dónde está? ¿En papel, en la cabeza de los vendedores, en catálogos del proveedor? | Dueño | El diseño del importador de compatibilidades y si la búsqueda por vehículo entra al piloto con datos |
+| P-2 | ¿Cuántas sucursales abren en el piloto? | Dueño | El alcance de las transferencias, el seed, la capacitación y el despliegue |
+| P-3 | Con un solo ADMIN, ¿quién crea los usuarios? ¿Solo el ADMIN? ¿Hace falta delegarlo? | Dueño | El runbook del ADMIN único y la carga inicial de usuarios |
+| P-4 | Un ejemplo real de una compra con costos de importación: factura, flete, aduana y otros, con montos y cómo se reparten hoy | Dueño | La puerta del HITO 5 (prorrateo con un caso real) |
+| P-5 | ¿El contador valida el IVA del 13 % y el IT del 3 %, y el modelo de crédito fiscal de esta página? | Contador | La puerta del HITO 6 |
+
