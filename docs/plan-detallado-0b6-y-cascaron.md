@@ -119,7 +119,7 @@ Sin código. Detalla `docs/plan-0b6-y-staging.md` §1 y `docs/plan-cascaron-web.
 | W-22 | Login: 401 genérico y 429 con cuenta regresiva | No revela si la cuenta existe | W-10, W-21 | 0,25 |
 | W-23 | Cambio de contraseña | Avanza al siguiente alcance | W-08, W-14 | 0,25 |
 | W-24 | Cambio de contraseña: 422 con sus motivos | Muestra cada motivo | W-23 | 0,25 |
-| W-25 | Enrolamiento: QR y clave | La clave no se guarda ni se registra. Usa el diálogo, y su foco se prueba en un navegador real: mientras está abierto ningún control de la página lo recibe, y al cerrar vuelve al botón que lo abrió. Con `<dialog>` nativo, Tab desde el último control saca el foco al navegador; eso se acepta (ADR-030) | W-02, W-09, W-14 | 0,5 |
+| W-25 | Enrolamiento: QR y clave | La clave no se guarda ni se registra. Usa el diálogo, y su foco se prueba en un navegador real: mientras está abierto ningún control de la página lo recibe, y al cerrar vuelve al botón que lo abrió. Con `<dialog>` nativo, Tab desde el último control saca el foco al navegador; eso se acepta (ADR-030). **Escaneo con un teléfono real (2026-11-14):** una app autenticadora leyó el QR de `/enrolar-2fa` en `http://localhost:5173`, con el admin ficticio del seed y la API real. Resultado informado por quien revisa: “Lo leyó bien”. **Sin observar:** si el código de 6 dígitos de la app fue aceptado al activar y si se vieron los códigos de recuperación. El enrolamiento lo terminó quien revisa en su navegador, y el entorno se desmontó sin revisar el registro de la API. [PENDIENTE: lo completa quien probó.] | W-02, W-09, W-14 | 0,5 |
 | W-26 | Confirmación y códigos mostrados una sola vez | Al volver no se pueden ver | W-25 | 0,25 |
 | W-27 | Verificación con TOTP o código de recuperación | Los dos entran; los errores se muestran | W-17 | 0,5 |
 | W-28 | Inicio vacío con `me` y salir | Salir revoca la sesión | W-14 | 0,25 |
@@ -187,11 +187,11 @@ Cada bloque es un PR en borrador. Un bloque empieza cuando el anterior está fus
 | **6b. Avisos entre pestañas** | W-19, W-20 | ~336 | Salir en una cierra la otra; sin Web Locks no refresca en paralelo y pide volver a entrar | Registro de red de dos pestañas reales contra la API real |
 | **7a. Login** | W-21, W-22 | ~440 | Entra y dirige según `scope`; sin Web Locks explica por qué se pide iniciar sesión; el mensaje es el mismo con usuario inexistente y con contraseña incorrecta; 429 con cuenta regresiva | Login, error, cuenta regresiva |
 | **7b. Cambio de contraseña** | W-23, W-24 | ~440 | El cambio avanza al siguiente alcance; 422 muestra cada motivo | Cambio con sus motivos |
-| **8. Enrolamiento del 2FA** | W-25 a W-26 | ~370 → 439 medidas (PR #44) | Una app autenticadora lee el QR y su código confirma el enrolamiento; la clave no aparece en almacenamiento, logs ni URL; dibujar el QR no hace peticiones de red; al volver, los códigos no se pueden ver; el foco del diálogo se prueba en un navegador real: con el diálogo abierto ningún control de la página lo recibe, y al cerrar vuelve al botón que lo abrió. Con `<dialog>` nativo, el foco sale al navegador (ADR-030) | QR, clave y códigos, **tapados en la captura** aunque sean ficticios |
+| **8. Enrolamiento del 2FA** | W-25 a W-26 | ~370 → 439 medidas (PR #44) | Una app autenticadora lee el QR y su código confirma el enrolamiento; la clave no aparece en almacenamiento, logs ni URL; dibujar el QR no hace peticiones de red; al volver, los códigos no se pueden ver; el foco del diálogo se prueba en un navegador real: con el diálogo abierto ningún control de la página lo recibe, y al cerrar vuelve al botón que lo abrió. Con `<dialog>` nativo, el foco sale al navegador (ADR-030). Lectura del QR con un teléfono real: hecha el 2026-11-14, “Lo leyó bien”. Falta anotar si el código confirmó el enrolamiento y si se vieron los códigos de recuperación (ver W-25) | QR, clave y códigos, **tapados en la captura** aunque sean ficticios |
 | **9. Verificación e inicio** | W-27 a W-28 | ~340 → ~544 | Entra con TOTP y con código de recuperación; errores visibles; salir revoca la sesión y el refresh anterior da 401 | Verificación con error; inicio vacío con `me` |
 | **10. E2E: camino completo** | W-29 a W-30 | ~300 → 245 medidas (PR #46) | Corre en CI contra la API real: login, cambio de contraseña, enrolamiento y entrada | Informe de la corrida de CI |
-| **10b. Eco de avisos entre pestañas** | W-38 | ~40 → ~56 (techo ~64) → 128 medidas (102 en PR #47 y 26 en PR #49) | Un test unitario que hoy falla: la pestaña que avisa no adopta su propio aviso y sí el de otra. En CI, el E2E de W-30 falla al quitar cualquiera de los dos `setAccessToken` | Sin pantalla nueva: resultado de las dos mutaciones |
-| **11. E2E y accesibilidad** (en vigilancia) | W-31 a W-35, W-37 y W-39 | ~375 → ~525 (techo ~600: 496 de W-31 a W-33, ~32 de W-34, ~32 de W-35, ~16 de W-37 y ~24 de W-39) | En CI: 2FA incorrecto, 429, códigos y salir entre pestañas; axe sin fallos AA; recorrido por teclado; el foco del diálogo en un navegador real: ningún control de la página lo recibe y vuelve al cerrar; la página de fondo no se desplaza con el diálogo abierto; tras iniciar sesión, Atrás se queda en Inicio; el test de almacenamiento falla si se guarda un token; el test de registros falla si aparece la clave, la URI o un código (W-37); con un E2E que falla, el informe y la traza quedan como artefacto de CI (W-39) | Informe de axe y de la corrida de CI. **Cierra el cascarón** |
+| **10b. Eco de avisos entre pestañas** | W-38 | ~40 → ~56 (techo ~64), con factor de corrección 3 serían ~120 → 128 medidas (102 en PR #47 y 26 en PR #49) | Un test unitario que hoy falla: la pestaña que avisa no adopta su propio aviso y sí el de otra. En CI, el E2E de W-30 falla al quitar cualquiera de los dos `setAccessToken` | Sin pantalla nueva: resultado de las dos mutaciones |
+| **11. E2E y accesibilidad** (en vigilancia) | W-31 a W-35, W-37 y W-39 | ~375 → ~589 (techo ~656), con W-34 y W-35 como correcciones a factor 3; ver "Decisión de quien revisa (2026-11-14)" | En CI: 2FA incorrecto, 429, códigos y salir entre pestañas; axe sin fallos AA; recorrido por teclado; el foco del diálogo en un navegador real: ningún control de la página lo recibe y vuelve al cerrar; la página de fondo no se desplaza con el diálogo abierto; tras iniciar sesión, Atrás se queda en Inicio; el test de almacenamiento falla si se guarda un token; el test de registros falla si aparece la clave, la URI o un código (W-37); con un E2E que falla, el informe y la traza quedan como artefacto de CI (W-39) | Informe de axe y de la corrida de CI. **Cierra el cascarón** |
 
 Están medidos los bloques 1 a 10b. La tabla anota la medida de 1, 2, 3, 8 y 10, y la de los demás está en su PR y en "Factor recalculado con los bloques medidos". Las líneas del bloque 11 son [estimación, sin medir]. El bloque 6 conviene revisarlo solo porque un error ahí cierra la sesión del usuario (ADR-005).
 
@@ -278,6 +278,28 @@ Las estimaciones anteriores de esta sección, de las tablas de recálculo y de l
 | 11. E2E y accesibilidad, con W-39 | ~375 | ~525 | ~600 | No, está justo en el tope: en vigilancia |
 
 **Desvío de las tareas de corrección (2026-11-14):** el bloque 10b, una corrección, midió 128 líneas contra ~40 de estimación original: 3,2 veces, 2,3 veces el central y 2,0 veces el techo. Ningún bloque de funciones pasó de 1,60. La corrección en sí fue chica, pero el test que reproduce el defecto pidió cambiar el canal falso, para que entregue los mensajes a la misma pestaña y en diferido, y sumar seis tests. Además, el test del eco viejo quedó en un segundo PR (#49), porque #47 se fusionó antes. No se incluye en el factor central: es una sola medida, y de otro tipo de tarea. Queda a decisión de quien revisa si las tareas de corrección se estiman aparte.
+
+**Decisión de quien revisa (2026-11-14): las tareas de corrección se estiman aparte, con factor 3.** Es para tareas que corrigen un defecto ya encontrado y traen un test que lo reproduce. No tienen techo aparte: 3 está apenas por debajo de lo que midió 10b (3,2). Las demás tareas siguen con 1,4 de central y 1,6 de techo.
+
+Clasificación de las tareas pendientes [SUPUESTO, a confirmar por quien revisa]: W-34 (desplazamiento de fondo con el diálogo abierto) y W-35 (Atrás) son correcciones de defectos anotados arriba. W-31, W-32, W-33, W-37 y W-39 no lo son.
+
+| Tareas del bloque 11 | Antes | Factor | Central | Techo |
+|---|---|---|---|---|
+| W-31 a W-33 | ~310 | 1,4 / 1,6 | ~434 | ~496 |
+| W-37 | ~10 | 1,4 / 1,6 | ~14 | ~16 |
+| W-39 | ~15 | 1,4 / 1,6 | ~21 | ~24 |
+| W-34 (corrección) | ~20 | 3 | ~60 | ~60 |
+| W-35 (corrección) | ~20 | 3 | ~60 | ~60 |
+| **Bloque 11** | **~375** | | **~589** | **~656** |
+
+Con el factor de corrección, el bloque 11 queda en ~589 de central, a 11 líneas del tope, y en ~656 con el techo, que pasa de 600. Por la regla supuesta de arriba queda **en vigilancia**. Con la partición prevista:
+
+| Parte | Tareas | Central | Techo |
+|---|---|---|---|
+| 11a | W-31 (~217 / ~248), W-33 (~109 / ~124), W-34 (~60), W-35 (~60) y W-39 (~21 / ~24) | ~467 | ~516 |
+| 11b | W-32 (~109 / ~124) y W-37 (~14 / ~16) | ~123 | ~140 |
+
+Ninguna parte pasa de 600, ni siquiera con el techo. La decisión de partir el bloque 11 desde el principio sigue pendiente de quien revisa. Esta tabla reemplaza la fila del bloque 11 en "Lo que falta queda así".
 
 **Dependencias previstas, a justificar en su bloque:** `jsdom` y Testing Library en W-07 (primer test de componente), primitivas Radix a evaluar en W-09 (ADR-002), Playwright en W-29 y axe en W-32 (ADR-002).
 
