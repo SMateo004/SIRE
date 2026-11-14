@@ -3,11 +3,15 @@ import { fakeLocks } from '../testing/fake-locks';
 
 // Dos pestañas: cada import tras resetModules es una memoria de sesión aparte, y lo único que
 // comparten es lo que comparte un navegador: la cola del lock y el canal.
+// Como en el navegador, un mensaje llega a toda otra instancia con el mismo nombre, también a las de
+// la misma pestaña.
 class FakeBroadcastChannel {
   static open = new Set<FakeBroadcastChannel>();
+  static created = 0;
   onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
   constructor(readonly name: string) {
     FakeBroadcastChannel.open.add(this);
+    FakeBroadcastChannel.created++;
   }
   postMessage(data: unknown) {
     for (const other of FakeBroadcastChannel.open) {
@@ -26,6 +30,7 @@ let locks: ReturnType<typeof fakeLocks>;
 beforeEach(() => {
   locks = fakeLocks();
   FakeBroadcastChannel.open.clear();
+  FakeBroadcastChannel.created = 0;
   vi.stubGlobal('BroadcastChannel', FakeBroadcastChannel);
   vi.stubGlobal('navigator', { locks });
 });
@@ -158,13 +163,71 @@ describe('refresh entre pestañas', () => {
 
   it('dejar de escuchar cierra el canal', async () => {
     const tab = await openTab();
-    FakeBroadcastChannel.open.clear();
 
+    // La pestaña ya escucha: volver a escuchar usa el mismo canal.
     const stop = tab.listenToOtherTabs();
     expect(FakeBroadcastChannel.open.size).toBe(1);
 
     stop();
     expect(FakeBroadcastChannel.open.size).toBe(0);
+  });
+});
+
+describe('eco del propio aviso (W-38)', () => {
+  it('la pestaña que avisa no adopta su propio aviso de renovación', async () => {
+    const tab = await openTab();
+    const current = crypto.randomUUID();
+    tab.setAccessToken(current, 'full');
+
+    tab.announceRenewal(crypto.randomUUID(), 'full');
+
+    expect(tab.getAccessToken()).toBe(current);
+  });
+
+  it('la pestaña que avisa la salida no se cierra por su propio aviso', async () => {
+    const tab = await openTab();
+    tab.setAccessToken(crypto.randomUUID(), 'full');
+
+    tab.announceSignOut();
+
+    expect(tab.getAccessToken()).not.toBeNull();
+  });
+
+  it('el aviso de otra pestaña sí se adopta', async () => {
+    const first = await openTab();
+    const second = await openTab();
+    const renewed = crypto.randomUUID();
+
+    second.announceRenewal(renewed, 'full');
+
+    expect(first.getAccessToken()).toBe(renewed);
+    expect(first.getTokenScope()).toBe('full');
+  });
+
+  it('reconoce su propio aviso aunque llegue por otra instancia del canal', async () => {
+    const tab = await openTab();
+    const spy = new FakeBroadcastChannel('sisrep-session');
+    const seen: unknown[] = [];
+    spy.onmessage = (event) => seen.push(event.data);
+    const current = crypto.randomUUID();
+    tab.setAccessToken(current, 'full');
+    tab.announceRenewal(crypto.randomUUID(), 'full');
+    expect(seen).toHaveLength(1);
+    spy.close();
+
+    new FakeBroadcastChannel('sisrep-session').postMessage(seen[0]);
+
+    expect(tab.getAccessToken()).toBe(current);
+  });
+
+  it('avisar reutiliza el canal de la pestaña en vez de abrir uno por aviso', async () => {
+    const tab = await openTab();
+    const before = FakeBroadcastChannel.created;
+
+    tab.announceRenewal(crypto.randomUUID(), 'full');
+    tab.announceSignOut();
+
+    expect(FakeBroadcastChannel.created).toBe(before);
   });
 });
 
