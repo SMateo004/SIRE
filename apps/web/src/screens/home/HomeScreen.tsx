@@ -6,6 +6,7 @@ import { Notice } from '../../design/Notice';
 import { authedRequest } from '../../session/authed-request';
 import { signOut } from '../../session/sign-out';
 import styles from './HomeScreen.module.css';
+import { useStayOnBack } from './useStayOnBack';
 
 // Solo lo que esta pantalla muestra; el resto de la respuesta de /auth/me no se usa todavía.
 const meResponse = z.object({ user: z.object({ username: z.string() }) });
@@ -14,6 +15,7 @@ export function HomeScreen() {
   const [username, setUsername] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const [signingOut, setSigningOut] = useState(false);
+  useStayOnBack();
 
   useEffect(() => {
     let mounted = true;
