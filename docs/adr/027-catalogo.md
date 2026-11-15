@@ -19,16 +19,16 @@ Nombres conceptuales; en base y código van en inglés (ADR-014).
 5. **Equivalencias simétricas.** Una sola fila por par, con `producto_a < producto_b` (CHECK) y UNIQUE, tipo IDENTICO o ALTERNATIVO, y notas. Se lee con una vista en los dos sentidos. **No se infiere transitividad:** que A equivalga a B y B a C no crea A con C.
 6. **Atributos configurables.** Catálogo `atributo_definicion` (clave, etiqueta, tipo texto, número, booleano o lista; unidad, obligatorio, filtrable, categorías a las que aplica) y valores en `producto.atributos` JSONB, **validados en el servidor contra el catálogo**. Índice GIN para los filtrables. Un cambio de tipo con valores existentes se rechaza.
 7. **Permisos.** `producto.ver`, `producto.crear`, `producto.editar` y los de gestión de ADR-006. Todo cambio deja auditoría.
-8. **Búsqueda por texto en dos niveles [SUPUESTO].** Primero se buscan las coincidencias exactas: todas las palabras, sin importar tildes ni terminaciones. **Con 20 o más coincidencias exactas no se muestran parciales**, ni cuentan en las facetas. Con menos de 20, las parciales se agregan después de las exactas. Una parcial exige que cada palabra de 3 letras o más se parezca a una del nombre. Se eligió así porque el `OR` entre los dos índices no entra en 300 ms con 50.000 productos (`docs/rendimiento-buscador.md`).
+8. **Búsqueda por texto: exactas y, debajo, parciales siempre [DUEÑO, 2026-11-15; `docs/decisiones-piloto.md`, decisión 20].** Primero se buscan las coincidencias exactas: todas las palabras, sin importar tildes ni terminaciones. Debajo de las exactas de la página se muestran **siempre** hasta **10 parciales**, también cuando hay 20 o más exactas. Una parcial exige que cada palabra de 3 letras o más se parezca a una del nombre. Las parciales se buscan después de las exactas, en la misma sentencia, sin un `OR` entre los dos índices, y **no cuentan en las facetas**: las facetas salen solo de las exactas. Reemplaza el supuesto anterior, que ocultaba las parciales con 20 o más exactas.
 
    | Búsqueda | Exactas | Qué ve el vendedor |
    |---|---|---|
-   | `filtro de aceite` | 20 o más | Solo filtros de aceite. "Filtro de aire" no aparece ni suma en las facetas. |
-   | `radiador aluminio` | 8, por ejemplo | Esos 8 primero; después, los parecidos que tengan las dos palabras. |
-   | `pastiya freno` | 0 | "Pastilla de freno", por parecido de cada palabra. |
-   | `filtro aseite` | 0 | "Filtro de aceite". "Filtro de aire" no aparece, porque "aire" no se parece a "aseite". |
+   | `filtro de aceite` | 20 o más | 20 filtros de aceite y, debajo, hasta 10 parecidos. Las facetas cuentan solo los filtros de aceite. |
+   | `radiador aluminio` | 8, por ejemplo | Esos 8 primero; después, hasta 10 parecidos que tengan las dos palabras. |
+   | `pastiya freno` | 0 | Hasta 10 parecidos, empezando por "Pastilla de freno". |
+   | `filtro aseite` | 0 | Hasta 10 parecidos, empezando por "Filtro de aceite". "Filtro de aire" no aparece, porque "aire" no se parece a "aseite". |
 
-   **Decisión del dueño, pendiente:** si acepta ocultar las parciales cuando hay 20 o más exactas. El riesgo es que el vendedor no vea una alternativa cercana sin refinar la búsqueda. Si no lo acepta, hay que volver a medir, porque mostrar siempre las parciales es lo que hizo fallar el límite de 300 ms. Las equivalencias registradas no dependen de esta regla.
+   **Medición (2026-11-15, CI, 50.000 productos, 4 búsquedas a la vez, mediana de 3 corridas):** el p95 es de 180 ms en texto, 176 ms en tipeo, 143 ms en vehículo y 181 ms en facetas. Todas las clases quedan bajo 300 ms (`docs/rendimiento-buscador.md`, "Parciales siempre visibles"). Las equivalencias registradas no dependen de esta regla.
 
 ## Alternativas descartadas
 
@@ -52,7 +52,7 @@ Nombres conceptuales; en base y código van en inglés (ADR-014).
 - Atributo nuevo sin deploy: aparece en el formulario y en los filtros; un valor de tipo inválido da 422; un atributo obligatorio de otra categoría no se exige.
 - Sin `producto.ver_costo`, ninguna respuesta del catálogo trae costo.
 - Rendimiento: p95 < 300 ms con 50.000 productos.
-- Búsqueda en dos niveles: "pastiya freno" y "bugia platino" encuentran el producto correcto, también filtrando por vehículo.
+- Búsqueda por texto: "pastiya freno" y "bugia platino" encuentran el producto correcto, también filtrando por vehículo. Con 20 o más exactas, las parciales van debajo de todas ellas y con tope de 10.
 
 ## Estimación
 

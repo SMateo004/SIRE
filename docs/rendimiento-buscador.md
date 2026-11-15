@@ -35,7 +35,7 @@ El endpoint de búsqueda (`GET /api/v1/catalog/search`, aún sin implementar) ti
 
 Un filtro o una faceta que dependa del stock rompe la condición 2, así que no se agrega sin volver a medir (punto 4 de abajo).
 
-La consulta de referencia está en `catalog-search.perf.test.ts`. Además de estas dos condiciones, busca en dos niveles (sección siguiente), y el endpoint tiene que hacer lo mismo.
+La consulta de referencia está en `catalog-search.perf.test.ts`. Además de estas dos condiciones, busca primero las exactas y, después, siempre hasta 10 parciales que no cuentan en las facetas ("Parciales siempre visibles", al final). El endpoint tiene que hacer lo mismo. Las secciones de las corridas en CI que siguen cuentan cómo se llegó a la búsqueda en dos niveles, que esa regla reemplaza.
 
 ## Primera corrida en CI: falló, y qué cambió
 
@@ -60,7 +60,7 @@ p95 total: 386,9 ms. Las mediciones de arriba se hicieron en una PC con más CPU
 
 Con 2 CPU en local, p95 antes y después: texto de 295 a unos 70 ms; facetas de 505 a unos 75 ms. En las 18 búsquedas de la prueba, los 20 primeros resultados fueron idénticos a los de antes.
 
-**Consecuencia funcional.** Si hay 20 o más coincidencias exactas, las parciales ya no aparecen ni cuentan en las facetas. Es un [SUPUESTO] que decide el dueño (ADR-027 §8). Con datos reales conviene revisarlo con la tabla de 50 consultas de BUS-01.
+**Consecuencia funcional (reemplazada el 2026-11-15).** Con 20 o más coincidencias exactas, las parciales dejaban de aparecer y de contar en las facetas. El dueño decidió mostrarlas siempre (decisión 20). La consulta y la medición nuevas están en "Parciales siempre visibles".
 
 Las tablas de margen de arriba se midieron con la consulta anterior: sirven para comparar variantes, no como valores actuales.
 
@@ -87,6 +87,35 @@ El job `search-performance` mide 3 corridas sobre los mismos 50.000 productos. C
 3. **No sirve un tope de candidatos** (variante E): no mejora el p95 frente a D y puede dejar fuera los resultados más relevantes.
 4. **Volver a medir si se agrega un filtro "solo con stock"** o facetas por stock: ahí el cruce con stock se hace sobre todas las coincidencias, y esta medición no lo cubre.
 5. **Agregar una clase con stock real** a `catalog-search.perf.test.ts` en cuanto exista `stock_balance` (HITO 5), y luego medir en la API (BUS-07).
+
+## Parciales siempre visibles (2026-11-15)
+
+**Regla nueva (decisión 20 del dueño, ADR-027 §8):** debajo de las exactas de la página se muestran siempre hasta 10 parciales, también con 20 o más exactas. Las parciales se buscan después de las exactas, en la misma sentencia y sin un `OR` entre los índices. Las facetas cuentan solo las exactas.
+
+**Forma de la consulta** (`catalog-search.perf.test.ts`, commit 8b7a41d): las exactas se leen una sola vez, en un CTE `MATERIALIZED`. Las parciales usan el trigrama por palabra, excluyen las exactas, se ordenan por parecido y se cortan en 10. La página une las 20 primeras exactas con las parciales, y las facetas leen solo las exactas.
+
+**Medición en CI** (PR #60, corrida 43755885348): 50.000 productos, 4 búsquedas a la vez, 300 muestras por clase y mediana de 3 corridas. La comparación es con la corrida de `main` en a5133d6, que usa la regla anterior.
+
+| Clase | p95 antes (ms) | p95 por corrida (ms) | p95 ahora (ms, mediana) | p99 (ms) | Margen frente a 300 ms |
+|---|---|---|---|---|---|
+| Texto | 83 | 183 / 180 / 170 | **180** | 214 | 120 |
+| Texto con errores de tipeo | 181 | 176 / 177 / 168 | **176** | 187 | 124 |
+| Vehículo y año + texto | 44 | 193 / 143 / 138 | **143** | 150 | 157 |
+| Vehículo con errores de tipeo | 176 | 849 / 168 / 167 | **168** | 193 | 132 |
+| Texto + facetas | 81 | 185 / 178 / 181 | **181** | 202 | 119 |
+| Texto + atributo filtrable | 47 | 80 / 83 / 85 | 83 | 92 | 217 |
+| Código exacto / por prefijo | 7 / 7 | 6 / 6 / 5 y 5 / 5 / 6 | 6 / 5 | 7 / 7 | 294 / 295 |
+| Sin resultados | 19 | 16 / 18 / 17 | 17 | 22 | 283 |
+| **Total** | 138,4 | | **160,8** | | 139,2 |
+
+**Qué muestra:**
+
+- **Las clases con texto y muchas exactas cuestan más del doble:** texto pasa de 83 a 180 ms, vehículo de 44 a 143 y facetas de 81 a 181. Es el costo de buscar las parciales en toda búsqueda. Tipeo casi no cambia, porque ya buscaba parciales.
+- **Todas las clases quedan bajo 300 ms,** y la de menor margen tiene 119 ms (facetas). No hizo falta medir la variante con las parciales en una segunda petición.
+- **Hubo un pico aislado:** en la primera corrida de "vehículo con errores de tipeo", el p95 fue de 849 ms. Las otras dos corridas dieron 168 y 167, y la regla de evaluación usa la mediana, así que no decide. No se investigó la causa: puede ser el runner, como en mediciones anteriores, pero no está comprobado.
+- **Con los datos sintéticos, "filtro de aceite" dio 20 exactas y 0 parciales:** ningún nombre del seed se parece en las dos palabras sin ser exacto. El test comprueba el orden y el tope, pero no hay un caso con exactas y parciales a la vez. Con datos reales conviene revisarlo con la tabla de 50 consultas de BUS-01.
+
+**Sin stock:** como en el resto de este documento, la medición es de SQL, sin la API y sin stock. Las variantes con stock de arriba se midieron con la consulta anterior. Con el texto en unos 180 ms, el margen para sumar stock y la API se reduce: hay que volver a medir cuando existan `stock_balance` (HITO 5) y el endpoint (BUS-07).
 
 ## Renumeración de la migración del catálogo
 
