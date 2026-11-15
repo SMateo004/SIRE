@@ -18,6 +18,7 @@ import {
   generateTemporaryPassword,
   keyedHash,
   openSecret,
+  otpauthUri,
   PasswordHasher,
 } from '../../infra/crypto/index.js';
 import { DATABASE } from '../../infra/database/index.js';
@@ -1613,6 +1614,11 @@ describe('2FA TOTP, códigos de recuperación y paso reciente (ADR-020, ADR-025)
       admin.secret.toString('hex'),
       admin.secret.toString('base64'),
       base32Encode(admin.secret),
+      // Como la muestra la web para escribirla a mano, en grupos de 4 (W-37).
+      base32Encode(admin.secret).match(/.{1,4}/g)!.join(' '),
+      // La URI del QR, tal cual y codificada (W-37).
+      otpauthUri(admin.secret, admin.username),
+      encodeURIComponent(otpauthUri(admin.secret, admin.username)),
       ...admin.recoveryCodes,
       ...admin.recoveryCodes.map(normalizeRecoveryCode),
     ];
