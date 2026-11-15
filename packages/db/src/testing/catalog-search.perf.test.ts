@@ -402,4 +402,46 @@ describe(`rendimiento del buscador con ${PRODUCT_COUNT} productos`, () => {
     expect(byVehicleWithTypo.rows.length).toBeGreaterThan(0);
     expect(byVehicleWithTypo.rows[0]?.name).toMatch(/^Filtro de aceite/);
   });
+
+  // Con el seed, ninguna búsqueda trae exactas y parciales a la vez. Se agregan, al final y sin
+  // tocar la medición de arriba, 22 productos exactos para "quetzal zorzal" y 14 parecidos
+  // ("quetzai zorzai"), que se parecen palabra por palabra pero no coinciden en el texto completo.
+  it('con exactas y parciales en la misma consulta: exactas primero, tope de 10 y sin repetir', async () => {
+    const owner = await db.connect('app_owner');
+    try {
+      await owner.query(
+        `insert into product (organization_id, name)
+         select $1, 'Quetzal zorzal repuesto de prueba ' || n from generate_series(1, 22) n
+         union all
+         select $1, 'Quetzai zorzai repuesto de prueba ' || n from generate_series(1, 14) n`,
+        [org],
+      );
+    } finally {
+      await owner.end();
+    }
+    const exactIds = new Set(
+      (
+        await pool.query<{ id: string }>(
+          `select id from product where organization_id = $1 and name like 'Quetzal zorzal %'`,
+          [org],
+        )
+      ).rows.map((row) => row.id),
+    );
+    expect(exactIds.size).toBe(22);
+
+    const [sql, params] = textStatement(org, 'quetzal zorzal');
+    const { rows } = await pool.query<{ id: string; name: string; partial: boolean }>(sql, params);
+    const exact = rows.filter((row) => !row.partial);
+    const partial = rows.filter((row) => row.partial);
+
+    expect(exact).toHaveLength(LIMIT);
+    expect(exact.every((row) => exactIds.has(row.id))).toBe(true);
+    expect(partial).toHaveLength(PARTIAL_LIMIT);
+    expect(partial.every((row) => row.name.startsWith('Quetzai zorzai'))).toBe(true);
+    // Las exactas primero: ninguna parcial antes de la última exacta.
+    expect(rows.findIndex((row) => row.partial)).toBe(LIMIT);
+    // Una parcial nunca es un producto que ya es exacto, aunque no haya entrado en la página.
+    expect(partial.some((row) => exactIds.has(row.id))).toBe(false);
+    expect(new Set(rows.map((row) => row.id)).size).toBe(rows.length);
+  });
 });
