@@ -35,3 +35,8 @@ textarea {
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
 }
+
+/* showModal() deja inerte el fondo pero no impide desplazarlo con la rueda ni con Av Pág (W-34). */
+:root:has(dialog:modal) {
+  overflow: hidden;
+}

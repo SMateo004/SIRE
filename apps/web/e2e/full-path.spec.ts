@@ -1,23 +1,11 @@
 import { randomBytes } from 'node:crypto';
-import { expect, test, type Page } from '@playwright/test';
-import { ADMIN, resetAdmin } from './support/admin';
+import { expect, test } from '@playwright/test';
+import { resetAdmin } from './support/admin';
+import { expectHome, signIn } from './support/flows';
 import { freshTotp } from './support/totp';
 
 // Esperar un paso de TOTP nuevo puede tomar hasta 30 s por cada uso.
 test.setTimeout(120_000);
-
-async function signIn(page: Page, password: string) {
-  await page.goto('/entrar');
-  await page.getByLabel('Usuario').fill(ADMIN);
-  await page.getByLabel('Contraseña', { exact: true }).fill(password);
-  await page.getByRole('button', { name: 'Entrar' }).click();
-}
-
-async function expectHome(page: Page) {
-  await expect(page.getByRole('heading', { name: 'Inicio' })).toBeVisible();
-  await expect(page.getByText(`Sesión iniciada como ${ADMIN}.`)).toBeVisible();
-  await expect(page).toHaveURL(/\/$/);
-}
 
 test('login, cambio de contraseña, enrolamiento del 2FA y entrada con TOTP', async ({ page }) => {
   const temporary = resetAdmin();
