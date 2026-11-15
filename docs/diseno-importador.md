@@ -1,6 +1,6 @@
 # Diseño del importador de productos y stock inicial
 
-Sin código. Depende de ADR-027 y del kardex del HITO 5. Usa la plantilla `docs/plantillas/plantilla-productos.xlsx`.
+Sin código. Depende de ADR-027 y del kardex del HITO 5. Usa la plantilla `docs/plantillas/plantilla-productos.xlsx`. Las tareas están en `docs/plan-importador.md`.
 
 ## Flujo
 
