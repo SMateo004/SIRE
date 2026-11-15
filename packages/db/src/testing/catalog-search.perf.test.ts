@@ -67,7 +67,6 @@ const matchesCte = (fuzzyMatch: string, extraFilter: string) => `
     from product p
     where p.organization_id = $1 and p.status = 'ACTIVE'
       and ${fuzzyMatch} ${extraFilter}
-      and not exists (select 1 from exact e where e.id = p.id)
     order by score desc, p.id
     limit ${PARTIAL_LIMIT}
   )`;
