@@ -31,7 +31,8 @@ jobs:
       # Lint con tipos, typecheck y tests importan los paquetes compilados (dist/).
       - run: pnpm build:packages
       - run: pnpm format:check
-      - run: pnpm lint
+      # El mismo `eslint .` de pnpm lint, con las carpetas de informes de Playwright presentes.
+      - run: pnpm check:lint-ignores
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
