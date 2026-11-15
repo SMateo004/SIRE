@@ -22,6 +22,11 @@ Valores por defecto para poder avanzar. Cada fila es [SUPUESTO] hasta que el due
 | 16 | Ubicaciones | — | Dueño | **[DUEÑO, 2026-11-14]** Configurables; un producto está en un solo lugar |
 | 17 | Infraestructura de la tienda | — | Dueño | **[DUEÑO, 2026-11-14]** Internet estable y PC; lector de código de barras en el futuro |
 | 18 | CRM | — | Dueño | **[DUEÑO, 2026-11-14]** El CRM es importante, con código de cliente |
+| 19 | Formato del SKU generado | `SIS-0000001` [SUPUESTO de ADR-027 §1] | Dueño | **[DUEÑO, 2026-11-15]** `SIS-0000001` |
+| 20 | Coincidencias parciales en la búsqueda | Ocultas con 20 o más exactas [SUPUESTO de ADR-027 §8] | Dueño | **[DUEÑO, 2026-11-15]** Las parciales se muestran **siempre**, debajo de las exactas. Elimina el supuesto de ADR-027 §8. Impacto en "Regla de parciales: impacto" |
+| 21 | Compatibilidad de vehículos al importar | — | Dueño | **[DUEÑO, 2026-11-15]** Opcional: un producto se puede importar sin vehículos compatibles |
+| 22 | Interruptor de la venta bajo margen | Fuera del piloto mínimo [SUPUESTO del responsable, 2026-11-14] | Dueño | **[DUEÑO, 2026-11-15]** Dentro del piloto mínimo, desactivado por defecto (confirma R-3) |
+| 23 | Dedicación del responsable del proyecto | 12 horas por semana | Responsable del proyecto | **Pendiente de confirmar.** Están confirmadas 12 horas por semana. También se dijo "18", sin unidad: no se sabe si son horas por semana ni desde cuándo. El calendario sigue con 12 |
 
 **Preguntas abiertas de la decisión 6:** ¿se cobra en dólares o solo se muestra el equivalente? ¿Quién fija el tipo de cambio?
 
@@ -33,7 +38,7 @@ Valores por defecto para poder avanzar. Cada fila es [SUPUESTO] hasta que el due
 |---|---|---|---|
 | R-1 | 2FA, app móvil y segundo ADMIN | Se mantiene el 2FA del único ADMIN. La app móvil y el segundo ADMIN pasan a la fase 2 | |
 | R-2 | CRM en el piloto | CRM mínimo: código de cliente, ficha e historial de ventas. Los recordatorios pasan a la fase 2 | |
-| R-3 | Venta bajo el margen mínimo | Se construye completa, con un interruptor del ADMIN que viene **desactivado** por defecto | |
+| R-3 | Venta bajo el margen mínimo | Se construye completa, con un interruptor del ADMIN que viene **desactivado** por defecto | **[DUEÑO, 2026-11-15]** Confirmada y dentro del piloto mínimo (decisión 22) |
 | R-4 | Estructura de ubicaciones | Sucursal → zona → estante → nivel | |
 | R-5 | Transferencias | Entran al piloto. Los permisos de transferencia vuelven a los roles Vendedor y Almacenista | |
 
@@ -127,7 +132,8 @@ Las decisiones 4, 6 y 18 siguen confirmadas: lo que cambió es la etapa en que s
 **Fuera del mínimo sin que lo pidiera el dueño** [SUPUESTO del responsable del proyecto, a confirmar]: no son "etapa 2, pedido por el dueño". Sus esquemas también se preparan, como se ve en "Reglas de crecimiento".
 
 - **PIN y estaciones:** cada vendedor usa su propia sesión.
-- **Interruptor de la venta bajo margen (R-3):** la venta bajo margen se autoriza por permiso.
+
+El interruptor de la venta bajo margen estaba en esta lista. **Desde el 2026-11-15 está dentro del mínimo** por decisión del dueño (decisión 22).
 
 **Se mantiene, porque sin esto no se puede poner en marcha:** seguridad del staging (HITO 2), pantallas de administración (HITO 3) y puesta en marcha (HITO 7).
 
@@ -184,6 +190,63 @@ Supuestos: 8 horas por dp y 4,33 semanas por mes. La revisión humana ocupa el 2
 | La persona también escribe todo | 834,4 h: 69,5 semanas, 16,1 meses | 1.406,4 h: 117,2 semanas, 27,1 meses | 1.581,6 h: 131,8 semanas, 30,4 meses |
 
 No incluye esperas externas (datos del dueño, respuesta del contador, cotización y ejecución de la prueba de penetración externa) ni correcciones que todavía no se conocen.
+
+### Ajuste por las decisiones del 2026-11-15
+
+Las tablas de arriba son las del 2026-11-14 y no se tocaron. Las decisiones 20 y 22 suman trabajo al piloto mínimo:
+
+| Partida | Base (dp) | Fuente |
+|---|---|---|
+| Interruptor de la venta bajo margen, dentro del mínimo (HITO 6) | 0,25 – 0,5 | Decisión 22. Misma partida que en el piloto completo |
+| Parciales siempre visibles: rehacer la consulta del buscador y su prueba de rendimiento, y volver a medir en CI (HITO 4) | 1 – 2 | [SUPUESTO, sin medir]. Ver "Regla de parciales: impacto" |
+| Parciales siempre visibles: la pantalla muestra dos grupos, exactas y parecidas (HITO 4) | 0,25 – 0,5 | [SUPUESTO] |
+| **Total agregado** | **1,5 – 3** | |
+
+Mismo método que arriba: el desarrollo pasa de 67 – 109,5 a 68,5 – 112,5 dp de base.
+
+| | Bajo | Central alto | Techo |
+|---|---|---|---|
+| Desarrollo con factor | 95,9 | 157,5 | 180 |
+| Correcciones | 1,5 | 1,5 | 1,5 |
+| No delegable | 9 | 21 | 21 |
+| **Total (dp)** | **106,4** | **180** | **202,5** |
+| Solo revisa, a 12 h por semana | 266,8 h: 22,2 semanas, 5,1 meses | 804 h: 67 semanas, 15,5 meses | 894 h: 74,5 semanas, 17,2 meses |
+| También escribe todo, a 12 h por semana | 851,2 h: 70,9 semanas, 16,4 meses | 1.440 h: 120 semanas, 27,7 meses | 1.620 h: 135 semanas, 31,2 meses |
+
+**Si la dedicación fuera de 18 horas por semana** (decisión 23, sin confirmar): el escenario "solo revisa" daría 14,8, 44,7 y 49,7 semanas. Es solo una cuenta y no reemplaza el calendario de 12 horas.
+
+## Regla de parciales: impacto (2026-11-15)
+
+**La decisión 20:** las coincidencias parciales se muestran siempre, debajo de las exactas. ADR-027 §8 las ocultaba cuando había 20 o más exactas, y esa regla se eligió por rendimiento.
+
+### En el rendimiento medido (`docs/rendimiento-buscador.md`)
+
+| Medición | Qué mostró | Qué implica la decisión 20 |
+|---|---|---|
+| Primera corrida en CI, con exactas y parciales unidas por un `OR` en una sola consulta | Falló. p95 total de 386,9 ms. Texto: 357 ms. Facetas: 601 ms. Vehículo con texto: 412 ms. "filtro de aceite" traía 5.750 filas, casi todas parciales | Mostrar siempre las parciales con esa forma de consulta vuelve a este resultado. Hay que escribir la consulta de otra manera |
+| Búsqueda en dos niveles (vigente): el trigrama solo corre si las exactas no llenan la página | Texto bajó de 295 a unos 70 ms de p95, y facetas de 505 a unos 75 ms, con 2 CPU en local | Con la decisión 20 el segundo nivel corre **en toda búsqueda de texto**, no solo cuando hay menos de 20 exactas. Se pierde la mayor parte de esa mejora en las búsquedas con muchas exactas |
+| Trigrama por palabra (vigente) | La clase de tipeo, que es la que más se parece a una búsqueda de parciales, tiene un p95 de 101 – 151 ms con 2 CPU en local. "filtro aseite" pasó de 5.750 a 1.456 filas | Es la mejor referencia del costo de agregar parciales siempre, pero **no está medido** sumado a las exactas, con stock y con facetas |
+| Margen con stock (variante D, la que se eligió) | p95 de 143 ms, con 157 ms de margen | Si el costo de las parciales se acerca al de la clase de tipeo, el margen se puede consumir casi entero [SUPUESTO, sin medir] |
+
+**Cómo mostrar siempre las parciales sin pasar de 300 ms** [SUPUESTO, a medir; no es una decisión]:
+
+- **Las parciales no cuentan en las facetas.** Las facetas siguen saliendo solo de las exactas, como hoy cuando hay 20 o más. Así se evita el caso de 601 ms. Hay que confirmar con el dueño que las facetas pueden ignorar las parciales.
+- **Las parciales van con tope y aparte.** Son una lista corta debajo de las exactas, por ejemplo 20, con el trigrama por palabra que ya se usa, y nunca se mezclan con la página de exactas en el mismo orden.
+- **Si aun así no entra en 300 ms:** las parciales llegan en una segunda petición, después de mostrar las exactas. El límite de 300 ms se cumple para la primera respuesta, y las parciales aparecen un momento después. Siguen siendo "siempre visibles", pero hay que definir cuánto pueden tardar.
+
+**Qué hay que volver a medir:** la prueba de rendimiento de CI (`catalog-search.perf.test.ts` y el job `search-performance`) tiene que pasar a la regla nueva, con 50.000 productos, 4 búsquedas a la vez y una clase con muchas exactas, como "filtro de aceite". La regla de evaluación sigue igual: mediana de 3 corridas y límite de 300 ms. Hasta que se mida, no se sabe si la decisión 20 entra en el límite.
+
+### En la estimación
+
+- **Suma:** 1,25 a 2,5 dp de base al HITO 4 [SUPUESTO], incluidos en "Ajuste por las decisiones del 2026-11-15".
+- **Si la medición falla:** hace falta la segunda petición, que agrega trabajo en la API y en la pantalla. Esta estimación no lo incluye.
+- **La medición de CI se vuelve parte de la ruta crítica del HITO 4:** el buscador no se cierra sin pasar el límite con la regla nueva.
+
+### Documentos que esto cambia (no aplicado)
+
+- **ADR-027 §8** (propuesto, se puede editar): el supuesto de ocultar las parciales con 20 o más exactas queda reemplazado por la decisión 20. También cambian la tabla de ejemplos y la nota de decisión pendiente del dueño.
+- **`docs/rendimiento-buscador.md`:** la "Consecuencia funcional" de la primera corrida deja de valer.
+- **`PLAN.md` línea 51:** la pregunta sobre las parciales queda respondida.
 
 ## Reglas de crecimiento (2026-11-14)
 
@@ -257,7 +320,7 @@ Algunos documentos que se citan aquí no están en `main`: `docs/ruta-urgente.md
 |---|---|---|---|---|
 | 029, autorización bajo margen por permiso | Rama `docs/ruta-urgente`, línea 21 | Autoriza quien tenga `venta.bajo_margen`, sin excepción del ADMIN | R-3 | Editarlo antes de aceptarlo: agregar el interruptor del ADMIN, desactivado por defecto. Con el interruptor apagado no se autoriza ninguna venta bajo margen, ni por permiso ni por PIN |
 | 028, impuestos con crédito fiscal | Rama `docs/ruta-urgente`, línea 28 | IVA 13 % e IT 3 % como [SUPUESTO] | Nada: coincide con la decisión 11 | Marcar las tasas como confirmadas por el dueño; sigue pendiente el contador |
-| 027, catálogo | `main`, líneas 15 y 31 | SKU generado "pendiente de confirmar"; si los parecidos se ocultan cuando hay 20 o más exactos | Nada: la decisión 13 lo confirma | Marcar el SKU generado como confirmado. El formato `SIS-0000001` sigue sin confirmar, y la decisión 15 no responde lo de los 20 exactos |
+| 027, catálogo | `main`, líneas 15 y 31 | SKU generado "pendiente de confirmar"; si los parecidos se ocultan cuando hay 20 o más exactos | Nada: la decisión 13 lo confirma | Marcar el SKU generado y su formato `SIS-0000001` como confirmados (decisión 19). **La decisión 20 contradice §8:** las parciales se muestran siempre, también con 20 o más exactas |
 
 ### Documentos que no son ADR
 
@@ -286,7 +349,7 @@ Algunos documentos que se citan aquí no están en `main`: `docs/ruta-urgente.md
 
 **Contradicciones más débiles, solo de redacción:** "almacén central" en `PLAN_DE_TRABAJO.md`:18, `PLAN.md`:32 y `FLUJOS.md`:185 sugiere que la central no vende, y la decisión 1 dice que sí vende. `docs/alcance-realista.md` (líneas 8 y 136) deja el lector USB dentro del MVP, y la decisión 17 lo deja para el futuro.
 
-**Preguntas de `PLAN.md` que estas respuestas resuelven en parte:** la línea 50 (SKU generado: lo confirma la decisión 13, pero no el formato) y la línea 51 (parciales con 20 o más exactos: la decisión 15 no lo resuelve).
+**Preguntas de `PLAN.md` que estas respuestas resuelven:** la línea 50 (SKU generado y su formato: decisiones 13 y 19) y la línea 51 (parciales con 20 o más exactas: la decisión 20 dice que se muestran siempre).
 
 **Sin contradicciones:** `docs/diseno-importador.md`. Las decisiones 12 a 15 coinciden con los documentos actuales: el catálogo se carga por importador (D-01), hay código propio, OEM y de proveedor, y ADR-027 ya muestra coincidencias parciales.
 
