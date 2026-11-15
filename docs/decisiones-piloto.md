@@ -95,11 +95,11 @@ Los resultados esperados son [SUPUESTO] hasta que el contador los valide en la s
 | `docs/ruta-urgente.md` DP-2 y DP-3 (en la rama `docs/ruta-urgente`) | El PIN vuelve al piloto; cierre de caja y cotizaciones mínimos entran |
 | `docs/adr/004` | Se define si se cobra en USD |
 
-## Piloto mínimo (propuesta, 2026-11-14)
+## Piloto mínimo (elegido por el dueño, 2026-11-14)
 
-Propuesta del responsable del proyecto. **Pendiente de aprobación** de quien revisa y del dueño.
+**Elección del dueño [DUEÑO, 2026-11-14]:** piloto mínimo ahora, completo después. Lo que queda fuera del mínimo pasa a la **etapa 2, pedida por el dueño**: no se descarta, va después del piloto.
 
-| Dentro | Fuera (pasa a después del piloto) |
+| Dentro del piloto mínimo | Etapa 2, pedido por el dueño |
 |---|---|
 | Catálogo, con SKU generado si falta (decisión 13) y código propio más OEM (decisión 14) | Transferencias (R-5) |
 | Importador de Excel, con el catálogo vacío al empezar (decisión 12) | CRM, también el mínimo (R-2) |
@@ -110,13 +110,26 @@ Propuesta del responsable del proyecto. **Pendiente de aprobación** de quien re
 | Venta con alerta de margen, IVA 13 % e IT 3 % editables, y autorización bajo margen | |
 | Cotización impresa (decisión 5) | |
 
-**Lo que contradice respuestas del dueño:** el dueño confirmó el cierre de caja diario dentro del piloto (decisión 4), los registros en dólares (decisión 6) y que el CRM es importante (decisión 18). Para dejarlos fuera hace falta que el dueño acepte posponerlos.
+### Etapa 2, pedido por el dueño
 
-**Lo que la propuesta no nombra** [SUPUESTO, a confirmar]:
+Lo que el dueño pidió y queda para después del piloto mínimo, con la decisión de la que sale:
 
-- **PIN y estaciones:** quedan fuera. Cada vendedor usa su propia sesión.
-- **Interruptor de la venta bajo margen (R-3):** queda fuera. La venta bajo margen se autoriza por permiso.
-- **Se mantiene, porque sin esto no se puede poner en marcha:** seguridad del staging (HITO 2), pantallas de administración (HITO 3) y puesta en marcha (HITO 7).
+| Pospuesto | Sale de |
+|---|---|
+| Transferencias entre sucursales, con sus permisos para Vendedor y Almacenista | R-5 |
+| CRM con código de cliente, ficha e historial de ventas. Los recordatorios ya estaban en la fase 2 | Decisión 18 y R-2 |
+| Cierre de caja diario | Decisión 4 |
+| Cobro y registros en USD, con tipo de cambio diario editable | Decisión 6 |
+| Ubicaciones jerárquicas: sucursal → zona → estante → nivel | Decisión 16 y R-4 |
+
+Las decisiones 4, 6 y 18 siguen confirmadas: lo que cambió es la etapa en que se construyen, no la decisión.
+
+**Fuera del mínimo sin que lo pidiera el dueño** [SUPUESTO del responsable del proyecto, a confirmar]: no son "etapa 2, pedido por el dueño". Sus esquemas también se preparan, como se ve en "Reglas de crecimiento".
+
+- **PIN y estaciones:** cada vendedor usa su propia sesión.
+- **Interruptor de la venta bajo margen (R-3):** la venta bajo margen se autoriza por permiso.
+
+**Se mantiene, porque sin esto no se puede poner en marcha:** seguridad del staging (HITO 2), pantallas de administración (HITO 3) y puesta en marcha (HITO 7).
 
 ### Reestimación del piloto mínimo
 
@@ -171,6 +184,41 @@ Supuestos: 8 horas por dp y 4,33 semanas por mes. La revisión humana ocupa el 2
 | La persona también escribe todo | 834,4 h: 69,5 semanas, 16,1 meses | 1.406,4 h: 117,2 semanas, 27,1 meses | 1.581,6 h: 131,8 semanas, 30,4 meses |
 
 No incluye esperas externas (datos del dueño, respuesta del contador, cotización y ejecución de la prueba de penetración externa) ni correcciones que todavía no se conocen.
+
+## Reglas de crecimiento (2026-11-14)
+
+El esquema del piloto mínimo tiene que poder crecer hacia la etapa 2 **sin migraciones destructivas**. Valen estas reglas desde la primera migración de los HITOS 4 a 6:
+
+1. **La etapa 2 solo agrega.** Puede crear tablas, columnas que admitan nulo o con valor por defecto, valores nuevos en un enum, índices nuevos, y claves foráneas sobre columnas que hoy quedan en nulo.
+2. **Lo que la etapa 2 no puede hacer:** borrar o renombrar tablas o columnas, cambiar el tipo de una columna, volver obligatoria una columna que ya tiene datos, ni reinterpretar datos viejos (por ejemplo, que una columna pase a significar otra cosa).
+3. **Ninguna consulta ni bloqueo de stock asume una sola sucursal:** `branch_id` va siempre explícito, aunque en el piloto haya una sola.
+4. **Lo que el mínimo no usa se guarda igual con su valor neutro:** la moneda en `BOB`, la estación en nulo y el cliente en nulo. Así el pasado queda completo cuando llegue la etapa 2.
+5. **Cada PR de esquema de los HITOS 4 a 6** dice en su descripción qué columna de la tabla de abajo agrega, y comprueba que existe. Hoy esa comprobación es manual. Volverla automática es una tarea de código que no está escrita.
+
+"Existe" quiere decir que ya está en `main` (migraciones 0000 a 0013). "A crear" quiere decir que entra con el piloto mínimo, en el hito indicado, y todavía no existe. Los nombres de las tablas que faltan coinciden con los de `docs/equivalencias-tablas.md`, salvo `cash_closing`, que ese documento todavía no tiene [SUPUESTO: nombre propuesto aquí].
+
+| Pospuesto | Qué lo prepara | Estado | Qué agrega la etapa 2, solo sumando |
+|---|---|---|---|
+| **Transferencias** | `branch.is_central`, con una sola central por organización | Existe (0001) | Tablas `transfer` y `transfer_item`, con los estados de `CLAUDE.md` §6 |
+| | Permisos `transferencia.solicitar`, `enviar`, `recibir` y `cancelar` en el catálogo | Existen; por defecto solo los tiene ADMIN (0012, ADR-006) | Asignarlos a Vendedor y Almacenista es un cambio de datos en `role_permission` (ADR-036 propuesto), no de esquema |
+| | Ubicación EN_TRÁNSITO creada por el sistema en cada sucursal, desde el alta de la sucursal | A crear (HITO 5) | Nada: ya existe en cada sucursal |
+| | `stock_movement` con `branch_id` y `location_id` obligatorios, y una referencia genérica al documento (tipo e id) | A crear (HITO 5) | Movimientos que apuntan a la transferencia, sin columnas nuevas |
+| | Enum de tipos de movimiento con los de transferencia ya reservados | A crear (HITO 5) | Nada, o un valor más si hiciera falta |
+| **CRM** | `sale.customer_id`, que admite nulo y queda en nulo en todo el piloto | A crear (HITO 6) | Tablas `customer` (con código único por organización [SUPUESTO]), `customer_vehicle` y `customer_interaction`. La clave foránea de `sale.customer_id` a `customer` se agrega después; como todas las filas están en nulo, no hay que tocar datos |
+| | Permiso `cliente.gestionar` | Existe; Vendedor lo tiene por defecto (0012) | Nada |
+| **Cierre de caja** | `sale_payment`: un registro por pago, con método, moneda e importe | A crear (HITO 6) | Tabla `cash_closing` (sucursal, fecha, usuario, efectivo contado y diferencia) que lee los pagos del día, sin cambiar la venta |
+| | `sale.branch_id`, la fecha con zona horaria y el usuario de la sesión | A crear (HITO 6) | Nada |
+| **USD** | Cada importe en `numeric`, con una columna `currency` por documento (compra, costo adicional, venta, pago y cotización), por defecto `BOB` | A crear (HITOS 5 y 6) | Tabla `exchange_rate` (fecha, tasa, quién la cargó) y, en cada documento, una columna que admite nulo con el tipo de cambio congelado. ADR-004 ya pide guardar la moneda y el importe originales |
+| | `organization_setting` (clave y valor JSON) para la moneda principal | Existe (0001) | Una clave más, sin migración |
+| **Ubicaciones jerárquicas** | `location` con `branch_id`, `code`, un `parent_id` que admite nulo y un `kind` para el nivel | A crear (HITO 5). En el mínimo todas las filas quedan planas: `parent_id` en nulo | Filas de zona y estante como padres, completando `parent_id`. `product_branch.location_id` y los movimientos no cambian, porque siguen apuntando a la misma fila (ADR-033 propuesto) |
+| | `product_branch` con una sola ubicación por producto y sucursal (ADR-016) | A crear (HITO 5) | Nada: la regla de un solo lugar sigue igual |
+| **PIN y estaciones** (supuesto del responsable) | `workstation`, `workstation_user`, `user_pin` y `auth_session.workstation_id` | Existen (0003) | Nada de esquema; falta construir la verificación del PIN (0B.8) |
+| | `sale.seller_user_id`, `sale.session_user_id` y `sale.workstation_id`, que admite nulo | A crear (HITO 6) | Nada: con el PIN, `seller_user_id` deja de coincidir siempre con el de la sesión |
+| | La confirmación de la venta recibe una autorización con método (`SESSION` en el mínimo) | A crear (HITO 6), en el contrato de la API | El método `PIN`; es un valor nuevo del enum o del contrato |
+| **Interruptor de la venta bajo margen** (supuesto del responsable) | `organization_setting` | Existe (0001) | Una clave más, sin migración |
+| | Snapshot de costo, cargas y margen en `sale_item`, y el registro de la autorización (quién, método y motivo) | A crear (HITO 6) | Nada |
+
+**Lo que el mínimo agrega para que esto funcione:** el `parent_id` y el `kind` de `location`, la `currency` de cada documento, `sale.customer_id`, `sale.workstation_id` y la referencia genérica de `stock_movement`. Son columnas que el mínimo deja con su valor neutro. Las estimaciones del piloto mínimo no las cuentan aparte [SUPUESTO: caben en las partidas de los HITOS 5 y 6].
 
 ## Documentos que quedan contradichos (2026-11-14)
 
@@ -239,7 +287,7 @@ Son solo propuestas: ninguno está escrito ni aceptado.
 | ADR-032: moneda de cobro y de registro | ADR-004, líneas 8 y 31 | Se cobra en BOB. Ventas, compras y costos se registran también en USD con el tipo de cambio del día. El tipo de cambio es diario, editable y versionado por fecha, y cada documento congela el que usó. Antes de escribirlo hay que saber si se acepta un pago en dólares |
 | ADR-033: ubicaciones jerárquicas | ADR-016, solo la definición de "zona"; el lugar único y EN_TRÁNSITO no cambian | Sucursal → zona → estante → nivel, configurables por el admin. Cada producto ocupa un solo lugar por sucursal, en el último nivel de la jerarquía [SUPUESTO: falta confirmar si un producto puede quedar en una zona o un estante sin nivel] |
 | ADR-034: CRM mínimo en el piloto | ADR-006, línea 72, solo en lo que dice de `cliente.gestionar` | Código de cliente, ficha e historial de ventas en el piloto; los recordatorios van en la fase 2. El código de cliente es único por organización [SUPUESTO] |
-| ADR-035: alcance del piloto | La lista de "fuera del MVP" de `CLAUDE.md` §9 y `PLAN.md` §2, en lo que toca al piloto | Qué entra y qué queda fuera del piloto. Depende de la elección entre el piloto completo y el "Piloto mínimo" de esta página |
+| ADR-035: alcance del piloto | La lista de "fuera del MVP" de `CLAUDE.md` §9 y `PLAN.md` §2, en lo que toca al piloto | Piloto mínimo ahora y completo después, como eligió el dueño el 2026-11-14 (ver "Piloto mínimo"), con lo pospuesto como etapa 2 y las reglas de crecimiento de esta página |
 | ADR-036: permisos de transferencia por defecto | ADR-006 §5, la reducción B6-21 (líneas 62 y 74) | Vendedor recibe `transferencia.solicitar`. Almacenista recibe `solicitar`, `enviar` y `recibir`. `cancelar` sigue solo para ADMIN [SUPUESTO]. Solo hace falta si las transferencias entran al piloto |
 | ADR-028 (ya propuesto) | ADR-015 | IVA 13 % e IT 3 % por separado, con crédito fiscal. Se acepta cuando el contador lo valide |
 | ADR-029 (ya propuesto, a editar antes de aceptarlo) | `CLAUDE.md` §3, en la frase sobre la venta bajo margen, y ADR-018 línea 25 en ese punto | Agrega el interruptor del ADMIN, desactivado por defecto |
