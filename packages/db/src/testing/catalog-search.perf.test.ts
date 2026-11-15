@@ -411,9 +411,9 @@ describe(`rendimiento del buscador con ${PRODUCT_COUNT} productos`, () => {
     try {
       await owner.query(
         `insert into product (organization_id, name)
-         select $1, 'Quetzal zorzal repuesto de prueba ' || n from generate_series(1, 22) n
+         select $1::uuid, 'Quetzal zorzal repuesto de prueba ' || n from generate_series(1, 22) n
          union all
-         select $1, 'Quetzai zorzai repuesto de prueba ' || n from generate_series(1, 14) n`,
+         select $1::uuid, 'Quetzai zorzai repuesto de prueba ' || n from generate_series(1, 14) n`,
         [org],
       );
     } finally {
