@@ -195,6 +195,18 @@ El esquema del piloto mínimo tiene que poder crecer hacia la etapa 2 **sin migr
 4. **Lo que el mínimo no usa se guarda igual con su valor neutro:** la moneda en `BOB`, la estación en nulo y el cliente en nulo. Así el pasado queda completo cuando llegue la etapa 2.
 5. **Cada PR de esquema de los HITOS 4 a 6** dice en su descripción qué columna de la tabla de abajo agrega, y comprueba que existe. Hoy esa comprobación es manual. Volverla automática es una tarea de código que no está escrita.
 
+**Tarea CR-1: automatizar la regla 5 con un chequeo de migraciones destructivas en CI** (2026-11-15, pendiente, sin estimar). Va antes de la primera migración del HITO 5.
+
+| Qué | Detalle |
+|---|---|
+| Qué revisa | Las migraciones nuevas del PR, en `packages/db/migrations/`, comparadas con la rama base |
+| Falla si encuentra | `DROP TABLE`, `DROP COLUMN`, `RENAME`, `ALTER COLUMN … TYPE`, `SET NOT NULL` sobre una columna existente, `DROP TYPE` o un valor de enum quitado, y `TRUNCATE` o `DELETE` sin filtro |
+| Excepción | Una migración destructiva pasa solo con una marca explícita en el archivo, con el motivo y el ADR que la aprueba. La marca se ve en la revisión del PR |
+| Hecho cuando | Un trabajo de CI falla con una migración de prueba que borra una columna y pasa con una que solo agrega. El test principal falla al romper el chequeo |
+| Qué no cubre | Reinterpretar datos viejos, el segundo punto de la regla 2: no se detecta leyendo SQL. Tampoco comprueba que el PR agregue la columna de preparación que le toca, que es la otra mitad de la regla 5. Las dos cosas siguen siendo revisión manual |
+
+La forma de la marca y la herramienta son [SUPUESTO, a decidir en la tarea]: un script propio que lea el SQL, o una herramienta existente, que sería una dependencia nueva y llevaría su motivo.
+
 "Existe" quiere decir que ya está en `main` (migraciones 0000 a 0013). "A crear" quiere decir que entra con el piloto mínimo, en el hito indicado, y todavía no existe. Los nombres de las tablas que faltan coinciden con los de `docs/equivalencias-tablas.md`, salvo `cash_closing`, que ese documento todavía no tiene [SUPUESTO: nombre propuesto aquí].
 
 | Pospuesto | Qué lo prepara | Estado | Qué agrega la etapa 2, solo sumando |
@@ -301,4 +313,5 @@ Son solo propuestas: ninguno está escrito ni aceptado.
 | P-3 | Con un solo ADMIN, ¿quién crea los usuarios? ¿Solo el ADMIN? ¿Hace falta delegarlo? | Dueño | El runbook del ADMIN único y la carga inicial de usuarios |
 | P-4 | Un ejemplo real de una compra con costos de importación: factura, flete, aduana y otros, con montos y cómo se reparten hoy | Dueño | La puerta del HITO 5 (prorrateo con un caso real) |
 | P-5 | ¿El contador valida el IVA del 13 % y el IT del 3 %, y el modelo de crédito fiscal de esta página? | Contador | La puerta del HITO 6 |
+| P-6 | En el piloto mínimo, que deja fuera el USD: ¿las compras guardan la moneda original y el tipo de cambio de cada compra? Si los costos de importación vienen en dólares y solo se guarda el importe en bolivianos, el costo real no se puede revisar después, y la etapa 2 no puede reconstruir los registros en USD del pasado. La plantilla de Excel ya pide la moneda del costo (BOB o USD) | Dueño, y el contador para el tipo de cambio | El esquema de compras del HITO 5 (columnas `currency` y tipo de cambio congelado) y la puerta del HITO 5 |
 
