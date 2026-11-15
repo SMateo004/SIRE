@@ -71,6 +71,16 @@ jobs:
       - run: scripts/e2e-db.sh "$GITHUB_ENV"
       - run: pnpm --filter @sisrep/web exec playwright install --with-deps chromium
       - run: pnpm --filter @sisrep/web e2e
+      # Solo si falla (W-39). Las trazas guardan lo escrito en los campos (temporal, clave y códigos,
+      # ficticios y de una base desechable): retención corta.
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-informe-y-trazas
+          path: |
+            apps/web/playwright-report/
+            apps/web/test-results/
+          retention-days: 3
 
   search-performance:
     name: Rendimiento del buscador (50.000 productos, p95 < 300 ms)
