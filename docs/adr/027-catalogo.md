@@ -28,7 +28,7 @@ Nombres conceptuales; en base y código van en inglés (ADR-014).
    | `pastiya freno` | 0 | Hasta 10 parecidos, empezando por "Pastilla de freno". |
    | `filtro aseite` | 0 | Hasta 10 parecidos, empezando por "Filtro de aceite". "Filtro de aire" no aparece, porque "aire" no se parece a "aseite". |
 
-   **Medición (2026-11-15, CI, 50.000 productos, 4 búsquedas a la vez, mediana de 3 corridas):** el p95 es de 180 ms en texto, 176 ms en tipeo, 143 ms en vehículo y 181 ms en facetas. Todas las clases quedan bajo 300 ms (`docs/rendimiento-buscador.md`, "Parciales siempre visibles"). Las equivalencias registradas no dependen de esta regla.
+   **Medición (2026-11-15, CI, 50.000 productos, 4 búsquedas a la vez, mediana de 3 corridas):** en tres mediciones, el p95 fue de 178 a 190 ms en texto, 173 a 179 ms en tipeo, 195 a 199 ms en vehículo (el 143 de la primera medición fue un valor bajo) y 181 a 194 ms en facetas. Todas las clases quedan bajo 300 ms, con un margen mínimo de unos 101 ms, en vehículo (`docs/rendimiento-buscador.md`, "Parciales siempre visibles"). Las equivalencias registradas no dependen de esta regla.
 
 ## Alternativas descartadas
 

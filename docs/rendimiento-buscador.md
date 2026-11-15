@@ -100,7 +100,7 @@ El job `search-performance` mide 3 corridas sobre los mismos 50.000 productos. C
 |---|---|---|---|---|---|
 | Texto | 83 | 183 / 180 / 170 | **180** | 214 | 120 |
 | Texto con errores de tipeo | 181 | 176 / 177 / 168 | **176** | 187 | 124 |
-| Vehículo y año + texto | 44 | 193 / 143 / 138 | **143** | 150 | 157 |
+| Vehículo y año + texto | 44 | 193 / 143 / 138 | **143** (ver abajo: 195–199) | 150 | 157 (~101) |
 | Vehículo con errores de tipeo | 176 | 849 / 168 / 167 | **168** | 193 | 132 |
 | Texto + facetas | 81 | 185 / 178 / 181 | **181** | 202 | 119 |
 | Texto + atributo filtrable | 47 | 80 / 83 / 85 | 83 | 92 | 217 |
@@ -108,12 +108,25 @@ El job `search-performance` mide 3 corridas sobre los mismos 50.000 productos. C
 | Sin resultados | 19 | 16 / 18 / 17 | 17 | 22 | 283 |
 | **Total** | 138,4 | | **160,8** | | 139,2 |
 
+**Tres mediciones con la misma consulta** (p95 en ms, mediana de 3 corridas; commits 8b7a41d, 42d5bee y f9c973f del PR #60). El caso de exactas y parciales inserta sus productos después de medir, así que no cambia lo que se mide: las diferencias son variación entre corridas del runner.
+
+| Clase | 8b7a41d | 42d5bee | f9c973f | Margen mínimo |
+|---|---|---|---|---|
+| Texto | 180 | 178 | 190 | 110 |
+| Texto con errores de tipeo | 176 | 179 | 173 | 121 |
+| Vehículo y año + texto | 143 | 195 | 199 | 101 |
+| Vehículo con errores de tipeo | 168 | 175 | 178 | 122 |
+| Texto + facetas | 181 | 183 | 194 | 106 |
+| Total | 160,8 | 169,7 | 173,6 | 126,4 |
+
+En vehículo, el 143 de la primera medición fue un valor bajo (corridas de 193 / 143 / 138). Las otras dos dieron 222 / 193 / 195 y 206 / 199 / 197: **el valor representativo es de 195 a 199 ms, con un margen de unos 101 ms.**
+
 **Qué muestra:**
 
-- **Las clases con texto y muchas exactas cuestan más del doble:** texto pasa de 83 a 180 ms, vehículo de 44 a 143 y facetas de 81 a 181. Es el costo de buscar las parciales en toda búsqueda. Tipeo casi no cambia, porque ya buscaba parciales.
-- **Todas las clases quedan bajo 300 ms,** y la de menor margen tiene 119 ms (facetas). No hizo falta medir la variante con las parciales en una segunda petición.
-- **Hubo un pico aislado:** en la primera corrida de "vehículo con errores de tipeo", el p95 fue de 849 ms. Las otras dos corridas dieron 168 y 167, y la regla de evaluación usa la mediana, así que no decide. No se investigó la causa: puede ser el runner, como en mediciones anteriores, pero no está comprobado.
-- **Con los datos sintéticos, "filtro de aceite" dio 20 exactas y 0 parciales:** ningún nombre del seed se parece en las dos palabras sin ser exacto. El test comprueba el orden y el tope, pero no hay un caso con exactas y parciales a la vez. Con datos reales conviene revisarlo con la tabla de 50 consultas de BUS-01.
+- **Las clases con texto y muchas exactas cuestan más del doble:** texto pasa de 83 a unos 180–190 ms, vehículo de 44 a unos 195–199 y facetas de 81 a unos 181–194. Es el costo de buscar las parciales en toda búsqueda. Tipeo casi no cambia, porque ya buscaba parciales.
+- **Todas las clases quedan bajo 300 ms en las tres mediciones,** y la de menor margen es vehículo, con unos 101 ms. No hizo falta medir la variante con las parciales en una segunda petición.
+- **Hubo un pico que se repitió:** en "vehículo con errores de tipeo", la primera corrida de cada una de las tres mediciones dio un p95 de 849, 891 y 241 ms; las otras corridas quedaron entre 167 y 178. La regla de evaluación usa la mediana, así que no decide, pero no es un pico aislado. La causa no se investigó.
+- **Con los datos sintéticos, "filtro de aceite" dio 20 exactas y 0 parciales:** ningún nombre del seed se parece en las dos palabras sin ser exacto. Por eso el test agrega, después de medir, un caso con nombres inventados que da exactas y parciales a la vez (22 exactas y 14 parecidas): comprueba que las exactas van primero, que las parciales no pasan de 10 y que no repiten exactas. Con datos reales conviene revisarlo con la tabla de 50 consultas de BUS-01.
 
 **Sin stock:** como en el resto de este documento, la medición es de SQL, sin la API y sin stock. Las variantes con stock de arriba se midieron con la consulta anterior. Con el texto en unos 180 ms, el margen para sumar stock y la API se reduce: hay que volver a medir cuando existan `stock_balance` (HITO 5) y el endpoint (BUS-07).
 
