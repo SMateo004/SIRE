@@ -12,7 +12,16 @@ const AUDIT_EVENT_IMPORT = {
 };
 
 export default defineConfig(
-  { ignores: ['**/dist/**', '**/node_modules/**', '**/coverage/**'] },
+  {
+    ignores: [
+      '**/dist/**',
+      '**/node_modules/**',
+      '**/coverage/**',
+      // Informe y trazas de un E2E que falla (W-39): JavaScript generado por Playwright.
+      '**/playwright-report/**',
+      '**/test-results/**',
+    ],
+  },
 
   js.configs.recommended,
   tseslint.configs.recommendedTypeChecked,

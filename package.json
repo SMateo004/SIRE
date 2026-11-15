@@ -12,6 +12,7 @@
     "build:packages": "pnpm --filter \"./packages/**\" build",
     "typecheck": "pnpm build:packages && pnpm -r typecheck",
     "lint": "eslint .",
+    "check:lint-ignores": "node scripts/check-lint-ignores.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check:secrets": "node scripts/check-secrets.mjs",
