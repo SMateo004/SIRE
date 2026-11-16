@@ -11,8 +11,8 @@ Valores por defecto para poder avanzar. Cada fila es [SUPUESTO] hasta que el due
 | 5 | Cotizaciones | **Mínimas:** imprimibles, sin reservar stock y convertibles en venta | Dueño | **[DUEÑO, 2026-11-14]** Cotizaciones impresas, dentro del piloto |
 | 6 | Moneda | **BOB y USD**, con tipo de cambio configurable | Dueño | **[DUEÑO, 2026-11-14]** El cobro principal es en bolivianos; los registros también se llevan en dólares; el tipo de cambio es diario y editable |
 | 7 | Costos de importación | Lista de conceptos editable; reparto **por valor** como defecto | Dueño y contador | **[DUEÑO, 2026-11-14]** El reparto de los costos de importación lo configura el admin. Falta un ejemplo real de compra |
-| 8 | Valoración del inventario | Costo promedio ponderado | Dueño y contador | |
-| 9 | Margen mínimo | Global con excepciones: producto > categoría > global | Dueño | |
+| 8 | Valoración del inventario | Costo promedio ponderado | Dueño y contador | **[DUEÑO, 2026-11-15]** Costo promedio ponderado |
+| 9 | Margen mínimo | Global con excepciones: producto > categoría > global | Dueño | **[SUPUESTO, 2026-11-15]** Margen mínimo por producto, por categoría y global; manda el más específico: producto > categoría > global. Sigue sin confirmar; `CLAUDE.md` §3 lo marca como [DUEÑO, D-05] (ver "Contradicciones abiertas (2026-11-15)") |
 | 10 | Venta bajo margen | Autorización por **permiso que asigna el admin**, con motivo y auditoría | Dueño | |
 | 11 | Cargas tributarias | Versionadas y configurables, con compra con factura y crédito fiscal (ver abajo) | Contador | **[DUEÑO, 2026-11-14]** IVA 13 % e IT 3 %, editables. Falta la validación del contador |
 | 12 | Catálogo inicial | — | Dueño | **[DUEÑO, 2026-11-14]** El catálogo empieza vacío y se carga por Excel |
@@ -27,6 +27,10 @@ Valores por defecto para poder avanzar. Cada fila es [SUPUESTO] hasta que el due
 | 21 | Compatibilidad de vehículos al importar | — | Dueño | **[DUEÑO, 2026-11-15]** Opcional: un producto se puede importar sin vehículos compatibles |
 | 22 | Interruptor de la venta bajo margen | Fuera del piloto mínimo [SUPUESTO del responsable, 2026-11-14] | Dueño | **[DUEÑO, 2026-11-15]** Dentro del piloto mínimo, desactivado por defecto (confirma R-3) |
 | 23 | Dedicación del responsable del proyecto | 12 horas por semana | Responsable del proyecto | **Pendiente de confirmar.** Están confirmadas 12 horas por semana. También se dijo "18", sin unidad: no se sabe si son horas por semana ni desde cuándo. El calendario sigue con 12 |
+| 24 | Facetas de la búsqueda | Solo con las exactas [SUPUESTO de "Regla de parciales: impacto"] | Dueño | **[DUEÑO, 2026-11-15]** Sí: las facetas cuentan solo las exactas; las parciales no cuentan |
+| 25 | Moneda de las compras | — | Dueño | **[DUEÑO, 2026-11-15]** Las compras y el reparto de sus costos se registran en BOB. Cierra P-6 |
+| 26 | Estructura de la compatibilidad de vehículos | — | Dueño | **Lectura pendiente de confirmar (2026-11-15):** marca, modelo y año. No incluye generación ni motor |
+| 27 | Qué significa "personalizable" | — | Dueño | **Pendiente de confirmar (2026-11-15):** el admin edita valores (tasas, márgenes, conceptos, listas), no estructuras (tablas, campos, flujos) |
 
 **Preguntas abiertas de la decisión 6:** ¿se cobra en dólares o solo se muestra el equivalente? ¿Quién fija el tipo de cambio?
 
@@ -367,6 +371,31 @@ Son solo propuestas: ninguno está escrito ni aceptado.
 | ADR-028 (ya propuesto) | ADR-015 | IVA 13 % e IT 3 % por separado, con crédito fiscal. Se acepta cuando el contador lo valide |
 | ADR-029 (ya propuesto, a editar antes de aceptarlo) | `CLAUDE.md` §3, en la frase sobre la venta bajo margen, y ADR-018 línea 25 en ese punto | Agrega el interruptor del ADMIN, desactivado por defecto |
 
+## Contradicciones abiertas (2026-11-15)
+
+No se editó ningún documento ni la plantilla.
+
+| # | Qué choca | Con qué | Qué falta |
+|---|---|---|---|
+| C-1 | **Plantilla de Excel** (`docs/plantillas/plantilla-productos.xlsx`): la hoja `Productos` tiene la columna K, `Moneda`, con un ejemplo en USD (K3), y la hoja `Instrucciones` dice en B22 "Moneda: BOB o USD, la moneda de ese costo". La tarea IMP-08 de `docs/plan-importador.md` acepta BOB y USD | Decisión 25: todo en BOB | Que el dueño diga si la columna se quita, se deja fija en BOB o se mantiene para la etapa 2. La plantilla no se toca hasta esa respuesta |
+| C-2 | Decisión 6 (2026-11-14): "los registros también se llevan en dólares" | Decisión 25: compras y reparto en BOB | Si la decisión 25 vale solo para el piloto mínimo, la etapa 2 no podrá reconstruir los importes en USD de las compras pasadas (es el riesgo que planteaba P-6) |
+| C-3 | `CLAUDE.md` §3 marca la precedencia producto > categoría > global como [DUEÑO, D-05] | Decisión 9, registrada como [SUPUESTO] | Saber cuál de las dos fuentes vale. Por la precedencia de documentos manda `CLAUDE.md` hasta que se aclare |
+
+## Preguntas del importador (Q-1 a Q-8, `docs/plan-importador.md` §2)
+
+**Siguen sin respuesta las 8.** Ninguna decisión del dueño las responde; algunas las rozan:
+
+| # | Tema | Estado al 2026-11-15 |
+|---|---|---|
+| Q-1 | Sucursal del lote | Sin respuesta. El piloto mínimo tiene una sucursal, pero P-2 (cuántas abren) sigue abierta |
+| Q-2 | OEM compartido en la hoja `Compatibilidad` | Sin respuesta. La decisión 21 hace opcional la compatibilidad, pero no dice a qué producto va un OEM repetido |
+| Q-3 | Fila sin código interno con un OEM que ya existe | Sin respuesta |
+| Q-4 | Alta de vehículos desde el importador | Sin respuesta. La decisión 26, si se confirma, quita la generación de la estructura, que era parte del problema |
+| Q-5 | Decimales del costo leído de Excel | Sin respuesta |
+| Q-6 | Permiso para revertir una importación | Sin respuesta |
+| Q-7 | Ubicación en texto frente a la jerarquía de R-4 | Sin respuesta. R-4 sigue sin confirmar |
+| Q-8 | Unidad del producto | Sin respuesta |
+
 ## Preguntas abiertas (2026-11-14)
 
 | # | Pregunta | Para quién | Qué bloquea |
@@ -376,5 +405,5 @@ Son solo propuestas: ninguno está escrito ni aceptado.
 | P-3 | Con un solo ADMIN, ¿quién crea los usuarios? ¿Solo el ADMIN? ¿Hace falta delegarlo? | Dueño | El runbook del ADMIN único y la carga inicial de usuarios |
 | P-4 | Un ejemplo real de una compra con costos de importación: factura, flete, aduana y otros, con montos y cómo se reparten hoy | Dueño | La puerta del HITO 5 (prorrateo con un caso real) |
 | P-5 | ¿El contador valida el IVA del 13 % y el IT del 3 %, y el modelo de crédito fiscal de esta página? | Contador | La puerta del HITO 6 |
-| P-6 | En el piloto mínimo, que deja fuera el USD: ¿las compras guardan la moneda original y el tipo de cambio de cada compra? Si los costos de importación vienen en dólares y solo se guarda el importe en bolivianos, el costo real no se puede revisar después, y la etapa 2 no puede reconstruir los registros en USD del pasado. La plantilla de Excel ya pide la moneda del costo (BOB o USD) | Dueño, y el contador para el tipo de cambio | El esquema de compras del HITO 5 (columnas `currency` y tipo de cambio congelado) y la puerta del HITO 5 |
+| ~~P-6~~ | **Cerrada el 2026-11-15 por la decisión 25: las compras y su reparto van en BOB.** Pregunta original: en el piloto mínimo, que deja fuera el USD, ¿las compras guardan la moneda original y el tipo de cambio de cada compra? Si los costos de importación vienen en dólares y solo se guarda el importe en bolivianos, el costo real no se puede revisar después, y la etapa 2 no puede reconstruir los registros en USD del pasado. La plantilla de Excel ya pide la moneda del costo (BOB o USD) | Dueño, y el contador para el tipo de cambio | El esquema de compras del HITO 5 (columnas `currency` y tipo de cambio congelado) y la puerta del HITO 5 |
 
