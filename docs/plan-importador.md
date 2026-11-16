@@ -1,6 +1,6 @@
 # Plan de tareas: importador de productos
 
-Sin código. Detalla `docs/diseno-importador.md`, ADR-027 y la plantilla `docs/plantillas/plantilla-productos.xlsx` (rama `docs/ruta-urgente`, commit 979ffea; todavía no está en `main`), sin agregar alcance. Cada tarea cabe en **medio día o menos** (0,5 días-persona, dp) y termina en algo que se puede comprobar.
+Sin código. Detalla `docs/diseno-importador.md`, ADR-027 y la plantilla `docs/plantillas/plantilla-productos.xlsx` (en `main` desde #55, con la moneda fija en BOB desde #62), sin agregar alcance. Cada tarea cabe en **medio día o menos** (0,5 días-persona, dp) y termina en algo que se puede comprobar.
 
 **Regla de trabajo:** una tarea, un commit, con sus tests en verde. Una tarea que supere el tope se parte antes de seguir. Los tests no llevan contraseñas, tokens ni llaves literales (`CLAUDE.md` §8). El dinero es `numeric`, nunca float.
 
@@ -26,8 +26,8 @@ Cada una tiene un [SUPUESTO] para poder estimar. Ninguna se implementa sin respu
 | Q-1 | La plantilla no tiene columna de sucursal. ¿A qué sucursal entra el stock? | Columnas A–L de la hoja `Productos` | **Decidido [SUPUESTO del responsable, 2026-11-16]:** la sucursal del lote se define por configuración, sin columna en la plantilla. El piloto abre con una sucursal, la central. (Antes: el usuario elegía la sucursal al subir) |
 | Q-2 | En la hoja `Compatibilidad`, el código puede ser interno, OEM o de proveedor, y un OEM se puede repetir entre productos (ADR-027 §2). ¿A qué producto se asigna? | Instrucción B36 de la plantilla | **Decidido [SUPUESTO del responsable, 2026-11-16]:** si un OEM aparece repetido, se rechaza la fila y se reporta, sin adivinar el producto. El mensaje pide usar el código interno |
 | Q-3 | Una fila sin código interno, con un OEM o un código de proveedor que ya existe en la base: ¿es el mismo producto o uno nuevo? | El OEM no identifica un producto | Crea un producto nuevo con SKU generado y deja una advertencia de posible duplicado. **Propuesta pendiente (2026-11-16), igual al supuesto:** crear con SKU generado y marcarlo como posible duplicado en el reporte |
-| Q-4 | ¿El importador crea vehículos que no reconoce? | `docs/diseno-importador.md` dice "advertencia, no error"; VEH-01 habla de altas por importación; la generación no viene en la plantilla (`PLAN.md`) | **Decidido [SUPUESTO del responsable, 2026-11-16]:** la estructura de vehículo es la existente, marca, modelo y año (decisión 26 de `docs/decisiones-piloto.md`, lectura sin confirmar). No los crea: si el vehículo no existe, la fila se rechaza y se reporta. (Antes: solo se descartaba la compatibilidad de esa fila) |
-| Q-5 | Excel guarda los decimales en binario: el costo 4,56 de la plantilla llega como `4.5599999999999996`. ¿Con cuántos decimales se guarda el costo unitario? | Celda J3 de la hoja `Productos` | Se redondea a 4 decimales, mitad al par, y el reporte muestra el valor guardado. CSV con punto decimal. **Propuesta pendiente (2026-11-16):** redondear a 2 decimales y avisar; si se acepta, cambia IMP-06 |
+| Q-4 | ¿El importador crea vehículos que no reconoce? | `docs/diseno-importador.md` dice "advertencia, no error"; VEH-01 habla de altas por importación; la generación no viene en la plantilla (`PLAN.md`) | **Decidido [SUPUESTO del responsable, 2026-11-16], corregido el mismo día:** la estructura de vehículo es la existente, marca, modelo y año (decisión 26 de `docs/decisiones-piloto.md`, lectura sin confirmar). No los crea: si el vehículo no existe, se rechaza **solo esa compatibilidad**, el producto se conserva y el reporte lo dice. (Reemplaza el supuesto anterior del 2026-11-16, que rechazaba la fila entera) |
+| Q-5 | Excel guarda los decimales en binario: el costo 4,56 de la plantilla llega como `4.5599999999999996`. ¿Con cuántos decimales se guarda el costo unitario? | Celda J3 de la hoja `Productos` | **Decidido [SUPUESTO del responsable, 2026-11-16]:** se guarda con 4 decimales, mitad al par, y en pantalla se muestra con 2. CSV con punto decimal. **Propuesta rechazada (2026-11-16):** redondear a 2 decimales al importar y avisar |
 | Q-6 | La reversión pide "permiso propio" y el catálogo de permisos no lo tiene | `packages/shared/src/permissions.ts` solo trae `importacion.ejecutar` | Clave nueva `importacion.revertir`, solo para el admin. **Propuesta pendiente (2026-11-16), igual al supuesto:** solo el ADMIN revierte un lote |
 | Q-7 | La columna `Ubicación` es texto plano y R-4 propone sucursal → zona → estante → nivel | `docs/decisiones-piloto.md` R-4 y ADR-033 propuesto | **Decidido [SUPUESTO del responsable, 2026-11-16]:** la ubicación se importa como texto plano; la jerarquía de R-4 queda para la etapa 2. Falta decidir si un texto nuevo crea la ubicación o es error. (Antes: se comparaba con una ubicación existente) |
 | Q-8 | ¿Qué unidad lleva un producto importado? | La plantilla no tiene columna de unidad y `product.unit_id` admite nulo | Sin unidad. **Propuesta pendiente (2026-11-16):** columna de unidad opcional, por defecto "unidad"; si se acepta, cambian la plantilla e IMP-05 |
@@ -68,7 +68,7 @@ Cada una tiene un [SUPUESTO] para poder estimar. Ninguna se implementa sin respu
 | IMP-13 | D2. Marcas y categorías nuevas | El lote lista las que no existen, con cuántas filas usa cada una | IMP-11 | 0,25 |
 | IMP-14 | D3. Vehículos contra `vehicle` | Marca y modelo normalizados y años dentro del rango: reconocido. No reconocido: advertencia, y esa compatibilidad no se carga (Q-4) | IMP-10, respuesta a Q-4 | 0,5 |
 | IMP-15 | D4. Sucursal y ubicación | La sucursal elegida es del usuario (Q-1); la ubicación existe (Q-7); un producto que ya tiene otra ubicación en esa sucursal da error, porque cambiar de lugar es `REUBICACION` | HITO 5, respuestas a Q-1 y Q-7 | 0,5 |
-| IMP-16 | D4. Moneda USD | USD sin tipo de cambio vigente: error; con tipo de cambio, el lote guarda el importe y la tasa originales | Tipo de cambio construido (ADR-032) | 0,25 |
+| IMP-16 | D4. Moneda USD. **Etapa 2:** el piloto importa solo BOB (decisión 28 de `docs/decisiones-piloto.md`) | USD sin tipo de cambio vigente: error; con tipo de cambio, el lote guarda el importe y la tasa originales | Tipo de cambio construido (ADR-032) | 0,25 |
 | IMP-17 | D5. Lote en seco | Crea el lote `VALIDATED` o `WITH_ERRORS` con sus filas e incidencias, por partes y sin una transacción larga; el mismo archivo otra vez se rechaza por hash. Se mide y se informa el tiempo con 50.000 filas | IMP-12, IMP-13 | 0,5 |
 
 ### E. Endpoints y reporte
@@ -113,7 +113,7 @@ Cada una tiene un [SUPUESTO] para poder estimar. Ninguna se implementa sin respu
 
 ## 4. Estimación
 
-Suma de topes: **13,75 dp** en 32 tareas. Los topes son techos, no estimaciones.
+Suma de topes: **13,75 dp** en 32 tareas; sin IMP-16, que es de la etapa 2, el piloto suma 13,5 dp en 31 tareas. Los topes son techos, no estimaciones.
 
 `docs/diseno-importador.md` estima 4 – 6,5 dp. La diferencia sale de lo que esa estimación no contaba: librería y su ADR, migración del lote, validación contra la base separada de la validación en el archivo, permiso de reversión, concurrencia y la prueba de punta a punta. Antes de aprobar el plan conviene decidir qué estimación usa `docs/decisiones-piloto.md` para el HITO 4.
 
@@ -124,7 +124,8 @@ Suma de topes: **13,75 dp** en 32 tareas. Los topes son techos, no estimaciones.
 | 3 filas malas de 1.000: el reporte trae esas 3 y no se aplica nada | IMP-11, IMP-17 |
 | El mismo archivo corregido: se aplican las 1.000 | IMP-32 |
 | Sin costo o con costo 0; sin ubicación | IMP-08 |
-| Moneda inválida; USD sin tipo de cambio | IMP-08, IMP-16 |
+| Moneda inválida | IMP-08 |
+| USD sin tipo de cambio (**etapa 2**) | IMP-16 |
 | Código interno repetido en el archivo y contra la base; OEM repetido permitido | IMP-07, IMP-12 |
 | Fila `EJEMPLO` | IMP-07 |
 | El mismo archivo dos veces | IMP-17 |

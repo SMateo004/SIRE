@@ -42,7 +42,7 @@ Página derecha ("Sistema de Repuestos de Autos"):
 - **Stock inicial con costo:** el conteo inicial y el importador exigen **costo unitario** por ítem. No se carga stock sin costo, porque el costo promedio y la alerta de margen dependen de él.
 - **Costo real** = costo de compra + costos de ingreso prorrateados (flete, aduana, otros). Se usa para calcular margen. Método de valoración: **costo promedio ponderado** (confirmar con el dueño).
 - **Alerta de margen:** al vender, si el precio deja un margen menor al mínimo configurado (por producto/categoría/global), mostrar alerta; vender por debajo requiere permiso (rol o PIN de admin) y queda registrado.
-  - **Margen mínimo aplicable:** se resuelve por especificidad, **producto > categoría > global** [DUEÑO, D-05].
+  - **Margen mínimo aplicable:** se resuelve por especificidad, **producto > categoría > global** (niveles [DUEÑO, D-05]; orden [SUPUESTO]).
   - **Cargas tributarias:** IVA + IT, 16 % en total [DUEÑO, D-04]. Se guardan como configuración versionada y auditada, nunca como constante en el código. Cada línea de venta congela su costo real, las cargas aplicadas y el margen resultante.
   - **Margen = (precio × (1 − cargas) − costo real) / precio** [SUPUESTO: lectura A de D-04, la confirma el contador]. La lectura B (cargas sumadas al costo) da otro precio: con costo real de 100 Bs y margen del 20 %, A da 156,25 Bs y B da 145,00 Bs. La fórmula vive en un solo servicio de precios; el frontend no la recalcula.
 - **Precio aprobado para vender:** el dueño fija precio y margen **después** de conocer el costo de importación [DUEÑO, D-05] (flujo F13). Un producto con costo pero sin precio aprobado está en `PRECIO_PENDIENTE`: aparece en la búsqueda, pero no se puede vender.
