@@ -391,8 +391,8 @@ No se editó ningún documento ni la plantilla. **Estado al 2026-11-16:** C-1 y 
 | Q-1 | Sucursal del lote | **[SUPUESTO del responsable, 2026-11-16]** Se define por configuración, sin columna en la plantilla. El piloto abre con una sucursal, la central |
 | Q-2 | OEM repetido en la hoja `Compatibilidad` | **[SUPUESTO del responsable, 2026-11-16]** Se rechaza la fila y se reporta, sin adivinar el producto |
 | Q-3 | Fila sin código interno con un OEM que ya existe | **Propuesta pendiente:** crear el producto con SKU generado y marcarlo como posible duplicado en el reporte |
-| Q-4 | Vehículo que no existe | **[SUPUESTO del responsable, 2026-11-16]** La estructura de vehículo es la existente: marca, modelo y año (decisión 26, lectura sin confirmar). Si el vehículo no existe, la fila se rechaza y se reporta |
-| Q-5 | Decimales del costo leído de Excel | **Propuesta pendiente:** redondear el costo a 2 decimales al importar y avisar |
+| Q-4 | Vehículo que no existe | **[SUPUESTO del responsable, 2026-11-16], corregido el mismo día** La estructura de vehículo es la existente: marca, modelo y año (decisión 26, lectura sin confirmar). Si el vehículo no existe, se rechaza solo esa compatibilidad y se reporta; el producto se conserva. Reemplaza el supuesto anterior, que rechazaba la fila entera |
+| Q-5 | Decimales del costo leído de Excel | **[SUPUESTO del responsable, 2026-11-16]** Se guarda con 4 decimales y se muestra con 2 en pantalla. **Propuesta rechazada:** redondear a 2 decimales al importar y avisar |
 | Q-6 | Permiso para revertir un lote | **Propuesta pendiente:** solo el ADMIN puede revertir un lote |
 | Q-7 | Ubicación en texto frente a la jerarquía de R-4 | **[SUPUESTO del responsable, 2026-11-16]** La ubicación se importa como texto plano; la jerarquía queda para la etapa 2 |
 | Q-8 | Unidad del producto | **Propuesta pendiente:** columna de unidad opcional, por defecto "unidad" |
