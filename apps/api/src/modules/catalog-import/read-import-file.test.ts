@@ -177,6 +177,19 @@ describe('IMP-04: lector de xlsx y CSV', () => {
     expect(file.decompressedBytes).toBeLessThan(64 * 1024);
   });
 
+  it('cuenta el texto de las celdas: un texto compartido largo repetido en todas las celdas no pasa', () => {
+    // 1 texto de 32.000 caracteres y 50.000 filas × 12 celdas que lo usan: unos 15 MiB de XML que
+    // se expanden a 19.200 millones de caracteres al resolver las celdas.
+    const long = 'x'.repeat(32_000);
+    const rows = Array.from({ length: 50_000 }, () => Array.from({ length: 12 }, () => long));
+    const started = performance.now();
+    expectFileError(
+      () => readImportFile(buildXlsx([productsSheet(rows)])),
+      'DECOMPRESSED_TOO_LARGE',
+    );
+    expect(performance.now() - started).toBeLessThan(30_000);
+  }, 60_000);
+
   it('no evalúa fórmulas: usa el valor guardado y marca la fórmula sin valor', () => {
     const row = productRow('FICT-1');
     row[8] = { formula: '1+2', value: '3' };

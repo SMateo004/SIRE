@@ -64,7 +64,7 @@ ADR-004 ya pide `decimal.js` en un módulo único, `packages/shared/money`. El c
 **Reglas del lector**, que se prueban en IMP-04 a IMP-06:
 
 1. **Tamaño y filas:** más de 20 MB o más de 50.000 filas, rechazado (`docs/plan-importador.md` IMP-04).
-2. **Zip malicioso:** se cuenta lo descomprimido de las partes que se leen y se corta si pasa de 100 MiB en total. El tamaño que declara el zip no se usa. La justificación medida está en "Medición del tope de 100 MiB".
+2. **Zip malicioso:** se cuenta lo descomprimido de las partes que se leen y se corta si pasa de 100 MiB en total. El tamaño que declara el zip no se usa. La justificación medida está en "Medición del tope de 100 MiB". Con el mismo tope se cuenta, en caracteres, el texto ya resuelto de las celdas: un texto compartido se descomprime una vez, pero cada celda que lo usa lo repite (revisión de seguridad del bloque B).
 3. **Firma del archivo:** un archivo que empieza con la firma de OLE (`D0 CF 11 E0`) es un xlsx protegido con contraseña o un `.xls` viejo, y se rechaza con un mensaje propio. Lo que no es zip ni CSV, rechazado.
 4. **Macros:** si existe `xl/vbaProject.bin` o el tipo de contenido es `macroEnabled`, se rechaza.
 5. **Fórmulas:** nunca se evalúan; se usa el valor calculado que guardó Excel (`<v>`). Una fórmula sin valor guardado es un error de celda.

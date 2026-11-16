@@ -87,6 +87,9 @@ export function readXlsx(bytes: Uint8Array, limits: ImportLimits): XlsxContent {
   const compatibilityEntry = sheetEntry(COMPATIBILITY_SHEET);
 
   const sharedStringsEntry = entry(sharedStringsPath);
+  // Un texto compartido se lee una vez pero cada celda que lo usa lo repite: lo que cuenta para la
+  // memoria es el texto ya resuelto de todas las celdas, no solo lo descomprimido.
+  const cellText = new CellTextBudget(limits.maxDecompressedBytes);
   const sharedStrings = sharedStringsEntry
     ? readSharedStrings(bytes, sharedStringsEntry, budget, limits)
     : [];
@@ -101,6 +104,7 @@ export function readXlsx(bytes: Uint8Array, limits: ImportLimits): XlsxContent {
       limits,
     ),
     sharedStrings,
+    cellText,
     limits,
   );
   const compatibility = compatibilityEntry
@@ -114,10 +118,29 @@ export function readXlsx(bytes: Uint8Array, limits: ImportLimits): XlsxContent {
           limits,
         ),
         sharedStrings,
+        cellText,
         limits,
       )
     : null;
   return { products, compatibility, decompressedBytes: budget.bytes };
+}
+
+/** Caracteres de todas las celdas leídas, con los textos compartidos ya resueltos. */
+class CellTextBudget {
+  private used = 0;
+
+  constructor(private readonly limit: number) {}
+
+  add(chars: number): void {
+    this.used += chars;
+    if (this.used > this.limit) {
+      throw new ImportFileError(
+        'DECOMPRESSED_TOO_LARGE',
+        `El texto de las celdas suma más de ${Math.round(this.limit / 1_000_000)} millones de ` +
+          'caracteres. Divida el archivo en partes más chicas.',
+      );
+    }
+  }
 }
 
 const macros = () =>
@@ -196,6 +219,7 @@ function readSheet(
   budget: DecompressionBudget,
   collector: SheetCollector,
   sharedStrings: readonly string[],
+  cellText: CellTextBudget,
   limits: ImportLimits,
 ): SheetRow[] {
   let rowNumber = 0;
@@ -302,6 +326,7 @@ function readSheet(
         break;
       // 'str' (resultado de fórmula), 'inlineStr' y 'd' (fecha ISO) quedan como texto.
     }
+    cellText.add(text.length);
     return { kind, text };
   }
 }
