@@ -10,16 +10,22 @@ import {
   readImportFile,
 } from './index.js';
 
-// Medición que justifica el tope de 100 MB descomprimidos (ADR-037, regla 2): un libro de 50.000
-// filas en Productos y 50.000 en Compatibilidad, con datos ficticios de largo realista, y otro con
-// los textos largos. Los textos se comparten como hace Excel.
+// Medición que justifica el tope de 128 MiB descomprimidos (ADR-037, regla 2): libros de 50.000
+// filas en Productos y 50.000 en Compatibilidad, con datos ficticios de largo realista o largos, con
+// y sin las fórmulas de la plantilla en Compatibilidad. Los textos se comparten como hace Excel.
 
 const MIB = 1024 * 1024;
 const ROWS = IMPORT_LIMITS.maxRows;
 
 const pad = (text: string, length: number) => text.padEnd(length, ' x').slice(0, length);
 
-type Variant = 'realista' | 'largo' | 'con las fórmulas de la plantilla en Compatibilidad';
+const VARIANTS = [
+  'realista',
+  'largo',
+  'con las fórmulas de la plantilla en Compatibilidad',
+  'largo y con las fórmulas de la plantilla en Compatibilidad',
+] as const;
+type Variant = (typeof VARIANTS)[number];
 
 /** Las celdas G y H de la fila 5 de Compatibilidad en la plantilla real, con fórmula y valor vacío. */
 function templateFormulaCells(): (row: number) => CellSpec[] {
@@ -41,8 +47,8 @@ function templateFormulaCells(): (row: number) => CellSpec[] {
 }
 
 function workbook(variant: Variant): Uint8Array {
-  const long = variant === 'largo';
-  const formulas = variant === 'realista' || variant === 'largo' ? null : templateFormulaCells();
+  const long = variant.startsWith('largo');
+  const formulas = variant.includes('fórmulas') ? templateFormulaCells() : null;
   const products: CellSpec[][] = [PRODUCT_COLUMNS.map((c) => c.header)];
   const compat: CellSpec[][] = [COMPATIBILITY_COLUMNS.map((c) => c.header)];
   for (let i = 0; i < ROWS; i++) {
@@ -81,7 +87,7 @@ function workbook(variant: Variant): Uint8Array {
 }
 
 describe('ADR-037: tamaño de un libro de 50.000 filas', () => {
-  it.each(['realista', 'largo', 'con las fórmulas de la plantilla en Compatibilidad'] as const)(
+  it.each(VARIANTS)(
     'textos %s: entra bajo 20 MB comprimido y bajo el tope descomprimido',
     (variant) => {
       const bytes = workbook(variant);

@@ -44,7 +44,9 @@ export interface ImportLimits {
 export const IMPORT_LIMITS: ImportLimits = {
   maxFileBytes: 20 * 1024 * 1024,
   maxRows: 50_000,
-  maxDecompressedBytes: 100 * 1024 * 1024,
+  // [SUPUESTO] 128 MiB: el peor caso medido con 50.000 filas (textos largos y las fórmulas de la
+  // plantilla copiadas en Compatibilidad) descomprime 101,4 MiB (ADR-037, "Medición del tope").
+  maxDecompressedBytes: 128 * 1024 * 1024,
   maxCellChars: 32_767,
 };
 
