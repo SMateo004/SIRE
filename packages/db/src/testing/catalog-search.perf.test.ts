@@ -34,10 +34,13 @@ const TEXT_QUERY = "plainto_tsquery('spanish', immutable_unaccent($2))";
 const TRIGRAM_SCORE = 'word_similarity(lower(immutable_unaccent($2)), p.name_search)';
 const TEXT_SCORE = `greatest(${TRIGRAM_SCORE}, ts_rank(p.name_tsv, ${TEXT_QUERY}))`;
 
-// Forma que tiene que seguir el endpoint (docs/rendimiento-buscador.md): primero el texto exacto, y
-// el trigrama solo si eso no llena la página. Un OR entre los dos índices evalúa word_similarity
-// varias veces en cada coincidencia parcial, y con 50.000 productos no entra en 300 ms. El trigrama
-// exige que coincida cada palabra: con la frase entera, "filtro aseite" trae todos los filtros.
+// Forma que tiene que seguir el endpoint (docs/rendimiento-buscador.md, ADR-027 §8): las exactas
+// primero y, debajo, las parciales siempre, con tope de PARTIAL_LIMIT. Las parciales se buscan
+// después de las exactas, sin un OR entre los dos índices (evalúa word_similarity varias veces en
+// cada coincidencia parcial y no entra en 300 ms), y no cuentan en las facetas. El trigrama exige
+// que coincida cada palabra: con la frase entera, "filtro aseite" trae todos los filtros.
+const PARTIAL_LIMIT = 10;
+
 const fuzzyWords = (term: string) => {
   const words = term
     .trim()
@@ -59,30 +62,34 @@ const matchesCte = (fuzzyMatch: string, extraFilter: string) => `
     where p.organization_id = $1 and p.status = 'ACTIVE'
       and p.name_tsv @@ ${TEXT_QUERY} ${extraFilter}
   ),
-  fuzzy as materialized (
-    select p.id, p.brand_id, ${TRIGRAM_SCORE} as score
+  partial as (
+    select p.id, ${TRIGRAM_SCORE} as score
     from product p
-    where (select count(*) from exact) < ${LIMIT}
-      and p.organization_id = $1 and p.status = 'ACTIVE'
+    where p.organization_id = $1 and p.status = 'ACTIVE'
       and ${fuzzyMatch} ${extraFilter}
-  ),
-  matches as (
-    select * from exact
-    union all
-    select * from fuzzy f where not exists (select 1 from exact e where e.id = f.id)
+      and not exists (select 1 from exact e where e.id = p.id)
+    order by score desc, p.id
+    limit ${PARTIAL_LIMIT}
   )`;
 
+// Las exactas de la página arriba y las parciales debajo, cada grupo en su orden.
 const PAGE_COLUMNS = `
-  select ${PRODUCT_COLUMNS}, m.score
+  select ${PRODUCT_COLUMNS}, m.score, m.partial
   from page m
   join product p on p.id = m.id
   left join brand b on b.id = p.brand_id
-  order by m.score desc, m.id`;
-const PAGE_CTE = `page as (select id, score from matches order by score desc, id limit ${LIMIT})`;
+  order by m.partial, m.score desc, m.id`;
+const PAGE_CTE = `
+  page as (
+    (select id, score, false as partial from exact order by score desc, id limit ${LIMIT})
+    union all
+    select id, score, true from partial
+  )`;
 
+// Solo las exactas: las parciales no cuentan en las facetas.
 const FACETS_CTE = `
   facets as (
-    select brand_id, count(*)::int as total from matches
+    select brand_id, count(*)::int as total from exact
     group by brand_id order by total desc limit 30
   )`;
 
@@ -363,7 +370,17 @@ describe(`rendimiento del buscador con ${PRODUCT_COUNT} productos`, () => {
     expect(spaced.rows.map((row) => row.id)).toContain(pinned!.productId);
     expect(plain.rows.map((row) => row.id)).toEqual(spaced.rows.map((row) => row.id));
 
-    const search = ([sql, params]: Statement) => pool.query<{ name: string }>(sql, params);
+    const search = ([sql, params]: Statement) =>
+      pool.query<{ name: string; partial: boolean }>(sql, params);
+
+    // ADR-027 §8: con 20 o más exactas, las parciales van debajo de todas ellas y con su tope.
+    const many = await search(textStatement(org, 'filtro de aceite'));
+    const flags = many.rows.map((row) => row.partial);
+    const partials = flags.filter((partial) => partial).length;
+    console.log(`"filtro de aceite": ${flags.length - partials} exactas y ${partials} parciales`);
+    expect(flags.filter((partial) => !partial)).toHaveLength(LIMIT);
+    expect(partials).toBeLessThanOrEqual(PARTIAL_LIMIT);
+    expect(flags.slice(LIMIT).every((partial) => partial)).toBe(true);
 
     const typo = await search(textStatement(org, 'pastiya freno'));
     expect(typo.rows[0]?.name).toMatch(/^Pastilla de freno/);
@@ -384,5 +401,47 @@ describe(`rendimiento del buscador con ${PRODUCT_COUNT} productos`, () => {
     );
     expect(byVehicleWithTypo.rows.length).toBeGreaterThan(0);
     expect(byVehicleWithTypo.rows[0]?.name).toMatch(/^Filtro de aceite/);
+  });
+
+  // Con el seed, ninguna búsqueda trae exactas y parciales a la vez. Se agregan, al final y sin
+  // tocar la medición de arriba, 22 productos exactos para "quetzal zorzal" y 14 parecidos
+  // ("quetzai zorzai"), que se parecen palabra por palabra pero no coinciden en el texto completo.
+  it('con exactas y parciales en la misma consulta: exactas primero, tope de 10 y sin repetir', async () => {
+    const owner = await db.connect('app_owner');
+    try {
+      await owner.query(
+        `insert into product (organization_id, name)
+         select $1::uuid, 'Quetzal zorzal repuesto de prueba ' || n from generate_series(1, 22) n
+         union all
+         select $1::uuid, 'Quetzai zorzai repuesto de prueba ' || n from generate_series(1, 14) n`,
+        [org],
+      );
+    } finally {
+      await owner.end();
+    }
+    const exactIds = new Set(
+      (
+        await pool.query<{ id: string }>(
+          `select id from product where organization_id = $1 and name like 'Quetzal zorzal %'`,
+          [org],
+        )
+      ).rows.map((row) => row.id),
+    );
+    expect(exactIds.size).toBe(22);
+
+    const [sql, params] = textStatement(org, 'quetzal zorzal');
+    const { rows } = await pool.query<{ id: string; name: string; partial: boolean }>(sql, params);
+    const exact = rows.filter((row) => !row.partial);
+    const partial = rows.filter((row) => row.partial);
+
+    expect(exact).toHaveLength(LIMIT);
+    expect(exact.every((row) => exactIds.has(row.id))).toBe(true);
+    expect(partial).toHaveLength(PARTIAL_LIMIT);
+    expect(partial.every((row) => row.name.startsWith('Quetzai zorzai'))).toBe(true);
+    // Las exactas primero: ninguna parcial antes de la última exacta.
+    expect(rows.findIndex((row) => row.partial)).toBe(LIMIT);
+    // Una parcial nunca es un producto que ya es exacto, aunque no haya entrado en la página.
+    expect(partial.some((row) => exactIds.has(row.id))).toBe(false);
+    expect(new Set(rows.map((row) => row.id)).size).toBe(rows.length);
   });
 });
