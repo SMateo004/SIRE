@@ -1,6 +1,6 @@
 # ADR-037: Librerías del importador de Excel y CSV
 
-- **Estado**: Propuesto (2026-11-16). Las dependencias no se agregan hasta que el responsable del proyecto lea este ADR; entran con el PR del bloque B (IMP-04)
+- **Estado**: Propuesto (2026-11-16). El responsable del proyecto lo aprobó el 2026-11-16; las dependencias entran con el PR del bloque B (IMP-04 a IMP-06)
 - **Relacionado**: ADR-004 (dinero), ADR-027 (catálogo); `docs/plan-importador.md` IMP-01, IMP-04 a IMP-06; `docs/diseno-importador.md`
 
 ## Contexto
@@ -64,12 +64,59 @@ ADR-004 ya pide `decimal.js` en un módulo único, `packages/shared/money`. El c
 **Reglas del lector**, que se prueban en IMP-04 a IMP-06:
 
 1. **Tamaño y filas:** más de 20 MB o más de 50.000 filas, rechazado (`docs/plan-importador.md` IMP-04).
-2. **Zip malicioso:** se cuenta lo descomprimido y se corta si pasa de 100 MB en total [SUPUESTO: el límite no está fijado en ningún documento; la plantilla vacía descomprime en unos 9 MB, casi todo por las 3.000 fórmulas de la hoja `Validación`].
+2. **Zip malicioso:** se cuenta lo descomprimido de las partes que se leen y se corta si pasa de 100 MiB en total. El tamaño que declara el zip no se usa. La justificación medida está en "Medición del tope de 100 MiB".
 3. **Firma del archivo:** un archivo que empieza con la firma de OLE (`D0 CF 11 E0`) es un xlsx protegido con contraseña o un `.xls` viejo, y se rechaza con un mensaje propio. Lo que no es zip ni CSV, rechazado.
 4. **Macros:** si existe `xl/vbaProject.bin` o el tipo de contenido es `macroEnabled`, se rechaza.
 5. **Fórmulas:** nunca se evalúan; se usa el valor calculado que guardó Excel (`<v>`). Una fórmula sin valor guardado es un error de celda.
 6. **XML:** cualquier `<!DOCTYPE>` es un error de archivo.
 7. **Partes del xlsx:** solo se leen `xl/workbook.xml`, sus relaciones, `xl/sharedStrings.xml` y las hojas `Productos` y `Compatibilidad`. El resto del zip se ignora sin descomprimirlo.
+
+## Quién publicó `sax` 1.6.1 y qué cambió
+
+Consultado en el registro de npm el 2026-11-16:
+
+- **Quién la publicó:** `isaacs`, que es el único mantenedor del paquete y quien publicó también 1.5.0 y 1.6.0. Fue el 2026-07-24, desde el commit `961ceee` de `github.com/isaacs/sax-js`.
+- **Procedencia:** la versión no trae atestación de procedencia en npm, igual que las anteriores.
+- **Diferencias con 1.6.0** (2026-03-17, según `npm diff`): solo cambian `lib/sax.js` y el número de versión en `package.json`. No hay dependencias nuevas ni scripts de instalación. Los cambios endurecen el parser:
+  1. Las tablas de entidades (`XML_ENTITIES` y `ENTITIES`) se crean sin prototipo (`Object.create(null)`). Así, un nombre como `&constructor;` ya no encuentra una propiedad heredada.
+  2. Una referencia numérica (`&#…;`) que no es un carácter válido de XML (por ejemplo, `&#0;` o un sustituto UTF-16) es error en modo estricto.
+  3. `<![CDATA[` y `<!DOCTYPE` se reconocen con una expresión regular sin distinguir mayúsculas, en vez de pasar el texto a mayúsculas. El resultado es el mismo.
+
+Ninguno de los tres cambia cómo lo usa el lector: modo estricto, rechazo de todo DOCTYPE y solo las entidades predefinidas de XML.
+
+## Medición del tope de 100 MiB
+
+Medido en local el 2026-11-16 (`import-file-size.test.ts`), con libros generados en el test: 50.000 filas en `Productos` y 50.000 en `Compatibilidad`, con datos ficticios y textos compartidos como los escribe Excel. Las celdas G y H de `Compatibilidad` llevan las fórmulas de la fila 5 de la plantilla real.
+
+| Libro | Comprimido | Descomprimido (lo que se lee) | Del tope | Lectura y normalización |
+|---|---|---|---|---|
+| Plantilla real, vacía | 0,7 MiB | 4,4 MiB | 4 % | — |
+| Textos de largo realista | 4,40 MiB | 45,19 MiB | 45 % | 3,7 s |
+| Textos largos (nombre 200, vehículos 250 y notas 250 caracteres) | 4,66 MiB | 62,40 MiB | 62 % | 4,2 s |
+| Largo realista, con las fórmulas de la plantilla en `Compatibilidad` hasta la fila 50.001 | 7,93 MiB | 84,23 MiB | 84 % | 4,7 s |
+| Textos largos y fórmulas (medido aparte, sin test) | 8,18 MiB | 101,44 MiB | **101 %** | 5,1 s |
+
+**Qué dice el dato:**
+
+- **Lo que pesa es la hoja `Compatibilidad`:** la fórmula de H no es compartida, así que cada fila la repite completa (la fila 5 de la plantilla ocupa 882 bytes). La hoja `Validación`, de 4 MB, no se lee.
+- **El tope de 100 MiB deja pasar los casos realistas,** con un margen de 2,2 veces en el caso común y de 1,2 en el de fórmulas copiadas.
+- **Rechaza el peor caso combinado:** 50.000 filas con textos largos y las fórmulas copiadas hasta el final. Es un archivo legítimo, y hoy recibiría `DECOMPRESSED_TOO_LARGE`. La salida sería dividirlo en dos.
+- **Pendiente de decisión:** subir el tope a 128 MiB cubre ese caso. Medido en un proceso nuevo, el pico de memoria con la bomba fue de +112,5 MiB con un tope de 150 MiB y de +105 MiB con 100 MiB.
+
+**La bomba** (`zip-bomb.test.ts`):
+
+- **El archivo:** 1,0 MiB comprimido que declara 1 KiB y se expande a 1 GiB de espacios dentro de `<sheetData>`, que es XML válido.
+- **Con tope de 8 MiB:** corta en 145 ms, con un pico de memoria del proceso de +44,9 MiB.
+- **Con tope de 100 MiB:** corta en 653 ms, con un pico de +52,2 MiB por encima del anterior.
+- **El pico sigue al tope y no al GiB de la bomba:** el test exige menos de tope + 48 MiB.
+
+## Instalación (2026-11-16)
+
+- **Versiones:** se agregaron exactas, sin rangos: `fflate` 0.8.3, `sax` 1.6.1 y `csv-parse` 7.0.3 en `apps/api`; `@types/sax` 1.2.7 como dependencia de desarrollo; y `decimal.js` 10.6.0 en `packages/shared`.
+- **`pnpm audit`:** 3 avisos moderados, los mismos que en `main` sin estas dependencias: `esbuild` (vía `drizzle-kit`), `glob` y `minimatch` (vía `testcontainers` y `eslint`). Ninguno viene de los paquetes nuevos.
+- **osv-scanner:** corre en CI (job "Vulnerabilidades en dependencias"). Su resultado está en el PR del bloque B.
+- **`sax` se carga con `createRequire`:** es CommonJS y asigna sus exportaciones dentro de una función, así que Node no las expone como nombres importables desde ESM.
+- **`decimal.js` se importa por nombre** (`import { Decimal }`). El import por defecto no compila con `module: nodenext`.
 
 ## Consecuencias
 

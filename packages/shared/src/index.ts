@@ -38,3 +38,4 @@ export {
   type CatalogSearchResponse,
   type ProductEquivalentsResponse,
 } from './catalog-search.js';
+export { roundDecimalHalfEven } from './money.js';
