@@ -12,7 +12,7 @@ Valores por defecto para poder avanzar. Cada fila es [SUPUESTO] hasta que el due
 | 6 | Moneda | **BOB y USD**, con tipo de cambio configurable | Dueño | **[DUEÑO, 2026-11-14]** El cobro principal es en bolivianos; los registros también se llevan en dólares; el tipo de cambio es diario y editable |
 | 7 | Costos de importación | Lista de conceptos editable; reparto **por valor** como defecto | Dueño y contador | **[DUEÑO, 2026-11-14]** El reparto de los costos de importación lo configura el admin. Falta un ejemplo real de compra |
 | 8 | Valoración del inventario | Costo promedio ponderado | Dueño y contador | **[DUEÑO, 2026-11-15]** Costo promedio ponderado |
-| 9 | Margen mínimo | Global con excepciones: producto > categoría > global | Dueño | **[SUPUESTO, 2026-11-15]** Margen mínimo por producto, por categoría y global; manda el más específico: producto > categoría > global. Sigue sin confirmar; `CLAUDE.md` §3 lo marca como [DUEÑO, D-05] (ver "Contradicciones abiertas (2026-11-15)") |
+| 9 | Margen mínimo | Global con excepciones: producto > categoría > global | Dueño | **[SUPUESTO, 2026-11-15]** Margen mínimo por producto, por categoría y global; manda el más específico: producto > categoría > global. **Corrección (2026-11-16, C-3):** los tres niveles vienen del dueño (D-05, 2026-10-25: "margen global, por tipo de producto o más personalizado"). La precedencia producto > categoría > global no aparece como palabra del dueño en el registro de D-05: es [SUPUESTO] hasta que la confirme |
 | 10 | Venta bajo margen | Autorización por **permiso que asigna el admin**, con motivo y auditoría | Dueño | |
 | 11 | Cargas tributarias | Versionadas y configurables, con compra con factura y crédito fiscal (ver abajo) | Contador | **[DUEÑO, 2026-11-14]** IVA 13 % e IT 3 %, editables. Falta la validación del contador |
 | 12 | Catálogo inicial | — | Dueño | **[DUEÑO, 2026-11-14]** El catálogo empieza vacío y se carga por Excel |
@@ -31,6 +31,7 @@ Valores por defecto para poder avanzar. Cada fila es [SUPUESTO] hasta que el due
 | 25 | Moneda de las compras | — | Dueño | **[DUEÑO, 2026-11-15]** Las compras y el reparto de sus costos se registran en BOB. Cierra P-6 |
 | 26 | Estructura de la compatibilidad de vehículos | — | Dueño | **Lectura pendiente de confirmar (2026-11-15):** marca, modelo y año. No incluye generación ni motor |
 | 27 | Qué significa "personalizable" | — | Dueño | **Pendiente de confirmar (2026-11-15):** el admin edita valores (tasas, márgenes, conceptos, listas), no estructuras (tablas, campos, flujos) |
+| 28 | Moneda de la plantilla de Excel | — | Responsable del proyecto | **[SUPUESTO del responsable, 2026-11-15]** La columna `Moneda` queda fija en BOB. Cierra C-1 y C-2: las compras y su reparto son en BOB (decisión 25) |
 
 **Preguntas abiertas de la decisión 6:** ¿se cobra en dólares o solo se muestra el equivalente? ¿Quién fija el tipo de cambio?
 
@@ -373,17 +374,30 @@ Son solo propuestas: ninguno está escrito ni aceptado.
 
 ## Contradicciones abiertas (2026-11-15)
 
-No se editó ningún documento ni la plantilla.
+No se editó ningún documento ni la plantilla. **Estado al 2026-11-16:** C-1 y C-2 cerradas por la decisión 28; C-3 resuelta en la decisión 9, con la enmienda de `CLAUDE.md` pendiente.
 
 | # | Qué choca | Con qué | Qué falta |
 |---|---|---|---|
-| C-1 | **Plantilla de Excel** (`docs/plantillas/plantilla-productos.xlsx`): la hoja `Productos` tiene la columna K, `Moneda`, con un ejemplo en USD (K3), y la hoja `Instrucciones` dice en B22 "Moneda: BOB o USD, la moneda de ese costo". La tarea IMP-08 de `docs/plan-importador.md` acepta BOB y USD | Decisión 25: todo en BOB | Que el dueño diga si la columna se quita, se deja fija en BOB o se mantiene para la etapa 2. La plantilla no se toca hasta esa respuesta |
-| C-2 | Decisión 6 (2026-11-14): "los registros también se llevan en dólares" | Decisión 25: compras y reparto en BOB | Si la decisión 25 vale solo para el piloto mínimo, la etapa 2 no podrá reconstruir los importes en USD de las compras pasadas (es el riesgo que planteaba P-6) |
-| C-3 | `CLAUDE.md` §3 marca la precedencia producto > categoría > global como [DUEÑO, D-05] | Decisión 9, registrada como [SUPUESTO] | Saber cuál de las dos fuentes vale. Por la precedencia de documentos manda `CLAUDE.md` hasta que se aclare |
+| ~~C-1~~ | **Cerrada el 2026-11-16 (decisión 28): la plantilla queda fija en BOB.** **Plantilla de Excel** (`docs/plantillas/plantilla-productos.xlsx`): la hoja `Productos` tiene la columna K, `Moneda`, con un ejemplo en USD (K3), y la hoja `Instrucciones` dice en B22 "Moneda: BOB o USD, la moneda de ese costo". La tarea IMP-08 de `docs/plan-importador.md` acepta BOB y USD | Decisión 25: todo en BOB | Que el dueño diga si la columna se quita, se deja fija en BOB o se mantiene para la etapa 2. La plantilla no se toca hasta esa respuesta |
+| ~~C-2~~ | **Cerrada el 2026-11-16 (decisión 28).** Decisión 6 (2026-11-14): "los registros también se llevan en dólares" | Decisión 25: compras y reparto en BOB | Si la decisión 25 vale solo para el piloto mínimo, la etapa 2 no podrá reconstruir los importes en USD de las compras pasadas (es el riesgo que planteaba P-6) |
+| C-3 | **Resuelta en la fuente el 2026-11-16; queda la enmienda de `CLAUDE.md`.** `PLAN_DE_TRABAJO.md` §1 registra D-05 [DUEÑO, 2026-10-25] como "margen global, por tipo de producto o más personalizado". El orden producto > categoría > global aparece después, en §3.4, sin marca [DUEÑO]: lo escribió quien redactó el plan. `CLAUDE.md` §3 lo marca la precedencia producto > categoría > global como [DUEÑO, D-05] | Decisión 9, registrada como [SUPUESTO] | Saber cuál de las dos fuentes vale. Por la precedencia de documentos manda `CLAUDE.md` hasta que se aclare |
 
 ## Preguntas del importador (Q-1 a Q-8, `docs/plan-importador.md` §2)
 
-**Siguen sin respuesta las 8.** Ninguna decisión del dueño las responde; algunas las rozan:
+**Al 2026-11-15 seguían sin respuesta las 8.** El 2026-11-16 el responsable decidió Q-1, Q-2, Q-4 y Q-7 como supuestos, y dejó Q-3, Q-5, Q-6 y Q-8 como propuestas pendientes. **Ninguna tiene todavía respuesta del dueño.**
+
+| # | Tema | Estado al 2026-11-16 |
+|---|---|---|
+| Q-1 | Sucursal del lote | **[SUPUESTO del responsable, 2026-11-16]** Se define por configuración, sin columna en la plantilla. El piloto abre con una sucursal, la central |
+| Q-2 | OEM repetido en la hoja `Compatibilidad` | **[SUPUESTO del responsable, 2026-11-16]** Se rechaza la fila y se reporta, sin adivinar el producto |
+| Q-3 | Fila sin código interno con un OEM que ya existe | **Propuesta pendiente:** crear el producto con SKU generado y marcarlo como posible duplicado en el reporte |
+| Q-4 | Vehículo que no existe | **[SUPUESTO del responsable, 2026-11-16]** La estructura de vehículo es la existente: marca, modelo y año (decisión 26, lectura sin confirmar). Si el vehículo no existe, la fila se rechaza y se reporta |
+| Q-5 | Decimales del costo leído de Excel | **Propuesta pendiente:** redondear el costo a 2 decimales al importar y avisar |
+| Q-6 | Permiso para revertir un lote | **Propuesta pendiente:** solo el ADMIN puede revertir un lote |
+| Q-7 | Ubicación en texto frente a la jerarquía de R-4 | **[SUPUESTO del responsable, 2026-11-16]** La ubicación se importa como texto plano; la jerarquía queda para la etapa 2 |
+| Q-8 | Unidad del producto | **Propuesta pendiente:** columna de unidad opcional, por defecto "unidad" |
+
+Estado anterior, al 2026-11-15:
 
 | # | Tema | Estado al 2026-11-15 |
 |---|---|---|
