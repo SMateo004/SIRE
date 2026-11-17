@@ -87,6 +87,7 @@ describe('IMP-11: reporte en memoria', () => {
       'QUANTITY_NOT_INTEGER',
       'QUANTITY_NEGATIVE',
       'QUANTITY_OUT_OF_RANGE',
+      'QUANTITY_THOUSANDS_SEPARATOR',
       'COST_REQUIRED',
       'COST_NOT_A_NUMBER',
       'COST_NOT_POSITIVE',
@@ -229,6 +230,39 @@ describe('IMP-08: ubicación, cantidad, costo y moneda', () => {
     expect(codesOf(validateXlsx([product({ quantity: raw })]).issues)).toEqual([
       ['Productos', 2, 'I', 'DECIMAL_COMMA'],
     ]);
+  });
+
+  // Con punto y tres decimales, la cantidad se lee igual como miles que como decimal: 1.000 puede ser
+  // mil o uno, y 2.500, dos mil quinientos o dos y medio.
+  it.each([
+    ['1.000', '1000'],
+    ['2.500', '2500'],
+  ])('la cantidad %s es ambigua: error que pide escribirla sin separador', (raw, plain) => {
+    const xlsx = validateXlsx([product({ quantity: raw })]);
+    expect(codesOf(xlsx.issues)).toEqual([['Productos', 2, 'I', 'QUANTITY_THOUSANDS_SEPARATOR']]);
+    expect(xlsx.issues[0]!.message).toContain(`sin separador: ${plain}`);
+    expect(xlsx.products[0]!.quantity).toBeNull();
+
+    const row = product({ quantity: raw }).map(asCsvText);
+    const csv = validateImportFile(
+      readImportFile(utf8([csvLine(PRODUCT_HEADERS), csvLine(row)].join('\r\n'))),
+    );
+    expect(codesOf(csv.issues)).toEqual([['Productos', 2, 'I', 'QUANTITY_THOUSANDS_SEPARATOR']]);
+  });
+
+  it.each([['2.5'], ['2.50'], ['2.5000']])(
+    'la cantidad %s, sin tres decimales exactos, sigue siendo un decimal que no es entero',
+    (raw) => {
+      expect(codesOf(validateXlsx([product({ quantity: raw })]).issues)).toEqual([
+        ['Productos', 2, 'I', 'QUANTITY_NOT_INTEGER'],
+      ]);
+    },
+  );
+
+  it('el costo 12.500 sigue siendo válido: la regla de los tres decimales es solo de la cantidad', () => {
+    const report = validateXlsx([product({ unitCost: '12.500' })]);
+    expect(report.issues).toEqual([]);
+    expect(report.products[0]).toMatchObject({ unitCost: '12.5000' });
   });
 
   it('una fila del CSV con todo en texto queda válida y con los mismos valores', () => {

@@ -61,6 +61,8 @@ const EXAMPLE_PREFIX = /^ejemplo/i;
 /** Número con coma: 12,5 · 1.234,56 · 1,234.56. */
 const DECIMAL_COMMA = /^[+-]?\d[\d.,]*$/;
 const ZERO = /^-?0\.0+$/;
+/** Cantidad con punto y tres decimales: 1.000 puede ser mil o uno (quien revisa, 2026-11-17). */
+const THOUSANDS_POINT = /^[+-]?\d+\.\d{3}$/;
 
 const listRows = (rows: readonly number[]): string =>
   rows.length === 1
@@ -184,6 +186,13 @@ const hasDecimalComma = (raw: string): boolean => raw.includes(',') && DECIMAL_C
 function validateQuantity(raw: string | null, report: Report): string | null {
   if (raw === null) {
     report('QUANTITY_REQUIRED', 'Falta la cantidad (puede ser 0).');
+    return null;
+  }
+  if (THOUSANDS_POINT.test(raw)) {
+    report(
+      'QUANTITY_THOUSANDS_SEPARATOR',
+      `La cantidad «${raw}» puede leerse como miles o como decimal. Escríbala sin separador: ${raw.replace('.', '')}.`,
+    );
     return null;
   }
   const info = parseDecimal(raw);
