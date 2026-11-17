@@ -1,6 +1,6 @@
 # ADR-037: Librerías del importador de Excel y CSV
 
-- **Estado**: Propuesto (2026-11-16). Las dependencias no se agregan hasta que el responsable del proyecto lea este ADR; entran con el PR del bloque B (IMP-04)
+- **Estado**: Propuesto (2026-11-16). El responsable del proyecto lo aprobó el 2026-11-16; las dependencias entran con el PR del bloque B (IMP-04 a IMP-06)
 - **Relacionado**: ADR-004 (dinero), ADR-027 (catálogo); `docs/plan-importador.md` IMP-01, IMP-04 a IMP-06; `docs/diseno-importador.md`
 
 ## Contexto
@@ -64,12 +64,61 @@ ADR-004 ya pide `decimal.js` en un módulo único, `packages/shared/money`. El c
 **Reglas del lector**, que se prueban en IMP-04 a IMP-06:
 
 1. **Tamaño y filas:** más de 20 MB o más de 50.000 filas, rechazado (`docs/plan-importador.md` IMP-04).
-2. **Zip malicioso:** se cuenta lo descomprimido y se corta si pasa de 100 MB en total [SUPUESTO: el límite no está fijado en ningún documento; la plantilla vacía descomprime en unos 9 MB, casi todo por las 3.000 fórmulas de la hoja `Validación`].
+2. **Zip malicioso:** se cuenta lo descomprimido de las partes que se leen y se corta si pasa de 128 MiB en total. El tamaño que declara el zip no se usa. La justificación medida está en "Medición del tope de 128 MiB". Con el mismo tope se cuenta, en caracteres, el texto ya resuelto de las celdas: un texto compartido se descomprime una vez, pero cada celda que lo usa lo repite (revisión de seguridad del bloque B).
 3. **Firma del archivo:** un archivo que empieza con la firma de OLE (`D0 CF 11 E0`) es un xlsx protegido con contraseña o un `.xls` viejo, y se rechaza con un mensaje propio. Lo que no es zip ni CSV, rechazado.
 4. **Macros:** si existe `xl/vbaProject.bin` o el tipo de contenido es `macroEnabled`, se rechaza.
 5. **Fórmulas:** nunca se evalúan; se usa el valor calculado que guardó Excel (`<v>`). Una fórmula sin valor guardado es un error de celda.
 6. **XML:** cualquier `<!DOCTYPE>` es un error de archivo.
 7. **Partes del xlsx:** solo se leen `xl/workbook.xml`, sus relaciones, `xl/sharedStrings.xml` y las hojas `Productos` y `Compatibilidad`. El resto del zip se ignora sin descomprimirlo.
+
+## Quién publicó `sax` 1.6.1 y qué cambió
+
+Consultado en el registro de npm el 2026-11-16:
+
+- **Quién la publicó:** `isaacs`, que es el único mantenedor del paquete y quien publicó también 1.5.0 y 1.6.0. Fue el 2026-07-24, desde el commit `961ceee` de `github.com/isaacs/sax-js`.
+- **Procedencia:** la versión no trae atestación de procedencia en npm, igual que las anteriores.
+- **Diferencias con 1.6.0** (2026-03-17, según `npm diff`): solo cambian `lib/sax.js` y el número de versión en `package.json`. No hay dependencias nuevas ni scripts de instalación. Los cambios endurecen el parser:
+  1. Las tablas de entidades (`XML_ENTITIES` y `ENTITIES`) se crean sin prototipo (`Object.create(null)`). Así, un nombre como `&constructor;` ya no encuentra una propiedad heredada.
+  2. Una referencia numérica (`&#…;`) que no es un carácter válido de XML (por ejemplo, `&#0;` o un sustituto UTF-16) es error en modo estricto.
+  3. `<![CDATA[` y `<!DOCTYPE` se reconocen con una expresión regular sin distinguir mayúsculas, en vez de pasar el texto a mayúsculas. El resultado es el mismo.
+
+Ninguno de los tres cambia cómo lo usa el lector: modo estricto, rechazo de todo DOCTYPE y solo las entidades predefinidas de XML.
+
+## Medición del tope de 128 MiB
+
+**Tope: 128 MiB [SUPUESTO del responsable, 2026-11-16].** Primero se fijó en 100 MiB, pero el peor caso medido con 50.000 filas descomprime 101,4 MiB: textos largos y las fórmulas de la plantilla copiadas en `Compatibilidad` hasta el final. Con el tope anterior, ese archivo legítimo se rechazaba. Ningún documento fija el tope; si el dueño o el uso real muestran archivos más grandes, se vuelve a medir.
+
+Medido en local el 2026-11-16 (`import-file-size.test.ts`), con libros generados en el test: 50.000 filas en `Productos` y 50.000 en `Compatibilidad`, con datos ficticios y textos compartidos como los escribe Excel. En los casos con fórmulas, las celdas G y H de `Compatibilidad` llevan las de la fila 5 de la plantilla real.
+
+| Libro | Comprimido | Descomprimido (lo que se lee) | Del tope de 128 MiB | Lectura y normalización |
+|---|---|---|---|---|
+| Plantilla real, vacía | 0,7 MiB | 4,4 MiB | 3 % | — |
+| Textos de largo realista | 4,40 MiB | 45,19 MiB | 35 % | 4,5 s |
+| Textos largos (nombre 200, vehículos 250 y notas 250 caracteres) | 4,66 MiB | 62,40 MiB | 49 % | 4,7 s |
+| Largo realista, con las fórmulas de la plantilla en `Compatibilidad` hasta la fila 50.001 | 7,93 MiB | 84,23 MiB | 66 % | 4,9 s |
+| Textos largos y fórmulas | 8,18 MiB | 101,44 MiB | 79 % | 5,0 s |
+
+**Qué dice el dato:**
+
+- **Lo que pesa es la hoja `Compatibilidad`:** la fórmula de H no es compartida, así que cada fila la repite completa (la fila 5 de la plantilla ocupa 882 bytes). La hoja `Validación`, de 4 MB, no se lee.
+- **Margen:** con 128 MiB entran los cuatro casos. El peor queda con un margen de 1,26 veces.
+
+**La bomba** (`zip-bomb-8.test.ts` y `zip-bomb-128.test.ts`):
+
+- **El archivo:** 1,0 MiB comprimido que declara 1 KiB y se expande a 1 GiB de espacios dentro de `<sheetData>`, que es XML válido.
+- **Un proceso por tope:** el pico de memoria se mide con `maxRSS`, que es del proceso y solo sube. Por eso cada tope va en su propio archivo, que Vitest corre en un proceso aparte (comprobado por PID). `testing/zip-bomb.ts` hace fallar la medición si el proceso ya midió otra.
+- **Con tope de 8 MiB:** corta en 147 ms, con un pico de +42,6 MiB.
+- **Con tope de 128 MiB:** corta en 1,35 s, con un pico de +109,4 MiB.
+- **El pico sigue al tope y no al GiB de la bomba:** el test exige menos de tope + 48 MiB.
+- **Mutación M09:** descomprimir la parte entera antes de leerla hace fallar los dos casos, con picos de unos 1.000 MiB.
+
+## Instalación (2026-11-16)
+
+- **Versiones:** se agregaron exactas, sin rangos: `fflate` 0.8.3, `sax` 1.6.1 y `csv-parse` 7.0.3 en `apps/api`; `@types/sax` 1.2.7 como dependencia de desarrollo; y `decimal.js` 10.6.0 en `packages/shared`.
+- **`pnpm audit`:** 3 avisos moderados, los mismos que en `main` sin estas dependencias: `esbuild` (vía `drizzle-kit`), `glob` y `minimatch` (vía `testcontainers` y `eslint`). Ninguno viene de los paquetes nuevos.
+- **osv-scanner:** corre en CI (job "Vulnerabilidades en dependencias"). Su resultado está en el PR del bloque B.
+- **`sax` se carga con `createRequire`:** es CommonJS y asigna sus exportaciones dentro de una función, así que Node no las expone como nombres importables desde ESM.
+- **`decimal.js` se importa por nombre** (`import { Decimal }`). El import por defecto no compila con `module: nodenext`.
 
 ## Consecuencias
 
