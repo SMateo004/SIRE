@@ -239,7 +239,7 @@ describe('inventario y compras', () => {
   it('ajustes: motivo y permiso stock.ajustar, sin dejar negativo, ubicación y costo al dar de alta', async () => {
     const adjuster = await userWith(['stock.ver', 'stock.ajustar', 'compra.registrar_costo']);
     const noCostPermission = await userWith(['stock.ver', 'stock.ajustar']);
-    const seller = (await f.login(DEV_SEED.users[1]!.username)).token;
+    const seller = (await f.login(DEV_SEED.users[1].username)).token;
     const p = await newProduct();
     const adjust = (token: string, body: Record<string, unknown>) =>
       f.request('POST', '/api/v1/stock/ajustes', token, body);
@@ -381,7 +381,7 @@ describe('inventario y compras', () => {
       branchId: CENTRAL.id,
       items: [{ productId: p, quantity: '1', unitCost: '1', location: 'Z-70' }],
     };
-    const seller = (await f.login(DEV_SEED.users[1]!.username)).token;
+    const seller = (await f.login(DEV_SEED.users[1].username)).token;
     expect((await purchase(seller, body)).statusCode).toBe(403);
     const receiver = await userWith(['compra.crear', 'compra.recepcionar']);
     expect((await purchase(receiver, body)).statusCode).toBe(403);
