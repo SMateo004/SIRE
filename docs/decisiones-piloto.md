@@ -410,6 +410,37 @@ Estado anterior, al 2026-11-15:
 | Q-7 | Ubicación en texto frente a la jerarquía de R-4 | Sin respuesta. R-4 sigue sin confirmar |
 | Q-8 | Unidad del producto | Sin respuesta |
 
+## Inventario y compras: supuestos del responsable (2026-11-17)
+
+Decisiones tomadas durante la implementación del HITO "Inventario y compras" (rama `feat/inventario-compras`, informe en `docs/informes/inventario-compras.md`), donde los documentos no decían nada o se contradecían con el pedido. Todas son [SUPUESTO del responsable, 2026-11-17] hasta que el dueño o el contador las confirmen. Se numeran IC-n para no chocar con las decisiones 29 a 32, que esperan en #70.
+
+| # | Tema | Supuesto |
+|---|---|---|
+| IC-1 | Reparto de los costos adicionales | Cada costo adicional se reparte al centavo, mitad al par, entre los ítems; el residuo del redondeo va al ítem de **mayor valor** (cantidad × costo unitario) y, con empate, al primero. Es lo que pidió el responsable. **Contradice ADR-004** (aceptado), que manda el método del mayor resto y descarta concentrar el error en una línea: ver C-4 |
+| IC-2 | Redondeo | Costo unitario real y costo promedio con **4 decimales, mitad al par** (como el costo importado, Q-5), guardados en columnas `numeric(18,6)` de ADR-004. Importes del reparto al centavo, mitad al par. **ADR-004 pide mitad hacia arriba para los importes**: ver C-5 |
+| IC-3 | Método de reparto | Por valor o por unidad, elegido en **cada** costo adicional (flete, aduana, otros). El reparto por peso de ADR-004 no se hizo |
+| IC-4 | Estado de la compra | Nace **confirmada**, sin borrador. Exige `compra.crear` (ruta), `compra.registrar_costo` y `compra.confirmar` (organización) y `compra.recepcionar` en la sucursal |
+| IC-5 | Proveedor | Texto libre (nombre y documento): no hay tabla de proveedores todavía |
+| IC-6 | Cantidades | Enteras, sin productos fraccionables, hasta que el dueño responda D-14. Las columnas admiten 3 decimales (ADR-004) |
+| IC-7 | Ubicación | Texto plano (Q-7), sin espacios sobrantes y en mayúsculas: `z-01` y `Z-01` son la misma. Se guarda en `location`, por sucursal, y cada producto tiene una sola por sucursal (ADR-016, `product_branch`). Una entrada con otra ubicación se rechaza (`LOCATION_MISMATCH`): la reubicación no entró en este hito |
+| IC-8 | Tipos de movimiento | Los cinco pedidos: compra, venta, ajuste, devolución y anulación. Reubicación, inventario inicial y transferencias se agregan después al enum, sin migración destructiva |
+| IC-9 | EN_TRÁNSITO | No se crea todavía (no hay transferencias). El saldo disponible ya cuenta solo las ubicaciones de tipo zona |
+| IC-10 | Costo de cada movimiento | La venta y los ajustes salen y entran al **promedio vigente**. Un ajuste trae costo propio solo en la primera entrada de un producto sin costo en la sucursal, y con `compra.registrar_costo` (hallazgo de la revisión de seguridad). La devolución entra al costo que indique la venta o, si no, al promedio |
+| IC-11 | Anulación | Movimiento inverso, al mismo costo, una sola vez por movimiento. Anular una salida la vuelve a valorar como entrada (recalcula el promedio); anular una entrada **no** recalcula el promedio hacia atrás. Solo existe en el servicio, sin endpoint |
+| IC-12 | Ajustes | Sin aprobación (`stock.ajuste.aprobar` no se usa) y sin tabla `stock_adjustment`: el ajuste es el movimiento, con motivo obligatorio y auditoría |
+| IC-13 | `GET /stock` | Muestra solo las sucursales donde el usuario tiene `stock.ver`. Ver la cantidad en otras sucursales (`stock.ver_otras_sucursales`) queda para después |
+| IC-14 | `GET /compras/:id` | Con `compra.crear`. Quien no tiene `compra.registrar_costo` necesita además `compra.recepcionar` en la sucursal de la compra. Los costos viajan solo con `producto.ver_costo` |
+| IC-15 | Auditoría | Sin costos en el evento: la auditoría la ve quien tiene `auditoria.ver`, que no implica `producto.ver_costo` |
+| IC-16 | Promedio con saldo 0 | Si el saldo es 0 o el producto nunca tuvo costo, el promedio arranca en el costo de la entrada |
+| IC-17 | IMP-21 (aplicar el lote del importador a stock inicial) | No se hizo: no existe `import_batch` (IMP-02 sigue pendiente). Queda documentado en el informe |
+
+### Contradicciones abiertas de este hito
+
+| # | Qué choca | Con qué | Qué falta |
+|---|---|---|---|
+| C-4 | IC-1: residuo al ítem de mayor valor | ADR-004 (aceptado): método del mayor resto | Un ADR nuevo que reemplace ese punto de ADR-004, o volver al mayor resto. No se editó el ADR aceptado |
+| C-5 | IC-2: importes del reparto mitad al par | ADR-004: importes en BOB mitad hacia arriba | La misma decisión que C-4 |
+
 ## Preguntas abiertas (2026-11-14)
 
 | # | Pregunta | Para quién | Qué bloquea |
