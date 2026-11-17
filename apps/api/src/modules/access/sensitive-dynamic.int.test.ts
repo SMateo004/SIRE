@@ -18,6 +18,7 @@ import { ApiDoc } from '../../infra/openapi/index.js';
 import { testAppConfig } from '../../testing/app-config.js';
 import { enrollMfa } from '../../testing/mfa-client.js';
 import { sensitiveKeysIn } from '../../testing/sensitive-audit.js';
+import { StockService } from '../inventory/index.js';
 
 // B6-14: el barrido dinámico. Hoy ninguna ruta real tiene campos de costo: el mecanismo se prueba
 // con rutas solo de test, y el HITO 4 lo cumple con productos reales (ADR-006).
@@ -124,6 +125,52 @@ describe('barrido dinámico de cost* y margin* (B6-14)', () => {
     );
     expect(rows).toEqual([]);
 
+    // Datos para las rutas GET con parámetro: un producto con stock en la sucursal del vendedor y
+    // una compra con costos, creados por el mismo servicio de kardex que usa la API.
+    const [sc1] = DEV_SEED.branches.filter((b) => b.code === 'SC1');
+    const [{ id: productId }] = (
+      await conn.pool.query<{ id: string }>(
+        "insert into product (organization_id, sku, name) values ($1, 'BARRIDO-1', 'Filtro barrido') returning id",
+        [DEV_SEED.organization.id],
+      )
+    ).rows as [{ id: string }];
+    const moved = await conn.db.transaction((tx) =>
+      app.get(StockService).recordMovement(tx, {
+        organizationId: DEV_SEED.organization.id,
+        branchId: sc1!.id,
+        productId,
+        type: 'PURCHASE_ENTRY',
+        quantity: '3',
+        unitCost: '12.3456',
+        location: 'B-1',
+        reason: 'Barrido',
+        userId: DEV_SEED.users[0].id,
+      }),
+    );
+    const [{ id: purchaseId }] = (
+      await conn.pool.query<{ id: string }>(
+        `insert into purchase (organization_id, branch_id, created_by) values ($1, $2, $3) returning id`,
+        [DEV_SEED.organization.id, sc1!.id, DEV_SEED.users[0].id],
+      )
+    ).rows as [{ id: string }];
+    await conn.pool.query(
+      `insert into purchase_item (organization_id, purchase_id, line_number, product_id, branch_id,
+         location_id, quantity, unit_cost, allocated_extra, real_unit_cost, movement_id)
+       values ($1, $2, 1, $3, $4, $5, 3, 12.3456, 0, 12.3456, $6)`,
+      [
+        DEV_SEED.organization.id,
+        purchaseId,
+        productId,
+        sc1!.id,
+        moved.locationId,
+        moved.movementId,
+      ],
+    );
+    const withData: Record<string, string> = {
+      'productos/:id/kardex': `productos/${productId}/kardex?branchId=${sc1!.id}`,
+      'compras/:id': `compras/${purchaseId}`,
+    };
+
     const token = await login(seller);
     const routes = listRoutes(
       app.get(DiscoveryService, { strict: false }),
@@ -135,15 +182,20 @@ describe('barrido dinámico de cost* y margin* (B6-14)', () => {
       // El documento OpenAPI describe los campos, no devuelve datos, y no existe en producción.
       if (route.path === 'api/docs') continue;
       // Una ruta GET con parámetros tiene que sumar aquí su dato sembrado antes de pasar el barrido.
-      expect(route.path, 'GET con parámetro: agrega su dato al barrido').not.toContain(':');
-      const prefix = route.path.startsWith('health/') ? '' : '/api/v1';
-      const res = await get(`${prefix}/${route.path}`, token);
+      const path = withData[route.path] ?? route.path;
+      expect(path, 'GET con parámetro: agrega su dato al barrido').not.toContain(':');
+      const prefix = path.startsWith('health/') ? '' : '/api/v1';
+      const res = await get(`${prefix}/${path}`, token);
       expect(res.statusCode, route.label).toBeLessThan(500);
       expect(sensitiveKeysIn(res.json()), route.label).toEqual([]);
+      // El vendedor tiene stock.ver en SC1: el kardex responde con el movimiento, sin su costo.
+      if (route.path === 'productos/:id/kardex') expect(res.statusCode).toBe(200);
       visited.push(route.label);
     }
     expect(visited).toContain('GET solo-test-barrido');
     expect(visited).toContain('GET auth/me');
+    expect(visited).toContain('GET productos/:id/kardex');
+    expect(visited).toContain('GET compras/:id');
   });
 
   it('el campo no viaja: tampoco como nulo', async () => {
