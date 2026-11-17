@@ -157,7 +157,12 @@ describe('0013 sobre una base existente', () => {
     const { rows } = await owner.query<{ total: number }>(
       'select count(*)::int as total from drizzle.__drizzle_migrations',
     );
-    expect(rows[0]!.total).toBe(MIGRATIONS_BEFORE_CATALOG + 1);
+    // runMigrations aplica 0013 y las que vinieron después (0014, inventario y compras): todas una vez.
+    const journal = JSON.parse(
+      readFileSync(join(migrationsFolder, 'meta', '_journal.json'), 'utf8'),
+    ) as { entries: unknown[] };
+    expect(journal.entries.length).toBeGreaterThan(MIGRATIONS_BEFORE_CATALOG);
+    expect(rows[0]!.total).toBe(journal.entries.length);
 
     const tables = await owner.query<{ tablename: string }>(
       "select tablename from pg_tables where schemaname = 'public' and tablename = any($1)",

@@ -6,6 +6,7 @@ import {
   pgTable,
   primaryKey,
   text,
+  unique,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
@@ -45,6 +46,8 @@ export const branch = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [
+    // Para las referencias compuestas de inventario y compras (migración 0014).
+    unique('branch_org_id_uq').on(t.organizationId, t.id),
     uniqueIndex('branch_org_code_uq').on(t.organizationId, t.code),
     uniqueIndex('branch_one_central_uq')
       .on(t.organizationId)
