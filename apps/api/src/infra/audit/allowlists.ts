@@ -34,6 +34,17 @@ export const AUDIT_ALLOWLISTS = defineAuditAllowlists({
   workstation: ['branchId', 'name', 'active', 'revokedAt'],
   organization_setting: ['key', 'value'],
   auth_session: ['activeBranchId', 'workstationId', 'revokedReason'],
+  // Inventario y compras: sin costos, porque la auditoría la ve quien tiene auditoria.ver, que no
+  // implica producto.ver_costo.
+  stock_movement: ['type', 'productId', 'branchId', 'quantity', 'location', 'stockAfter'],
+  purchase: [
+    'branchId',
+    'status',
+    'itemCount',
+    'extraCostCount',
+    'supplierName',
+    'supplierDocument',
+  ],
 });
 
 export type AuditEntityType = keyof typeof AUDIT_ALLOWLISTS;

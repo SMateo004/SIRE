@@ -40,6 +40,7 @@ export {
 } from './catalog-search.js';
 export { roundDecimalHalfEven } from './money.js';
 export {
+  addDecimals,
   allocateExtraCosts,
   AMOUNT_DECIMALS,
   realUnitCosts,

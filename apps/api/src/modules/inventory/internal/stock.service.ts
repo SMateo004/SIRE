@@ -1,0 +1,432 @@
+import { HttpStatus, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  branch,
+  costHistory,
+  location,
+  product,
+  productBranch,
+  productCost,
+  stockBalance,
+  stockMovement,
+  type Database,
+  type Transaction,
+} from '@sisrep/db';
+import { addDecimals, weightedAverageCost } from '@sisrep/shared';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { DATABASE } from '../../../infra/database/index.js';
+import { PublicHttpError } from '../../../infra/http/index.js';
+import { isEntry, reversedQuantity, signedQuantity, type MovementType } from './movement-rules.js';
+
+// Kardex (HITO "Inventario y compras"). Todo movimiento pasa por recordMovement, dentro de la
+// transacción de quien lo pide (compra, ajuste, venta futura):
+// 1. Bloquea la fila de costo del producto en la sucursal (SELECT … FOR UPDATE): los movimientos de
+//    un mismo producto y sucursal se hacen de a uno.
+// 2. Resuelve la ubicación única (ADR-016): sin ubicación no se da de alta stock.
+// 3. Comprueba el saldo antes de una salida. La restricción stock_balance_not_negative de la base es
+//    la segunda barrera, por si algo escribe sin pasar por aquí.
+// 4. Inserta el movimiento (el trigger actualiza el saldo) y, en una entrada con costo, recalcula el
+//    promedio ponderado y deja el historial.
+
+export interface MovementInput {
+  readonly organizationId: string;
+  readonly branchId: string;
+  readonly productId: string;
+  readonly type: MovementType;
+  /** Magnitud en compras, ventas y devoluciones; con signo en ajustes. */
+  readonly quantity: string;
+  /** Costo de una entrada. En salidas se usa el promedio vigente. */
+  readonly unitCost?: string | null;
+  /** Texto de la ubicación. Obligatorio si el producto todavía no tiene ubicación en la sucursal. */
+  readonly location?: string | null;
+  readonly reason: string;
+  readonly referenceType?: string | null;
+  readonly referenceId?: string | null;
+  readonly reversesMovementId?: string | null;
+  readonly userId: string;
+}
+
+export interface RecordedMovement {
+  readonly movementId: string;
+  readonly quantity: string;
+  readonly unitCost: string;
+  readonly locationId: string;
+  readonly locationCode: string;
+  readonly stockAfter: string;
+  readonly averageCost: string | null;
+}
+
+/** Texto de ubicación: sin espacios sobrantes y en mayúsculas [SUPUESTO]: Z-01 y z-01 son la misma. */
+export function normalizeLocation(text: string): string {
+  return text.normalize('NFC').replace(/\s+/gu, ' ').trim().toUpperCase();
+}
+
+export const insufficientStock = (available: string, requested: string) =>
+  new PublicHttpError(
+    HttpStatus.CONFLICT,
+    'INSUFFICIENT_STOCK',
+    `No hay stock suficiente: hay ${available} y se pidieron ${requested}.`,
+  );
+
+const isNegativeBalance = (error: unknown): boolean => {
+  const cause = (error as { cause?: unknown }).cause ?? error;
+  const pg = cause as { code?: string; constraint?: string };
+  return pg.code === '23514' && pg.constraint === 'stock_balance_not_negative';
+};
+
+const decimalText = (value: string | null): string | null =>
+  value === null ? null : value.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+
+@Injectable()
+export class StockService {
+  constructor(@Inject(DATABASE) private readonly db: Database) {}
+
+  async recordMovement(tx: Transaction, input: MovementInput): Promise<RecordedMovement> {
+    const quantity = signedQuantity(input.type, input.quantity);
+    await this.assertProductAndBranch(tx, input.organizationId, input.productId, input.branchId);
+
+    // 1. Cerrojo del producto en la sucursal.
+    await tx
+      .insert(productCost)
+      .values({
+        organizationId: input.organizationId,
+        productId: input.productId,
+        branchId: input.branchId,
+      })
+      .onConflictDoNothing();
+    const [cost] = await tx
+      .select({ averageCost: productCost.averageCost })
+      .from(productCost)
+      .where(
+        and(eq(productCost.productId, input.productId), eq(productCost.branchId, input.branchId)),
+      )
+      .for('update');
+    const average = cost?.averageCost ?? null;
+
+    // 2. Ubicación única.
+    const entry = isEntry(quantity);
+    const magnitude = quantity.replace(/^-/, '');
+    const place = await this.resolveLocation(tx, input, entry, magnitude);
+
+    // 3. Saldo.
+    const stockBefore = await this.stockOf(tx, input.productId, input.branchId);
+    if (!entry && addDecimals(stockBefore, quantity).startsWith('-')) {
+      throw insufficientStock(stockBefore, magnitude);
+    }
+
+    let unitCost: string;
+    if (entry) {
+      const given = input.unitCost ?? average;
+      if (given === null || given === undefined) {
+        throw new PublicHttpError(
+          HttpStatus.UNPROCESSABLE_ENTITY,
+          'COST_REQUIRED',
+          'El producto no tiene costo en esta sucursal: indique el costo unitario de la entrada.',
+        );
+      }
+      unitCost = given;
+    } else {
+      unitCost = input.unitCost ?? average ?? '0';
+    }
+
+    // 4. Movimiento, saldo (trigger) y promedio.
+    let movementId: string;
+    try {
+      const [row] = await tx
+        .insert(stockMovement)
+        .values({
+          organizationId: input.organizationId,
+          branchId: input.branchId,
+          productId: input.productId,
+          locationId: place.id,
+          type: input.type,
+          quantity,
+          unitCost,
+          reason: input.reason,
+          referenceType: input.referenceType ?? null,
+          referenceId: input.referenceId ?? null,
+          reversesMovementId: input.reversesMovementId ?? null,
+          userId: input.userId,
+        })
+        .returning({ id: stockMovement.id });
+      movementId = row!.id;
+    } catch (error) {
+      if (isNegativeBalance(error)) throw insufficientStock(stockBefore, magnitude);
+      throw error;
+    }
+
+    let averageAfter = average;
+    if (entry) {
+      averageAfter = weightedAverageCost(
+        { stock: stockBefore, average: decimalText(average) },
+        magnitude,
+        unitCost,
+      );
+      await tx
+        .update(productCost)
+        .set({ averageCost: averageAfter })
+        .where(
+          and(eq(productCost.productId, input.productId), eq(productCost.branchId, input.branchId)),
+        );
+      await tx.insert(costHistory).values({
+        organizationId: input.organizationId,
+        productId: input.productId,
+        branchId: input.branchId,
+        movementId,
+        previousAverage: average,
+        newAverage: averageAfter,
+        quantityIn: magnitude,
+        unitCostIn: unitCost,
+        stockBefore,
+      });
+    }
+
+    return {
+      movementId,
+      quantity,
+      unitCost: decimalText(unitCost)!,
+      locationId: place.id,
+      locationCode: place.code,
+      stockAfter: await this.stockOf(tx, input.productId, input.branchId),
+      averageCost: decimalText(averageAfter),
+    };
+  }
+
+  /**
+   * Anula un movimiento con el inverso, al mismo costo. Anular una salida la vuelve a valorar como
+   * entrada (recalcula el promedio); anular una entrada deja el promedio como está [SUPUESTO].
+   */
+  async cancelMovement(
+    tx: Transaction,
+    organizationId: string,
+    movementId: string,
+    reason: string,
+    userId: string,
+  ): Promise<RecordedMovement> {
+    const [original] = await tx
+      .select()
+      .from(stockMovement)
+      .where(
+        and(eq(stockMovement.id, movementId), eq(stockMovement.organizationId, organizationId)),
+      );
+    if (!original) throw new NotFoundException();
+    if (original.type === 'CANCELLATION') {
+      throw new PublicHttpError(
+        HttpStatus.CONFLICT,
+        'CANNOT_CANCEL_CANCELLATION',
+        'Una anulación no se anula: registre un ajuste.',
+      );
+    }
+    const [already] = await tx
+      .select({ id: stockMovement.id })
+      .from(stockMovement)
+      .where(eq(stockMovement.reversesMovementId, movementId));
+    if (already) {
+      throw new PublicHttpError(
+        HttpStatus.CONFLICT,
+        'ALREADY_CANCELLED',
+        'El movimiento ya está anulado.',
+      );
+    }
+    return this.recordMovement(tx, {
+      organizationId,
+      branchId: original.branchId,
+      productId: original.productId,
+      type: 'CANCELLATION',
+      quantity: reversedQuantity(decimalText(original.quantity)!),
+      unitCost: original.unitCost,
+      reason,
+      referenceType: 'stock_movement',
+      referenceId: original.id,
+      reversesMovementId: original.id,
+      userId,
+    });
+  }
+
+  /**
+   * Saldo disponible del producto en la sucursal: sus filas de saldo en zonas. Lo que esté en una
+   * ubicación IN_TRANSIT (transferencias, ADR-016) no está disponible.
+   */
+  async stockOf(tx: Transaction | Database, productId: string, branchId: string): Promise<string> {
+    const [row] = await tx
+      .select({ total: sql<string>`coalesce(sum(${stockBalance.quantity}), 0)::text` })
+      .from(stockBalance)
+      .innerJoin(location, and(eq(location.id, stockBalance.locationId), eq(location.kind, 'ZONE')))
+      .where(and(eq(stockBalance.productId, productId), eq(stockBalance.branchId, branchId)));
+    return decimalText(row?.total ?? '0') ?? '0';
+  }
+
+  /** Saldo disponible fuera de una transacción (consultas). */
+  availableStock(productId: string, branchId: string): Promise<string> {
+    return this.stockOf(this.db, productId, branchId);
+  }
+
+  /** Saldo, ubicación y costo promedio por producto y sucursal. */
+  async listStock(organizationId: string, branchIds: readonly string[], productId?: string) {
+    if (branchIds.length === 0) return [];
+    const rows = await this.db
+      .select({
+        productId: productBranch.productId,
+        productName: product.name,
+        sku: product.sku,
+        branchId: productBranch.branchId,
+        branchName: branch.name,
+        location: location.code,
+        quantity: sql<string>`coalesce((select sum(sb.quantity) from stock_balance sb
+          join location l on l.id = sb.location_id and l.kind = 'ZONE'
+          where sb.product_id = ${productBranch.productId} and sb.branch_id = ${productBranch.branchId}), 0)::text`,
+        averageCost: productCost.averageCost,
+      })
+      .from(productBranch)
+      .innerJoin(product, eq(product.id, productBranch.productId))
+      .innerJoin(branch, eq(branch.id, productBranch.branchId))
+      .innerJoin(location, eq(location.id, productBranch.locationId))
+      .leftJoin(
+        productCost,
+        and(
+          eq(productCost.productId, productBranch.productId),
+          eq(productCost.branchId, productBranch.branchId),
+        ),
+      )
+      .where(
+        and(
+          eq(productBranch.organizationId, organizationId),
+          inArray(productBranch.branchId, [...branchIds]),
+          productId ? eq(productBranch.productId, productId) : undefined,
+        ),
+      )
+      .orderBy(asc(product.name), asc(branch.name))
+      .limit(500);
+    return rows.map((r) => ({
+      ...r,
+      quantity: decimalText(r.quantity)!,
+      averageCost: decimalText(r.averageCost),
+    }));
+  }
+
+  /** Movimientos del producto en la sucursal, del más nuevo al más viejo. */
+  async kardex(organizationId: string, productId: string, branchId: string, limit = 200) {
+    const rows = await this.db
+      .select({
+        id: stockMovement.id,
+        type: stockMovement.type,
+        quantity: stockMovement.quantity,
+        unitCost: stockMovement.unitCost,
+        location: location.code,
+        reason: stockMovement.reason,
+        referenceType: stockMovement.referenceType,
+        referenceId: stockMovement.referenceId,
+        reversesMovementId: stockMovement.reversesMovementId,
+        userId: stockMovement.userId,
+        createdAt: stockMovement.createdAt,
+      })
+      .from(stockMovement)
+      .innerJoin(location, eq(location.id, stockMovement.locationId))
+      .where(
+        and(
+          eq(stockMovement.organizationId, organizationId),
+          eq(stockMovement.productId, productId),
+          eq(stockMovement.branchId, branchId),
+        ),
+      )
+      .orderBy(desc(stockMovement.createdAt), desc(stockMovement.id))
+      .limit(limit);
+    return rows.map((r) => ({
+      ...r,
+      quantity: decimalText(r.quantity)!,
+      unitCost: decimalText(r.unitCost)!,
+      createdAt: r.createdAt.toISOString(),
+    }));
+  }
+
+  async productExists(organizationId: string, productId: string): Promise<boolean> {
+    const [row] = await this.db
+      .select({ id: product.id })
+      .from(product)
+      .where(and(eq(product.id, productId), eq(product.organizationId, organizationId)));
+    return Boolean(row);
+  }
+
+  /** Sucursales activas de la organización. Ninguna consulta asume que hay una sola. */
+  async activeBranches(organizationId: string): Promise<{ id: string; name: string }[]> {
+    return this.db
+      .select({ id: branch.id, name: branch.name })
+      .from(branch)
+      .where(and(eq(branch.organizationId, organizationId), eq(branch.active, true)))
+      .orderBy(asc(branch.name));
+  }
+
+  private async assertProductAndBranch(
+    tx: Transaction,
+    organizationId: string,
+    productId: string,
+    branchId: string,
+  ): Promise<void> {
+    const [found] = await tx
+      .select({ productId: product.id, branchActive: branch.active })
+      .from(product)
+      .innerJoin(branch, and(eq(branch.id, branchId), eq(branch.organizationId, organizationId)))
+      .where(and(eq(product.id, productId), eq(product.organizationId, organizationId)));
+    if (!found) throw new NotFoundException();
+    if (!found.branchActive) {
+      throw new PublicHttpError(
+        HttpStatus.CONFLICT,
+        'BRANCH_INACTIVE',
+        'La sucursal no está activa.',
+      );
+    }
+  }
+
+  private async resolveLocation(
+    tx: Transaction,
+    input: MovementInput,
+    entering: boolean,
+    magnitude: string,
+  ): Promise<{ id: string; code: string }> {
+    const wanted = input.location ? normalizeLocation(input.location) : null;
+    const [current] = await tx
+      .select({ id: location.id, code: location.code })
+      .from(productBranch)
+      .innerJoin(location, eq(location.id, productBranch.locationId))
+      .where(
+        and(
+          eq(productBranch.productId, input.productId),
+          eq(productBranch.branchId, input.branchId),
+        ),
+      );
+    if (current) {
+      if (wanted !== null && wanted !== current.code) {
+        throw new PublicHttpError(
+          HttpStatus.CONFLICT,
+          'LOCATION_MISMATCH',
+          `El producto ya está en ${current.code} en esta sucursal. Cambiar de ubicación es una ` +
+            'reubicación, no se hace al dar de alta stock.',
+        );
+      }
+      return current;
+    }
+    // Sin ubicación no hay stock: una salida no tiene de dónde salir.
+    if (!entering) throw insufficientStock('0', magnitude);
+    if (wanted === null || wanted === '') {
+      throw new PublicHttpError(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        'LOCATION_REQUIRED',
+        'El producto no tiene ubicación en esta sucursal: indíquela para dar de alta stock.',
+      );
+    }
+    await tx
+      .insert(location)
+      .values({ organizationId: input.organizationId, branchId: input.branchId, code: wanted })
+      .onConflictDoNothing();
+    const [place] = await tx
+      .select({ id: location.id, code: location.code })
+      .from(location)
+      .where(and(eq(location.branchId, input.branchId), eq(location.code, wanted)));
+    await tx.insert(productBranch).values({
+      organizationId: input.organizationId,
+      productId: input.productId,
+      branchId: input.branchId,
+      locationId: place!.id,
+    });
+    return place!;
+  }
+}

@@ -36,6 +36,8 @@ export const AUDIT_ACTIONS = {
   'role.assigned': 'domain',
   'role.unassigned': 'domain',
   'setting.changed': 'domain',
+  'stock.adjusted': 'domain',
+  'purchase.created': 'domain',
 } as const satisfies Record<string, AuditCategory>;
 
 export type AuditAction = keyof typeof AUDIT_ACTIONS;

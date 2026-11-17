@@ -70,9 +70,9 @@ describe('auditoría', () => {
   });
 
   describe('catálogo de acciones', () => {
-    it('tiene las 28 acciones de ADR-021, las 2 del 2FA de R-04 y user.admin_created', () => {
+    it('tiene las 28 acciones de ADR-021, las 2 del 2FA de R-04, user.admin_created y las 2 de inventario y compras', () => {
       const categories = Object.values(AUDIT_ACTIONS);
-      expect(categories).toHaveLength(31);
+      expect(categories).toHaveLength(33);
       expect(categories.filter((c) => c === 'security')).toHaveLength(21);
     });
 

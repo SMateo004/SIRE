@@ -68,12 +68,17 @@ export function allocateExtraCosts(
     );
     const residue = amount.minus(shares.reduce((acc, share) => acc.plus(share), new Exact(0)));
     shares[target] = shares[target]!.plus(residue);
-    if (shares[target]!.isNegative()) {
+    if (shares[target].isNegative()) {
       throw new Error('El residuo del redondeo deja negativo el prorrateo de una línea.');
     }
     shares.forEach((share, i) => (totals[i] = totals[i]!.plus(share)));
   }
   return totals.map((total) => total.toFixed(AMOUNT_DECIMALS));
+}
+
+/** Suma exacta de dos decimales escritos como texto (saldos y cantidades). */
+export function addDecimals(a: string, b: string): string {
+  return new Exact(a).plus(b).toFixed();
 }
 
 /** (valor de la línea + prorrateo) / cantidad, con 4 decimales. */

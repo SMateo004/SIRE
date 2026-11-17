@@ -25,6 +25,13 @@ const EXPECTED = {
   'POST auth/mfa/recovery-codes': 'self',
   'POST users/:id/password-reset': 'permission:usuario.gestionar',
   'POST users/:id/mfa-reset': 'permission:usuario.gestionar',
+  // Inventario y compras: la sucursal llega en el cuerpo o en la consulta, y el handler la comprueba
+  // con requireInBranch.
+  'GET stock': 'permission:stock.ver',
+  'POST stock/ajustes': 'permission:stock.ajustar',
+  'GET productos/:id/kardex': 'permission:stock.ver',
+  'POST compras': 'permission:compra.crear',
+  'GET compras/:id': 'permission:compra.crear',
 };
 
 describe('declaración de las rutas de la API', () => {
