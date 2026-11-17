@@ -374,13 +374,13 @@ Son solo propuestas: ninguno está escrito ni aceptado.
 
 ## Contradicciones abiertas (2026-11-15)
 
-No se editó ningún documento ni la plantilla. **Estado al 2026-11-16:** C-1 y C-2 cerradas por la decisión 28; C-3 resuelta en la decisión 9, con la enmienda de `CLAUDE.md` pendiente.
+No se editó ningún documento ni la plantilla. **Estado al 2026-11-16:** C-1 y C-2 cerradas por la decisión 28; C-3 resuelta en la decisión 9, y la enmienda de `CLAUDE.md` §3 aplicada en #64.
 
 | # | Qué choca | Con qué | Qué falta |
 |---|---|---|---|
 | ~~C-1~~ | **Cerrada el 2026-11-16 (decisión 28): la plantilla queda fija en BOB.** **Plantilla de Excel** (`docs/plantillas/plantilla-productos.xlsx`): la hoja `Productos` tiene la columna K, `Moneda`, con un ejemplo en USD (K3), y la hoja `Instrucciones` dice en B22 "Moneda: BOB o USD, la moneda de ese costo". La tarea IMP-08 de `docs/plan-importador.md` acepta BOB y USD | Decisión 25: todo en BOB | Que el dueño diga si la columna se quita, se deja fija en BOB o se mantiene para la etapa 2. La plantilla no se toca hasta esa respuesta |
 | ~~C-2~~ | **Cerrada el 2026-11-16 (decisión 28).** Decisión 6 (2026-11-14): "los registros también se llevan en dólares" | Decisión 25: compras y reparto en BOB | Si la decisión 25 vale solo para el piloto mínimo, la etapa 2 no podrá reconstruir los importes en USD de las compras pasadas (es el riesgo que planteaba P-6) |
-| C-3 | **Resuelta en la fuente el 2026-11-16; queda la enmienda de `CLAUDE.md`.** `PLAN_DE_TRABAJO.md` §1 registra D-05 [DUEÑO, 2026-10-25] como "margen global, por tipo de producto o más personalizado". El orden producto > categoría > global aparece después, en §3.4, sin marca [DUEÑO]: lo escribió quien redactó el plan. `CLAUDE.md` §3 lo marca la precedencia producto > categoría > global como [DUEÑO, D-05] | Decisión 9, registrada como [SUPUESTO] | Saber cuál de las dos fuentes vale. Por la precedencia de documentos manda `CLAUDE.md` hasta que se aclare |
+| ~~C-3~~ | **Cerrada el 2026-11-16.** `PLAN_DE_TRABAJO.md` §1 registra D-05 [DUEÑO, 2026-10-25] como "margen global, por tipo de producto o más personalizado". El orden producto > categoría > global aparece después, en §3.4, sin marca [DUEÑO]: lo escribió quien redactó el plan. `CLAUDE.md` §3 lo marcaba como [DUEÑO, D-05]; desde #64 dice "niveles [DUEÑO, D-05]; orden [SUPUESTO]" | Decisión 9, registrada como [SUPUESTO] | Nada: la decisión 9 y `CLAUDE.md` dicen lo mismo. El orden sigue siendo [SUPUESTO] hasta que lo confirme el dueño |
 
 ## Preguntas del importador (Q-1 a Q-8, `docs/plan-importador.md` §2)
 

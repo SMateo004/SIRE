@@ -32,3 +32,4 @@ Cada ADR ocupa una página y sigue esta estructura: **Contexto → Decisión →
 | 027 | [Catálogo: productos, códigos, vehículos, compatibilidad, equivalencias y atributos](027-catalogo.md) | Propuesto (para el HITO 4) |
 | 030 | [Librerías del cascarón web y QR del 2FA](030-librerias-del-cascaron-web.md) | Propuesto (W-02) |
 | 031 | [Quién puede enrolar el 2FA](031-paso-reciente-para-enrolar-2fa.md) | Aceptado (opción C) |
+| 037 | [Librerías del importador de Excel y CSV](037-librerias-del-importador.md) | Propuesto (IMP-01) |
