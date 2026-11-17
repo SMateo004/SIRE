@@ -212,6 +212,40 @@ describe('inventario y compras', () => {
     expect(check).toEqual({ balance: '0.000', movements: '0.000' });
   });
 
+  it('dos entradas a la vez se ponderan una después de la otra: el cerrojo protege el promedio', async () => {
+    // Saldo 1 a 5. Entran 10 a 5 y 10 a 8 a la vez. En cualquier orden: 6,4286.
+    //   10 a 5 primero: (1×5 + 10×5) / 11 = 5 → (11×5 + 10×8) / 21 = 135 / 21 = 6,428571… → 6,4286
+    //   10 a 8 primero: (1×5 + 10×8) / 11 = 7,7273 → (11×7,7273 + 10×5) / 21 = 6,428586… → 6,4286
+    // Sin cerrojo, las dos leerían saldo 1 a 5 y la última pisaría a la otra (5,0000 o 7,7273).
+    const p = await newProduct();
+    await purchase(admin, {
+      branchId: CENTRAL.id,
+      items: [{ productId: p, quantity: '1', unitCost: '5', location: 'Z-35' }],
+    });
+    const [actor] = await f.q<{ id: string }>("select id from app_user where username = 'admin'");
+    const entry = (unitCost: string) =>
+      db().transaction(async (tx) => {
+        const moved = await stockService().recordMovement(tx, {
+          organizationId: ORG,
+          branchId: CENTRAL.id,
+          productId: p,
+          type: 'PURCHASE_ENTRY',
+          quantity: '10',
+          unitCost,
+          reason: 'Entrada concurrente',
+          userId: actor!.id,
+        });
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        return moved;
+      });
+    await Promise.all([entry('5'), entry('8')]);
+    const stock = await f.get(`/api/v1/stock?productId=${p}&branchId=${CENTRAL.id}`, admin);
+    expect(stock.json<{ items: Record<string, string>[] }>().items[0]).toMatchObject({
+      quantity: '21',
+      averageCost: '6.4286',
+    });
+  });
+
   it('una compra con un producto en otra ubicación se rechaza entera (LOCATION_MISMATCH)', async () => {
     const [p, q] = [await newProduct(), await newProduct()];
     await purchase(admin, {
