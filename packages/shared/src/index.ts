@@ -39,3 +39,11 @@ export {
   type ProductEquivalentsResponse,
 } from './catalog-search.js';
 export { roundDecimalHalfEven } from './money.js';
+export {
+  allocateAdditionalCost,
+  type AllocationLine,
+  type AllocationMethod,
+  CostInputError,
+  proratedUnitCost,
+  weightedAverageCost,
+} from './cost.js';
