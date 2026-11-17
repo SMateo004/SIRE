@@ -217,6 +217,20 @@ describe('esquema de inventario', () => {
     ).toBe('23503');
   });
 
+  it('el historial de costo debe ser del mismo producto y sucursal que su movimiento', async () => {
+    const { rows } = await move('1');
+    expect(
+      await sqlState(
+        rw.query(
+          `insert into cost_history (organization_id, product_id, branch_id, movement_id, new_average,
+             quantity_in, unit_cost_in, stock_before)
+           values ($1, $2, $3, $4, 5, 1, 5, 0)`,
+          [org, productId, otherBranchId, rows[0]!.id],
+        ),
+      ),
+    ).toBe('23503');
+  });
+
   it('el historial de costo y los ítems de compra son de solo inserción', async () => {
     const { rows } = await move('1');
     const history = await one<{ id: string }>(

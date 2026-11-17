@@ -118,6 +118,14 @@ export const stockMovement = pgTable(
   (t) => [
     unique('stock_movement_org_id_uq').on(t.organizationId, t.id),
     unique('stock_movement_reverses_uq').on(t.reversesMovementId),
+    // Para que el historial de costo y los ítems de compra apunten a un movimiento de su mismo
+    // producto y sucursal.
+    unique('stock_movement_org_id_product_branch_uq').on(
+      t.organizationId,
+      t.id,
+      t.productId,
+      t.branchId,
+    ),
     index('stock_movement_product_branch_idx').on(t.productId, t.branchId, t.createdAt),
     foreignKey({
       name: 'stock_movement_product_fk',
@@ -234,8 +242,18 @@ export const costHistory = pgTable(
     index('cost_history_product_branch_idx').on(t.productId, t.branchId, t.createdAt),
     foreignKey({
       name: 'cost_history_movement_fk',
-      columns: [t.organizationId, t.movementId],
-      foreignColumns: [stockMovement.organizationId, stockMovement.id],
+      columns: [t.organizationId, t.movementId, t.productId, t.branchId],
+      foreignColumns: [
+        stockMovement.organizationId,
+        stockMovement.id,
+        stockMovement.productId,
+        stockMovement.branchId,
+      ],
+    }),
+    foreignKey({
+      name: 'cost_history_branch_fk',
+      columns: [t.organizationId, t.branchId],
+      foreignColumns: [branch.organizationId, branch.id],
     }),
     foreignKey({
       name: 'cost_history_product_fk',

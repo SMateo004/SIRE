@@ -85,6 +85,7 @@ CREATE TABLE "stock_movement" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "stock_movement_org_id_uq" UNIQUE("organization_id","id"),
 	CONSTRAINT "stock_movement_reverses_uq" UNIQUE("reverses_movement_id"),
+	CONSTRAINT "stock_movement_org_id_product_branch_uq" UNIQUE("organization_id","id","product_id","branch_id"),
 	CONSTRAINT "stock_movement_reason_not_blank" CHECK (btrim("stock_movement"."reason") <> ''),
 	CONSTRAINT "stock_movement_unit_cost_not_negative" CHECK ("stock_movement"."unit_cost" >= 0),
 	CONSTRAINT "stock_movement_sign_by_type" CHECK (case "stock_movement"."type"
@@ -105,7 +106,8 @@ CREATE TABLE "purchase" (
 	"notes" text,
 	"created_by" uuid NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
-	CONSTRAINT "purchase_org_id_uq" UNIQUE("organization_id","id")
+	CONSTRAINT "purchase_org_id_uq" UNIQUE("organization_id","id"),
+	CONSTRAINT "purchase_org_id_branch_uq" UNIQUE("organization_id","id","branch_id")
 );
 --> statement-breakpoint
 CREATE TABLE "purchase_extra_cost" (
@@ -140,7 +142,8 @@ CREATE TABLE "purchase_item" (
 );
 --> statement-breakpoint
 ALTER TABLE "cost_history" ADD CONSTRAINT "cost_history_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "cost_history" ADD CONSTRAINT "cost_history_movement_fk" FOREIGN KEY ("organization_id","movement_id") REFERENCES "public"."stock_movement"("organization_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "cost_history" ADD CONSTRAINT "cost_history_movement_fk" FOREIGN KEY ("organization_id","movement_id","product_id","branch_id") REFERENCES "public"."stock_movement"("organization_id","id","product_id","branch_id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "cost_history" ADD CONSTRAINT "cost_history_branch_fk" FOREIGN KEY ("organization_id","branch_id") REFERENCES "public"."branch"("organization_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "cost_history" ADD CONSTRAINT "cost_history_product_fk" FOREIGN KEY ("organization_id","product_id") REFERENCES "public"."product"("organization_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "location" ADD CONSTRAINT "location_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "location" ADD CONSTRAINT "location_branch_fk" FOREIGN KEY ("organization_id","branch_id") REFERENCES "public"."branch"("organization_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
@@ -162,10 +165,10 @@ ALTER TABLE "purchase" ADD CONSTRAINT "purchase_organization_id_organization_id_
 ALTER TABLE "purchase" ADD CONSTRAINT "purchase_created_by_app_user_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."app_user"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "purchase" ADD CONSTRAINT "purchase_branch_fk" FOREIGN KEY ("organization_id","branch_id") REFERENCES "public"."branch"("organization_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "purchase_extra_cost" ADD CONSTRAINT "purchase_extra_cost_purchase_fk" FOREIGN KEY ("organization_id","purchase_id") REFERENCES "public"."purchase"("organization_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "purchase_item" ADD CONSTRAINT "purchase_item_purchase_fk" FOREIGN KEY ("organization_id","purchase_id") REFERENCES "public"."purchase"("organization_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "purchase_item" ADD CONSTRAINT "purchase_item_purchase_fk" FOREIGN KEY ("organization_id","purchase_id","branch_id") REFERENCES "public"."purchase"("organization_id","id","branch_id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "purchase_item" ADD CONSTRAINT "purchase_item_product_fk" FOREIGN KEY ("organization_id","product_id") REFERENCES "public"."product"("organization_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "purchase_item" ADD CONSTRAINT "purchase_item_location_fk" FOREIGN KEY ("organization_id","branch_id","location_id") REFERENCES "public"."location"("organization_id","branch_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "purchase_item" ADD CONSTRAINT "purchase_item_movement_fk" FOREIGN KEY ("organization_id","movement_id") REFERENCES "public"."stock_movement"("organization_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "purchase_item" ADD CONSTRAINT "purchase_item_movement_fk" FOREIGN KEY ("organization_id","movement_id","product_id","branch_id") REFERENCES "public"."stock_movement"("organization_id","id","product_id","branch_id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "cost_history_product_branch_idx" ON "cost_history" USING btree ("product_id","branch_id","created_at");--> statement-breakpoint
 CREATE INDEX "stock_movement_product_branch_idx" ON "stock_movement" USING btree ("product_id","branch_id","created_at");--> statement-breakpoint
 --> statement-breakpoint

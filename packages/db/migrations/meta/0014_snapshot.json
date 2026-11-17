@@ -1,5 +1,5 @@
 {
-  "id": "c984697b-1664-43b8-93c4-37f73c8a4853",
+  "id": "ef413677-268e-4b18-b5f9-3cfbed5b7279",
   "prevId": "fe340e8f-990f-401b-80ca-2ea8536edd04",
   "version": "7",
   "dialect": "postgresql",
@@ -3046,7 +3046,26 @@
           "tableTo": "stock_movement",
           "columnsFrom": [
             "organization_id",
-            "movement_id"
+            "movement_id",
+            "product_id",
+            "branch_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id",
+            "product_id",
+            "branch_id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "cost_history_branch_fk": {
+          "name": "cost_history_branch_fk",
+          "tableFrom": "cost_history",
+          "tableTo": "branch",
+          "columnsFrom": [
+            "organization_id",
+            "branch_id"
           ],
           "columnsTo": [
             "organization_id",
@@ -3726,6 +3745,16 @@
           "columns": [
             "reverses_movement_id"
           ]
+        },
+        "stock_movement_org_id_product_branch_uq": {
+          "name": "stock_movement_org_id_product_branch_uq",
+          "nullsNotDistinct": false,
+          "columns": [
+            "organization_id",
+            "id",
+            "product_id",
+            "branch_id"
+          ]
         }
       },
       "policies": {},
@@ -4368,6 +4397,15 @@
             "organization_id",
             "id"
           ]
+        },
+        "purchase_org_id_branch_uq": {
+          "name": "purchase_org_id_branch_uq",
+          "nullsNotDistinct": false,
+          "columns": [
+            "organization_id",
+            "id",
+            "branch_id"
+          ]
         }
       },
       "policies": {},
@@ -4539,11 +4577,13 @@
           "tableTo": "purchase",
           "columnsFrom": [
             "organization_id",
-            "purchase_id"
+            "purchase_id",
+            "branch_id"
           ],
           "columnsTo": [
             "organization_id",
-            "id"
+            "id",
+            "branch_id"
           ],
           "onDelete": "no action",
           "onUpdate": "no action"
@@ -4586,11 +4626,15 @@
           "tableTo": "stock_movement",
           "columnsFrom": [
             "organization_id",
-            "movement_id"
+            "movement_id",
+            "product_id",
+            "branch_id"
           ],
           "columnsTo": [
             "organization_id",
-            "id"
+            "id",
+            "product_id",
+            "branch_id"
           ],
           "onDelete": "no action",
           "onUpdate": "no action"

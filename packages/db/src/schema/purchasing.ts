@@ -44,6 +44,7 @@ export const purchase = pgTable(
   },
   (t) => [
     unique('purchase_org_id_uq').on(t.organizationId, t.id),
+    unique('purchase_org_id_branch_uq').on(t.organizationId, t.id, t.branchId),
     foreignKey({
       name: 'purchase_branch_fk',
       columns: [t.organizationId, t.branchId],
@@ -77,10 +78,11 @@ export const purchaseItem = pgTable(
     check('purchase_item_quantity_positive', sql`${t.quantity} > 0`),
     check('purchase_item_unit_cost_not_negative', sql`${t.unitCost} >= 0`),
     check('purchase_item_allocated_not_negative', sql`${t.allocatedExtra} >= 0`),
+    // El ítem es de la sucursal de su compra.
     foreignKey({
       name: 'purchase_item_purchase_fk',
-      columns: [t.organizationId, t.purchaseId],
-      foreignColumns: [purchase.organizationId, purchase.id],
+      columns: [t.organizationId, t.purchaseId, t.branchId],
+      foreignColumns: [purchase.organizationId, purchase.id, purchase.branchId],
     }),
     foreignKey({
       name: 'purchase_item_product_fk',
@@ -92,10 +94,16 @@ export const purchaseItem = pgTable(
       columns: [t.organizationId, t.branchId, t.locationId],
       foreignColumns: [location.organizationId, location.branchId, location.id],
     }),
+    // Y su movimiento es del mismo producto y sucursal.
     foreignKey({
       name: 'purchase_item_movement_fk',
-      columns: [t.organizationId, t.movementId],
-      foreignColumns: [stockMovement.organizationId, stockMovement.id],
+      columns: [t.organizationId, t.movementId, t.productId, t.branchId],
+      foreignColumns: [
+        stockMovement.organizationId,
+        stockMovement.id,
+        stockMovement.productId,
+        stockMovement.branchId,
+      ],
     }),
   ],
 );
