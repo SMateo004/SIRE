@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   Get,
   HttpCode,
   HttpStatus,
@@ -106,7 +107,11 @@ export class StockController {
         description:
           'Stock insuficiente (INSUFFICIENT_STOCK) o ubicación distinta (LOCATION_MISMATCH)',
       },
-      422: { description: 'Falta la ubicación (LOCATION_REQUIRED) o el costo (COST_REQUIRED)' },
+      403: { description: 'Indica un costo sin compra.registrar_costo' },
+      422: {
+        description:
+          'Falta la ubicación (LOCATION_REQUIRED) o el costo (COST_REQUIRED), o indica un costo cuando el producto ya tiene promedio (COST_NOT_ALLOWED)',
+      },
     },
   })
   async adjust(
@@ -115,6 +120,13 @@ export class StockController {
   ): Promise<z.infer<typeof adjustmentResponse>> {
     const auth = authOf(request);
     await this.permissions.requireInBranch(auth, 'stock.ajustar', body.branchId);
+    // Fijar un costo es cargar un costo: exige el mismo permiso que en una compra.
+    if (
+      body.unitCost !== undefined &&
+      !(await this.permissions.has(auth.account, 'compra.registrar_costo'))
+    ) {
+      throw new ForbiddenException();
+    }
     const organizationId = auth.account.organizationId;
     return this.db.transaction(async (tx) => {
       const moved = await this.stock.recordMovement(tx, {

@@ -35,7 +35,7 @@ export class PurchaseController {
     body: purchaseBody,
     responses: {
       201: { description: 'Compra registrada y stock ingresado', schema: purchaseResponse },
-      403: { description: 'Sin compra.crear o sin compra.registrar_costo' },
+      403: { description: 'Sin compra.crear, compra.registrar_costo o compra.confirmar' },
       404: {
         description: 'Producto o sucursal inexistentes, o sin compra.recepcionar en la sucursal',
       },

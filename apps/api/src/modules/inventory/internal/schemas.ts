@@ -40,7 +40,9 @@ export const adjustmentBody = z.strictObject({
     .string()
     .regex(UNIT_COST, 'Costo con punto decimal y hasta 4 decimales')
     .optional()
-    .describe('Solo para una entrada de un producto sin costo en la sucursal'),
+    .describe(
+      'Solo para la primera entrada de un producto sin costo en la sucursal; exige compra.registrar_costo',
+    ),
 });
 
 export const adjustmentResponse = z.object({

@@ -76,6 +76,11 @@ export function allocateExtraCosts(
   return totals.map((total) => total.toFixed(AMOUNT_DECIMALS));
 }
 
+/** Un decimal de la base (numeric) con exactamente `places` decimales, mitad al par si sobran. */
+export function formatDecimal(text: string, places: number): string {
+  return round(new Exact(text), places);
+}
+
 /** Suma exacta de dos decimales escritos como texto (saldos y cantidades). */
 export function addDecimals(a: string, b: string): string {
   return new Exact(a).plus(b).toFixed();

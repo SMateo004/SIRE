@@ -11,7 +11,12 @@ import {
   type Database,
   type Transaction,
 } from '@sisrep/db';
-import { addDecimals, weightedAverageCost } from '@sisrep/shared';
+import {
+  addDecimals,
+  formatDecimal,
+  UNIT_COST_DECIMALS,
+  weightedAverageCost,
+} from '@sisrep/shared';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { DATABASE } from '../../../infra/database/index.js';
 import { PublicHttpError } from '../../../infra/http/index.js';
@@ -73,8 +78,11 @@ const isNegativeBalance = (error: unknown): boolean => {
   return pg.code === '23514' && pg.constraint === 'stock_balance_not_negative';
 };
 
+// Cantidades sin ceros sobrantes (son enteras en el piloto); costos con 4 decimales (ADR-004 y Q-5).
 const decimalText = (value: string | null): string | null =>
   value === null ? null : value.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+const costText = (value: string | null): string | null =>
+  value === null ? null : formatDecimal(value, UNIT_COST_DECIMALS);
 
 @Injectable()
 export class StockService {
@@ -113,20 +121,7 @@ export class StockService {
       throw insufficientStock(stockBefore, magnitude);
     }
 
-    let unitCost: string;
-    if (entry) {
-      const given = input.unitCost ?? average;
-      if (given === null || given === undefined) {
-        throw new PublicHttpError(
-          HttpStatus.UNPROCESSABLE_ENTITY,
-          'COST_REQUIRED',
-          'El producto no tiene costo en esta sucursal: indique el costo unitario de la entrada.',
-        );
-      }
-      unitCost = given;
-    } else {
-      unitCost = input.unitCost ?? average ?? '0';
-    }
+    const unitCost = this.movementCost(input, entry, average);
 
     // 4. Movimiento, saldo (trigger) y promedio.
     let movementId: string;
@@ -183,11 +178,11 @@ export class StockService {
     return {
       movementId,
       quantity,
-      unitCost: decimalText(unitCost)!,
+      unitCost: costText(unitCost)!,
       locationId: place.id,
       locationCode: place.code,
       stockAfter: await this.stockOf(tx, input.productId, input.branchId),
-      averageCost: decimalText(averageAfter),
+      averageCost: costText(averageAfter),
     };
   }
 
@@ -255,6 +250,53 @@ export class StockService {
     return decimalText(row?.total ?? '0') ?? '0';
   }
 
+  /**
+   * Con qué costo se valora el movimiento. Quien llama solo elige el costo donde corresponde:
+   * - Compra: el costo real de la compra (obligatorio).
+   * - Anulación: el del movimiento original. Devolución: el que indique la venta, o el promedio.
+   * - Ajuste: el promedio vigente. Solo la primera entrada de un producto sin costo en la sucursal
+   *   lleva un costo propio (CLAUDE.md §3: no se carga stock sin costo).
+   * - Salida de venta: siempre el promedio.
+   */
+  private movementCost(input: MovementInput, entry: boolean, average: string | null): string {
+    const given = input.unitCost ?? null;
+    const notAllowed = () =>
+      new PublicHttpError(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        'COST_NOT_ALLOWED',
+        'El producto ya tiene costo promedio en esta sucursal: el ajuste se valora con ese costo.',
+      );
+    const required = () =>
+      new PublicHttpError(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        'COST_REQUIRED',
+        'El producto no tiene costo en esta sucursal: indique el costo unitario de la entrada.',
+      );
+    switch (input.type) {
+      case 'PURCHASE_ENTRY':
+      case 'CANCELLATION':
+        if (given === null) throw required();
+        return given;
+      case 'RETURN':
+        if (given !== null) return given;
+        if (average === null) throw required();
+        return average;
+      case 'ADJUSTMENT':
+        if (!entry) {
+          if (given !== null) throw notAllowed();
+          return average ?? '0';
+        }
+        if (average !== null) {
+          if (given !== null) throw notAllowed();
+          return average;
+        }
+        if (given === null) throw required();
+        return given;
+      case 'SALE_EXIT':
+        return average ?? '0';
+    }
+  }
+
   /** Saldo disponible fuera de una transacción (consultas). */
   availableStock(productId: string, branchId: string): Promise<string> {
     return this.stockOf(this.db, productId, branchId);
@@ -299,7 +341,7 @@ export class StockService {
     return rows.map((r) => ({
       ...r,
       quantity: decimalText(r.quantity)!,
-      averageCost: decimalText(r.averageCost),
+      averageCost: costText(r.averageCost),
     }));
   }
 
@@ -333,7 +375,7 @@ export class StockService {
     return rows.map((r) => ({
       ...r,
       quantity: decimalText(r.quantity)!,
-      unitCost: decimalText(r.unitCost)!,
+      unitCost: costText(r.unitCost)!,
       createdAt: r.createdAt.toISOString(),
     }));
   }

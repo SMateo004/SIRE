@@ -6,7 +6,13 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { location, purchase, purchaseExtraCost, purchaseItem, type Database } from '@sisrep/db';
-import { allocateExtraCosts, realUnitCosts } from '@sisrep/shared';
+import {
+  allocateExtraCosts,
+  AMOUNT_DECIMALS,
+  formatDecimal,
+  realUnitCosts,
+  UNIT_COST_DECIMALS,
+} from '@sisrep/shared';
 import { and, asc, eq } from 'drizzle-orm';
 import type { z } from 'zod';
 import { AuditService } from '../../../infra/audit/index.js';
@@ -39,10 +45,11 @@ export class PurchaseService {
   ) {}
 
   async create(actor: Actor, body: PurchaseBody): Promise<PurchaseResponse> {
-    // La ruta exige compra.crear. Cargar costos exige compra.registrar_costo y dar entrada en la
-    // sucursal, compra.recepcionar allí (CLAUDE.md §4) [SUPUESTO: los tres en una sola operación].
-    if (!(await this.permissions.has(actor.account, 'compra.registrar_costo'))) {
-      throw new ForbiddenException();
+    // La ruta exige compra.crear. Cargar costos exige compra.registrar_costo; la compra nace
+    // confirmada, así que también compra.confirmar; y dar entrada en la sucursal, compra.recepcionar
+    // allí (CLAUDE.md §4) [SUPUESTO: los cuatro en una sola operación, sin borrador].
+    for (const key of ['compra.registrar_costo', 'compra.confirmar'] as const) {
+      if (!(await this.permissions.has(actor.account, key))) throw new ForbiddenException();
     }
     await this.permissions.requireInBranch(actor, 'compra.recepcionar', body.branchId);
 
@@ -184,11 +191,11 @@ export class PurchaseService {
       items: items.map((i) => ({
         ...i,
         quantity: decimalText(i.quantity),
-        unitCost: decimalText(i.unitCost),
-        allocatedExtra: i.allocatedExtra,
-        realUnitCost: decimalText(i.realUnitCost),
+        unitCost: formatDecimal(i.unitCost, UNIT_COST_DECIMALS),
+        allocatedExtra: formatDecimal(i.allocatedExtra, AMOUNT_DECIMALS),
+        realUnitCost: formatDecimal(i.realUnitCost, UNIT_COST_DECIMALS),
       })),
-      extraCosts: extras,
+      extraCosts: extras.map((e) => ({ ...e, amount: formatDecimal(e.amount, AMOUNT_DECIMALS) })),
     };
   }
 }
