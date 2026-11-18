@@ -78,14 +78,35 @@ Se escribieron antes que el código (`costing.test.ts`) y se vieron fallar (`all
 
 **Caso que separa la aritmética exacta de `number`:** saldo 1 a 1,0004 y entrada 1 a 3,3333 da exactamente 2,16685. Mitad hacia arriba da **2,1669** (desde C-5; antes, mitad al par, daba 2,1668). Con `number`, 2,16685 no es exacto y el redondeo puede caer en 2,1668.
 
+## 2b. Promedio al anular una entrada (agregado el 2026-11-17)
+
+**Regla [SUPUESTO IC-11]:** se retira la cantidad a su costo original, A' = (S × A − q × c) / (S − q), con 4 decimales mitad al par.
+
+- **No se vuelve al promedio histórico:** si hubo movimientos en el medio, ese promedio ya no corresponde al inventario que queda. Esta regla es la que mantiene el valor del inventario igual a la suma del kardex.
+- **Si el saldo queda en 0:** el promedio no cambia.
+- **Si el resultado sería negativo:** la anulación se rechaza.
+
+| Caso | Cuenta | Resultado |
+|---|---|---|
+| 10 a 5 y 10 a 8 (20 a 6,5); se anula la de 8 | (20 × 6,5 − 10 × 8) / 10 = 50 / 10 | **5,0000**, el de antes |
+| Igual, pero con 5 vendidos en el medio (15 a 6,5) | (15 × 6,5 − 10 × 8) / 5 = 17,5 / 5 | **3,5000**, no 5 |
+| Saldo 3 a 1,0003; se anula 1 a 1,0000 | (3,0009 − 1) / 2 = 1,00045 | **1,0004** (mitad al par; mitad hacia arriba daría 1,0005) |
+| Saldo 10 a 5; se anula una entrada de 10 | queda saldo 0 | **5,0000**, no cambia |
+| 10 a 12 y 10 a 2 (20 a 7), salen 10, entra 1 a 7 (11 a 7); se anula la de 12 | (77 − 120) / 1 = −43 | **Rechazada** (`COST_REVERSAL_IMPOSSIBLE`) |
+
+Anular una **salida** la devuelve como entrada a su costo de salida, que era el promedio vigente. Si no hubo movimientos en el medio, el promedio no cambia.
+
+Los tests unitarios de la regla se vieron fallar antes de implementarla (`averageAfterReversal is not a function`, 5 de 5). Los de integración no: Docker no levantaba contenedores en ese momento. Su capacidad de detectar errores la miden las mutaciones A06 a A10, y A06 restaura exactamente la regla anterior.
+
 ## 3. Tests
 
 | Archivo | Tipo | Tests | Qué cubre |
 |---|---|---|---|
-| `apps/api/src/modules/purchases/costing.test.ts` | Unitario | 10 | Los casos de arriba y 1.000 compras al azar: la suma del reparto es igual al total, al centavo, y nunca es negativa |
+| `apps/api/src/modules/purchases/costing.test.ts` | Unitario | 15 | Los casos de arriba, 1.000 compras al azar (la suma del reparto es igual al total, al centavo, y nunca es negativa) y 5 casos del promedio al anular una entrada (sección 2b) |
 | `apps/api/src/modules/inventory/movement-rules.test.ts` | Unitario | 4 | Signo por tipo e inverso de la anulación |
 | `packages/db/src/inventory.int.test.ts` | Integración (PostgreSQL) | 8 | Saldo = suma de movimientos; la app no puede escribir saldos ni cambiar movimientos; saldo negativo rechazado; **dos salidas del último ítem desde dos conexiones: una falla con 23514**; signo por tipo; anulación única; ubicación única y de la sucursal; historial atado a su movimiento; tablas de solo inserción |
-| `apps/api/src/modules/purchases/inventory-purchases.int.test.ts` | Integración (API + PostgreSQL) | 11 | Ver abajo |
+| `apps/api/src/modules/purchases/inventory-purchases.int.test.ts` | Integración (API + PostgreSQL) | 17 | Ver abajo |
+| `apps/api/src/modules/inventory/stock-performance.int.test.ts` | Medición (API + PostgreSQL) | 1 | `GET /stock` con 50.000 productos (sección 4b). Solo corre con `SISREP_PERF=1` |
 | `packages/db/src/schema.int.test.ts`, `catalog-upgrade.int.test.ts` | Integración | ajustados | Lista de tablas con las 9 nuevas; la cuenta de migraciones aplicadas sale del journal |
 | `apps/api/src/infra/audit/audit.test.ts`, `modules/access/route-table.test.ts` | Unitario | ajustados | Las 2 acciones y las 5 rutas nuevas, con su permiso |
 
@@ -101,6 +122,13 @@ Se escribieron antes que el código (`costing.test.ts`) y se vieron fallar (`all
 8. **Sin `producto.ver_costo` no viaja ningún costo,** en ninguna de las 5 respuestas (compra, stock con y sin sucursal, kardex y ajuste). Con el ADMIN, sí viajan.
 9. Compras: sin `compra.crear`, sin `compra.registrar_costo` o sin `compra.confirmar`, 403; con los cuatro permisos, sin ser ADMIN, 201.
 10. Stock en dos sucursales: el ADMIN ve las dos; un usuario de la central, solo la central.
+11. **Anulación** (6 tests, por el servicio):
+    - Anular una entrada sin movimientos en el medio vuelve a 5,0000.
+    - Con una venta en el medio, retira a su costo y da 3,5000.
+    - Anular una venta la devuelve a su costo, sin cambiar el promedio.
+    - Con saldo restante 0, el promedio no cambia.
+    - Si el promedio daría negativo, `409 COST_REVERSAL_IMPOSSIBLE` y no queda nada escrito.
+    - Una anulación no se repite (`ALREADY_CANCELLED`), no se anula (`CANNOT_CANCEL_CANCELLATION`) ni deja el saldo negativo (`INSUFFICIENT_STOCK`); un movimiento de otra organización da 404.
 
 ## 4. Mutaciones
 
@@ -150,6 +178,43 @@ Quitar la 1 o la 2 no cambia lo que ve el cliente; quitar las tres (M14) sí. M2
 **M11 sobrevivía y reveló un hueco:** el cerrojo también protege el **promedio** cuando entran dos compras del mismo producto a la vez. Con el `CHECK` no alcanza, porque las entradas no dejan saldo negativo. Se agregó el test "dos entradas a la vez se ponderan una después de la otra" (promedio 6,4286 en cualquier orden) y M11 pasó a fallar.
 
 
+**Anulación (agregadas el 2026-11-17; A01–A05 unitarias, A06–A10 contra la API y PostgreSQL):**
+
+| # | Mutación | Resultado | Test que la detecta |
+|---|---|---|---|
+| A01 | La anulación suma en vez de restar | **Falla** (4 de 15) | 5,0000; 3,5000; 1,0004 |
+| A02 | Retira al promedio, no al costo original | **Falla** (4 de 15) | 5,0000; 3,5000; 1,0004 |
+| A03 | Divide por el saldo de antes | **Falla** (3 de 15) | 5,0000; 3,5000; 1,0004 |
+| A04 | No rechaza el promedio negativo | **Falla** (1 de 15) | −43 |
+| A05 | Con saldo 0 calcula igual | **Falla** (1 de 15) | Saldo 0 |
+| A06 | Anular una entrada no recalcula (la regla anterior) | **Falla** (3 de 17) | Vuelve a 5; retira a su costo (3,5); rechazo del negativo |
+| A07 | No rechaza el promedio negativo | **Falla** (1 de 17) | Rechazo del negativo |
+| A08 | Se puede anular dos veces | **Falla** (1 de 17) | `ALREADY_CANCELLED` (sin la comprobación, la base da un 500) |
+| A09 | Se puede anular una anulación | **Falla** (1 de 17) | `CANNOT_CANCEL_CANCELLATION` |
+| A10 | La anulación no invierte el signo | **Falla** (6 de 17) | Los tests de anulación |
+
+## 4b. Rendimiento de `GET /stock` (medido el 2026-11-17)
+
+`stock-performance.int.test.ts` con `SISREP_PERF=1`. En local, con Docker Desktop degradado (un `initdb` tardaba unos 2 minutos).
+
+- **Datos:** 50.000 productos con stock y costo en la central, 10.000 también en SC1 (60.000 filas de saldo) y 200 ubicaciones por sucursal.
+- **Medición:** 200 peticiones por forma de consulta, 4 a la vez, con el ADMIN y tras 10 de calentamiento.
+- **Carga:** 90 s.
+
+| Consulta | p50 | **p95** | p99 |
+|---|---|---|---|
+| Un producto en una sucursal | 10,1 ms | **18,2 ms** | 34,9 ms |
+| Un producto en todas las sucursales | 10,1 ms | **15,1 ms** | 25,3 ms |
+| Sin producto, una sucursal (hasta 500 filas) | 76,1 ms | **139,6 ms** | 218,8 ms |
+| Sin producto ni sucursal (hasta 500 filas) | 90,1 ms | **129,9 ms** | 154,2 ms |
+
+**Lectura de los números:**
+
+- **Por producto, que es el uso del mostrador:** p95 menor a 20 ms.
+- **Listado sin producto:** devuelve 500 filas, con una subconsulta de saldo por fila. Su p95 es de unos 130–140 ms y el p99 llega a 219 ms.
+- **No hay un objetivo de tiempo fijado** para este endpoint. El del buscador es de 300 ms (CLAUDE.md §7).
+- **Medición local:** es una sola corrida, sin CI, y el listado no está paginado.
+
 ## 5. Supuestos
 
 Están en `docs/decisiones-piloto.md`, sección "Inventario y compras: supuestos del responsable (2026-11-17)", de IC-1 a IC-17, con las contradicciones C-4 y C-5 frente a ADR-004 (aceptado, no se editó). Los más importantes:
@@ -159,7 +224,7 @@ Están en `docs/decisiones-piloto.md`, sección "Inventario y compras: supuestos
 - **IC-4:** la compra nace confirmada y exige cuatro permisos.
 - **IC-7:** ubicación en texto, en mayúsculas, una por producto y sucursal. Otra ubicación se rechaza.
 - **IC-10:** la venta y los ajustes van al promedio. El costo propio en un ajuste solo vale para la primera entrada sin costo.
-- **IC-11:** anular una entrada no recalcula el promedio hacia atrás.
+- **IC-11 (revisado el 2026-11-17):** anular una entrada la retira a su costo original y recalcula el promedio. Con saldo 0 no cambia; si daría negativo, se rechaza.
 
 ## 6. Hallazgos de la revisión de seguridad automática, ya corregidos
 
@@ -176,10 +241,10 @@ Están en `docs/decisiones-piloto.md`, sección "Inventario y compras: supuestos
   - `packages/db`: 75 de 75.
   - API: 189 de 190 en la primera corrida. Falló el barrido dinámico de costos (B6-14), porque las rutas nuevas con parámetro no tenían dato. Se corrigió en 8e24cca y el archivo pasa solo (4 de 4). El resultado de la segunda corrida completa está al final de esta sección.
 - **Mutaciones M12 y M13:** sobreviven por diseño (ver la sección 4). No hay un test que distinga la comprobación previa del servicio del `CHECK` de la base, porque las dos dan la misma respuesta.
-- **Cancelación de movimientos (`cancelMovement`):** existe en el servicio pero **no tiene test** ni endpoint. Que una entrada anulada no recalcule el promedio hacia atrás (IC-11) es una limitación conocida.
+- **Anulación:** tiene tests (sección 2b) pero no endpoint. Los tests de integración de la anulación no se vieron fallar antes de implementar, porque Docker no levantaba; lo cubren las mutaciones A06 a A10.
 - **Devolución (`RETURN`):** se valora al costo que indique la venta o al promedio. No hay módulo de ventas, así que no está probada por la API; solo su signo, en el test unitario.
 - **Venta:** no hay endpoint. Las salidas de venta de los tests se hacen llamando al servicio.
-- **Rendimiento:** no se midió. `GET /stock` sin producto recorre hasta 500 filas, y la cantidad de cada una es una subconsulta. Con catálogos grandes hay que medir antes del piloto.
+- **Rendimiento:** `GET /stock` se midió una vez en local (sección 4b), no en CI. El listado sin producto no está paginado: devuelve hasta 500 filas.
 - **Prueba basada en propiedades:** ADR-004 pide fast-check. Se usó un generador propio con semilla fija (1.000 compras), sin dependencia nueva.
 - **Configuración regional de PostgreSQL:** no se comprobó cómo afecta a los códigos de ubicación con letras fuera de ASCII. La normalización a mayúsculas la hace JavaScript.
 - **IMP-21:** no se hizo (IC-17).
@@ -223,5 +288,8 @@ Rama local `feat/inventario-compras`, sin subir. Del más viejo al más nuevo:
 | 3f9237b | Formato del journal y del snapshot |
 | 53baeb7 | Test de dos entradas simultáneas (por la mutación M11) |
 | 8e24cca | Barrido de costos con datos para las rutas con parámetro |
-| (este) | Informe y supuestos IC-1 a IC-17 en `docs/decisiones-piloto.md` |
+| 802e6bb | Informe y supuestos IC-1 a IC-17 en `docs/decisiones-piloto.md` |
+| 0779d9a | Anular una entrada recalcula el promedio retirándola a su costo; tests de anulación y medición de `GET /stock` |
+| 9e1213e | Tiempo de arranque de la base de prueba configurable (`SISREP_TEST_DB_STARTUP_MS`); IC-11 con la regla nueva |
+| (este) | Informe actualizado con la anulación, la medición y la verificación |
 
