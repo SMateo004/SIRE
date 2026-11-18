@@ -17,7 +17,7 @@ import { createLogger, PinoNestLogger } from '../../infra/logging/index.js';
 import { ApiDoc } from '../../infra/openapi/index.js';
 import { testAppConfig } from '../../testing/app-config.js';
 import { enrollMfa } from '../../testing/mfa-client.js';
-import { sensitiveKeysIn } from '../../testing/sensitive-audit.js';
+import { SENSITIVE_NAME, sensitiveKeysIn } from '../../testing/sensitive-audit.js';
 import { StockService } from '../inventory/index.js';
 
 // B6-14: el barrido dinámico. Hoy ninguna ruta real tiene campos de costo: el mecanismo se prueba
@@ -117,7 +117,7 @@ describe('barrido dinámico de cost* y margin* (B6-14)', () => {
   });
 
   it('un empleado sin producto.ver_costo ni margen.ver no recibe esas claves en ninguna ruta GET', async () => {
-    const seller = DEV_SEED.users[1].username;
+    const sellerName = DEV_SEED.users[1].username;
     const { rows } = await conn.pool.query<{ permission_key: string }>(
       `select permission_key from role_permission where role_id = $1
        and permission_key in ('producto.ver_costo', 'margen.ver')`,
@@ -166,12 +166,55 @@ describe('barrido dinámico de cost* y margin* (B6-14)', () => {
         moved.movementId,
       ],
     );
+    // Una venta y una cotización del vendedor en SC1, con costo y margen congelados. Se insertan con
+    // SQL porque el precio aprobado (F13) todavía no existe y la API no deja vender sin él.
+    const seller = DEV_SEED.users[1];
+    const [{ id: saleId }] = (
+      await conn.pool.query<{ id: string }>(
+        `insert into sale (organization_id, branch_id, seller_user_id, session_user_id, gross,
+           discount, total, iva, it, below_minimum)
+         values ($1, $2, $3, $3, 20, 0, 20, 2.6, 0.6, false) returning id`,
+        [DEV_SEED.organization.id, sc1!.id, seller.id],
+      )
+    ).rows as [{ id: string }];
+    await conn.pool.query(
+      `insert into sale_item (organization_id, sale_id, line_no, product_id, sku_snapshot,
+         name_snapshot, location_id, quantity, unit_price, gross, discount, net, unit_cost_snapshot,
+         cost, iva_rate, it_rate, iva, it, margin, min_margin, min_margin_level, below_minimum)
+       values ($1, $2, 1, $3, 'BARRIDO-1', 'Filtro barrido', $4, 1, 20, 20, 0, 20, 12.3456, 12.3456,
+         0.13, 0.03, 2.6, 0.6, 0.2227, 0.2, 'GLOBAL', false)`,
+      [DEV_SEED.organization.id, saleId, productId, moved.locationId],
+    );
+    await conn.pool.query(
+      `insert into sale_payment (organization_id, sale_id, branch_id, method, amount)
+       values ($1, $2, $3, 'CASH', 20)`,
+      [DEV_SEED.organization.id, saleId, sc1!.id],
+    );
+    const [{ id: quoteId }] = (
+      await conn.pool.query<{ id: string }>(
+        `insert into quote (organization_id, branch_id, seller_user_id, valid_until, iva_rate,
+           it_rate, gross, discount, total, iva, it)
+         values ($1, $2, $3, now() + interval '15 days', 0.13, 0.03, 20, 0, 20, 2.6, 0.6)
+         returning id`,
+        [DEV_SEED.organization.id, sc1!.id, seller.id],
+      )
+    ).rows as [{ id: string }];
+    await conn.pool.query(
+      `insert into quote_item (organization_id, quote_id, line_no, product_id, sku_snapshot,
+         name_snapshot, quantity, unit_price, gross, discount, net, iva, it)
+       values ($1, $2, 1, $3, 'BARRIDO-1', 'Filtro barrido', 1, 20, 20, 0, 20, 2.6, 0.6)`,
+      [DEV_SEED.organization.id, quoteId, productId],
+    );
+
     const withData: Record<string, string> = {
       'productos/:id/kardex': `productos/${productId}/kardex?branchId=${sc1!.id}`,
       'compras/:id': `compras/${purchaseId}`,
+      'ventas/:id': `ventas/${saleId}`,
+      'cotizaciones/:id': `cotizaciones/${quoteId}`,
+      'cotizaciones/:id/imprimir': `cotizaciones/${quoteId}/imprimir`,
     };
 
-    const token = await login(seller);
+    const token = await login(sellerName);
     const routes = listRoutes(
       app.get(DiscoveryService, { strict: false }),
       app.get(MetadataScanner, { strict: false }),
@@ -187,7 +230,18 @@ describe('barrido dinámico de cost* y margin* (B6-14)', () => {
       const prefix = path.startsWith('health/') ? '' : '/api/v1';
       const res = await get(`${prefix}/${path}`, token);
       expect(res.statusCode, route.label).toBeLessThan(500);
-      expect(sensitiveKeysIn(res.json()), route.label).toEqual([]);
+      // La versión imprimible es HTML: se revisa el texto.
+      if (res.headers['content-type']?.startsWith('text/html')) {
+        // El CSS de la versión imprimible usa la propiedad `margin`: se revisa el contenido, sin el bloque <style>.
+        const content = res.body.replace(/<style[\s\S]*?<\/style>/g, '');
+        expect(content, route.label).not.toMatch(SENSITIVE_NAME);
+      } else {
+        expect(sensitiveKeysIn(res.json()), route.label).toEqual([]);
+      }
+      // El vendedor tiene venta.crear en SC1: ve su venta y su cotización, sin costo ni margen.
+      if (['ventas/:id', 'cotizaciones/:id', 'cotizaciones/:id/imprimir'].includes(route.path)) {
+        expect(res.statusCode, route.label).toBe(200);
+      }
       // El vendedor tiene stock.ver en SC1: el kardex responde con el movimiento, sin su costo.
       if (route.path === 'productos/:id/kardex') expect(res.statusCode).toBe(200);
       visited.push(route.label);
@@ -196,6 +250,8 @@ describe('barrido dinámico de cost* y margin* (B6-14)', () => {
     expect(visited).toContain('GET auth/me');
     expect(visited).toContain('GET productos/:id/kardex');
     expect(visited).toContain('GET compras/:id');
+    expect(visited).toContain('GET ventas/:id');
+    expect(visited).toContain('GET cotizaciones/:id/imprimir');
   });
 
   it('el campo no viaja: tampoco como nulo', async () => {

@@ -395,7 +395,7 @@ Decisiones de la sesión de implementación del módulo de ventas (rama `feat/ve
 | V-5 | Sin margen global | La venta se rechaza (`MARGIN_POLICY_MISSING`) en lugar de suponer un mínimo | ADR-017 exige exactamente un global por organización |
 | V-6 | Autorización bajo margen | Con el interruptor encendido, quien confirma la venta necesita `venta.bajo_margen` y un motivo; queda en `sale.below_margin_authorized` con el aprobador. Método `SESSION` (sin PIN, piloto mínimo). Apagado: solo alerta | Decisiones 10 y 22. Con PIN (etapa 2) el aprobador puede ser otra persona |
 | V-7 | Qué ve el empleado | Sin `producto.ver_costo` no viajan costo ni margen; el margen pide además `margen.ver`. El semáforo `belowMinimum` lo ven todos | Pedido del responsable; FLUJOS F7 paso 3 |
-| V-8 | Anulación | Solo el mismo día en La Paz y sin devoluciones previas; si no, se registra una devolución | FLUJOS F8 dice "misma jornada"; falta definir la jornada (cierre de caja) |
+| V-8 | Anulación | **Cambiada el 2026-11-17 (pedido del responsable): se anula en cualquier fecha.** Sigue sin anularse una venta con devoluciones previas: se devuelve el resto. La anulación repone el kardex con `CANCELLATION` de cada salida, al mismo costo | FLUJOS F8 decía "misma jornada"; el pedido la quita. Queda abierto si una anulación tardía necesita otro permiso o aprobación |
 | V-9 | Devolución | Se pide `venta.devolver` en la sucursal donde se repone; la ubicación tiene que ser la del producto en esa sucursal (ADR-016). Reembolso prorrateado por unidad, con el redondeo acumulado para que la suma dé el neto exacto. No hay nota de crédito ni límite de antigüedad | FLUJOS F8 deja la política de reembolso y la antigüedad abiertas |
 | V-10 | Cantidades | Unidades enteras | D-14 (productos fraccionables) sin respuesta; la base guarda `numeric(14,3)` para no cerrar la puerta |
 | V-11 | Cobro | Un pago por venta, en BOB, con método efectivo, QR, transferencia o tarjeta; vuelto solo en efectivo; los demás, exacto | FLUJOS F7 paso 5 deja la lista a confirmar |
@@ -405,7 +405,7 @@ Decisiones de la sesión de implementación del módulo de ventas (rama `feat/ve
 | V-15 | Producto repetido | Un producto dos veces en la misma venta se rechaza: se suma en una línea | Simplifica el stock y el snapshot |
 | V-16 | Numeración | Número interno global (`identity`), no por sucursal | Sin pedido del dueño |
 | V-17 | Impresión | HTML autocontenido, sin scripts, con política de contenido estricta; muestra IVA incluido e IT | Decisión 5. No es factura |
-| V-18 | Dependencias | Sin precio aprobado (F13) ni inventario (HITO 5), los endpoints responden 503 `MODULE_PENDING`. La venta pide movimientos al puerto de inventario; no escribe saldos | El módulo de inventario de la sesión A no estaba en `main` |
+| V-18 | Dependencias | **Actualizada el 2026-11-17:** la venta mueve el kardex real del módulo de inventario (`StockService`: `SALE_EXIT`, `CANCELLATION`, `RETURN`). No quedan respuestas 503. El precio aprobado (F13) todavía no se guarda en ninguna tabla: el catálogo lo devuelve nulo y la venta responde 409 `PRODUCT_NOT_SELLABLE` hasta que exista | El inventario llegó con la rama `feat/inventario-compras`; F13 sigue sin construir |
 
 ## Preguntas del importador (Q-1 a Q-8, `docs/plan-importador.md` §2)
 

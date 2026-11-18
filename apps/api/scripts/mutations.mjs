@@ -394,7 +394,7 @@ const MUTATIONS = [
     "          .where(and(eq(productCost.productId, productId), eq(productCost.branchId, branchId)))\n          .for('update');",
     '          .where(and(eq(productCost.productId, productId), eq(productCost.branchId, branchId)));',
     ['int-sales'],
-    'VER NOTA',
+    'MUERTA',
   ),
   M(
     'B-M19',
