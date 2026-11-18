@@ -1,0 +1,534 @@
+// Mutaciones por regla de inventario y compras (A) y de ventas (B). Cada mutación cambia una regla,
+// corre los tests que la juzgan y anota cuáles fallan. El archivo se restaura siempre, también si el
+// proceso se corta con un error. Una mutación de costeo recompila packages/shared antes y después.
+//
+//   node scripts/mutations.mjs              (desde apps/api; todas)
+//   node scripts/mutations.mjs A-M01 B-M5   (solo esas)
+//
+// Las de integración necesitan Docker (PostgreSQL con Testcontainers). Sale con código 1 si alguna
+// mutación que no está marcada como "sobrevive por diseño" sobrevive.
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+const ROOT = resolve('../..');
+const API = resolve('.');
+const SALES = 'apps/api/src/modules/sales/internal';
+const STOCK = 'apps/api/src/modules/inventory/internal/stock.service.ts';
+const COSTING = 'packages/shared/src/costing.ts';
+
+const SUITES = {
+  sales: { cwd: API, args: ['vitest', 'run', 'src/modules/sales'] },
+  costing: {
+    cwd: API,
+    args: [
+      'vitest',
+      'run',
+      'src/modules/purchases/costing.test.ts',
+      'src/modules/inventory/movement-rules.test.ts',
+    ],
+    rebuildShared: true,
+  },
+  'int-purchases': {
+    cwd: API,
+    args: ['vitest', 'run', '--config', 'vitest.int.config.ts', 'src/modules/purchases'],
+    integration: true,
+  },
+  'int-sales': {
+    cwd: API,
+    args: [
+      'vitest',
+      'run',
+      '--config',
+      'vitest.int.config.ts',
+      '--no-file-parallelism',
+      'src/modules/sales',
+    ],
+    integration: true,
+  },
+  'int-db': {
+    cwd: resolve(ROOT, 'packages/db'),
+    args: ['vitest', 'run', 'src/inventory.int.test.ts'],
+    integration: true,
+  },
+};
+
+// Las tres barreras de una salida en el kardex (cerrojo, comprobación previa y CHECK traducido).
+const LOCK_FROM =
+  "        and(eq(productCost.productId, input.productId), eq(productCost.branchId, input.branchId)),\n      )\n      .for('update');";
+const LOCK_TO =
+  '        and(eq(productCost.productId, input.productId), eq(productCost.branchId, input.branchId)),\n      );';
+const CHECK_FROM = "if (!entry && addDecimals(stockBefore, quantity).startsWith('-')) {";
+const CHECK_TO = "if (false && addDecimals(stockBefore, quantity).startsWith('-')) {";
+const TRANSLATE_FROM =
+  'if (isNegativeBalance(error)) throw insufficientStock(stockBefore, magnitude);';
+const TRANSLATE_TO = 'if (false) throw insufficientStock(stockBefore, magnitude);';
+
+// `from` y `to` pueden ser listas: varios reemplazos en el mismo archivo, todos o ninguno.
+const M = (id, rule, file, from, to, suites, expect = 'MUERTA') => ({
+  id,
+  rule,
+  file,
+  from,
+  to,
+  suites,
+  expect,
+});
+
+const MUTATIONS = [
+  // --- A: costeo (reglas de ADR-004 desde C-4 y C-5) ---
+  M(
+    'A-M01',
+    'Reparto redondeando al centavo en vez de truncar',
+    COSTING,
+    'value.toDecimalPlaces(AMOUNT_DECIMALS, Decimal.ROUND_DOWN)',
+    'value.toDecimalPlaces(AMOUNT_DECIMALS, Decimal.ROUND_HALF_UP)',
+    ['costing'],
+  ),
+  M(
+    'A-M02',
+    'Prorratear sin repartir los centavos que faltan',
+    COSTING,
+    'for (let i = 0; i < missingCents; i++) {',
+    'for (let i = 0; i < 0; i++) {',
+    ['costing'],
+  ),
+  M(
+    'A-M03',
+    'Centavos a la primera línea, no al mayor resto',
+    COSTING,
+    '.sort((a, b) => b.remainder.comparedTo(a.remainder) || a.index - b.index);',
+    '.sort((a, b) => a.index - b.index);',
+    ['costing'],
+  ),
+  M(
+    'A-M03b',
+    'Centavos al ítem de mayor valor (la regla anterior a C-4)',
+    COSTING,
+    'const order = exact\n    .map((value, index) => ({ index, remainder: value.minus(shares[index]!) }))',
+    'const order = bases\n    .map((value, index) => ({ index, remainder: value }))',
+    ['costing'],
+  ),
+  M(
+    'A-M04',
+    '"Por unidad" reparte por valor',
+    COSTING,
+    "extra.method === 'BY_VALUE' ? lineValue(line) : new Exact(line.quantity),",
+    'lineValue(line),',
+    ['costing'],
+  ),
+  M('A-M05', 'Costo real sin el prorrateo', COSTING, ".plus(allocated[i] ?? '0')", ".plus('0')", [
+    'costing',
+  ]),
+  M(
+    'A-M06',
+    'Promedio calculado con Number y Math.round',
+    COSTING,
+    'return round(total.div(stock.plus(incoming)), UNIT_COST_DECIMALS);',
+    'return (Math.round((Number(total.toString()) / (Number(position.stock) + Number(quantity))) * 10000) / 10000).toFixed(4);',
+    ['costing'],
+  ),
+  M(
+    'A-M07',
+    'Costos unitarios mitad al par (la regla anterior a C-5)',
+    COSTING,
+    'value.toDecimalPlaces(places, Decimal.ROUND_HALF_UP).toFixed(places);',
+    'value.toDecimalPlaces(places, Decimal.ROUND_HALF_EVEN).toFixed(places);',
+    ['costing'],
+  ),
+  M(
+    'A-M08',
+    'Promedio = último costo, sin ponderar',
+    COSTING,
+    'return round(total.div(stock.plus(incoming)), UNIT_COST_DECIMALS);',
+    'return round(new Exact(unitCost), UNIT_COST_DECIMALS);',
+    ['costing'],
+  ),
+  // --- A: stock ---
+  M(
+    'A-M09',
+    'Signo de la salida invertido (unitario)',
+    'apps/api/src/modules/inventory/internal/movement-rules.ts',
+    'return `-${magnitude}`;',
+    'return magnitude;',
+    ['costing'],
+  ),
+  M(
+    'A-M10',
+    'Signo de la salida invertido (integración)',
+    'apps/api/src/modules/inventory/internal/movement-rules.ts',
+    'return `-${magnitude}`;',
+    'return magnitude;',
+    ['int-purchases'],
+  ),
+  M('A-M11', 'Sin cerrojo FOR UPDATE en el kardex', STOCK, LOCK_FROM, LOCK_TO, ['int-purchases']),
+  M(
+    'A-M12',
+    'Sin comprobar el saldo antes de la salida',
+    STOCK,
+    CHECK_FROM,
+    CHECK_TO,
+    ['int-purchases'],
+    'SOBREVIVE POR DISEÑO',
+  ),
+  M(
+    'A-M13',
+    'Sin cerrojo ni comprobación previa',
+    STOCK,
+    [LOCK_FROM, CHECK_FROM],
+    [LOCK_TO, CHECK_TO],
+    ['int-purchases'],
+    'SOBREVIVE POR DISEÑO',
+  ),
+  M(
+    'A-M14',
+    'Sin cerrojo, sin comprobación y sin traducir el CHECK de saldo',
+    STOCK,
+    [LOCK_FROM, CHECK_FROM, TRANSLATE_FROM],
+    [LOCK_TO, CHECK_TO, TRANSLATE_TO],
+    ['int-purchases'],
+  ),
+  M(
+    'A-M15',
+    'El promedio no se actualiza tras una entrada',
+    STOCK,
+    '.set({ averageCost: averageAfter })',
+    '.set({ averageCost: average })',
+    ['int-purchases'],
+  ),
+  M(
+    'A-M16',
+    'La salida de venta se valora en 0',
+    STOCK,
+    "      case 'SALE_EXIT':\n        return average ?? '0';",
+    "      case 'SALE_EXIT':\n        return '0';",
+    ['int-purchases'],
+  ),
+  M(
+    'A-M17',
+    'El ajuste acepta un costo con promedio ya fijado',
+    STOCK,
+    '        if (average !== null) {\n          if (given !== null) throw notAllowed();',
+    '        if (average !== null) {',
+    ['int-purchases'],
+  ),
+  M(
+    'A-M18',
+    'Compra sin exigir compra.confirmar',
+    'apps/api/src/modules/purchases/internal/purchase.service.ts',
+    "for (const key of ['compra.registrar_costo', 'compra.confirmar'] as const) {",
+    "for (const key of ['compra.registrar_costo'] as const) {",
+    ['int-purchases'],
+  ),
+  M(
+    'A-M19',
+    'GET /compras/:id sin ocultar costos',
+    'apps/api/src/modules/purchases/internal/purchase.controller.ts',
+    "  @Get(':id')\n  @RequirePermission('compra.crear')\n  @SensitiveFields('producto.ver_costo', PURCHASE_COST_FIELDS)",
+    "  @Get(':id')\n  @RequirePermission('compra.crear')",
+    ['int-purchases'],
+  ),
+  M(
+    'A-M20',
+    'Acepta otra ubicación al dar de alta stock',
+    STOCK,
+    'if (wanted !== null && wanted !== current.code) {',
+    'if (false) {',
+    ['int-purchases'],
+  ),
+  M(
+    'A-M21',
+    'La base sin el CHECK de saldo no negativo',
+    'packages/db/migrations/0014_inventory_purchasing.sql',
+    '"location_id"),\n\tCONSTRAINT "stock_balance_not_negative" CHECK ("stock_balance"."quantity" >= 0)\n);',
+    '"location_id")\n);',
+    ['int-db'],
+  ),
+
+  // --- B: ventas ---
+  M(
+    'B-M1',
+    'Invertir la comparación de margen',
+    `${SALES}/domain/sale.ts`,
+    'belowMinimum: margin.lt(money(minimum.minMargin)),',
+    'belowMinimum: margin.gt(money(minimum.minMargin)),',
+    ['sales'],
+  ),
+  M(
+    'B-M2',
+    'Frontera: justo en el mínimo cuenta como bajo',
+    `${SALES}/domain/sale.ts`,
+    'belowMinimum: margin.lt(money(minimum.minMargin)),',
+    'belowMinimum: margin.lte(money(minimum.minMargin)),',
+    ['sales'],
+  ),
+  M(
+    'B-M3',
+    'Ignorar el interruptor: siempre apagado',
+    `${SALES}/domain/sale.ts`,
+    'if (!belowMinimum || !input.settings.belowMarginRequiresAuthorization) return null;',
+    'if (!belowMinimum || true) return null;',
+    ['sales'],
+  ),
+  M(
+    'B-M4',
+    'Ignorar el interruptor: siempre encendido',
+    `${SALES}/domain/sale.ts`,
+    'if (!belowMinimum || !input.settings.belowMarginRequiresAuthorization) return null;',
+    'if (!belowMinimum) return null;',
+    ['sales'],
+  ),
+  M(
+    'B-M5',
+    'Permitir la doble anulación',
+    `${SALES}/domain/void-return.ts`,
+    "if (sale.status === 'VOIDED') {\n    throw new SaleRuleError('SALE_ALREADY_VOIDED'",
+    "if (false) {\n    throw new SaleRuleError('SALE_ALREADY_VOIDED'",
+    ['sales'],
+  ),
+  M(
+    'B-M6',
+    'No congelar el costo: leer el costo vigente al consultar',
+    `${SALES}/sales.service.ts`,
+    'return { sale, returns: await ports.sales.returnsOf(actor.organizationId, id) };',
+    `const current = await ports.inventory.stockForSale(actor.organizationId, sale.branchId, sale.lines.map((l) => l.productId));
+      const lines = sale.lines.map((l) => ({ ...l, unitCost: current.find((s) => s.productId === l.productId)?.unitCost ?? l.unitCost }));
+      return { sale: { ...sale, lines }, returns: await ports.sales.returnsOf(actor.organizationId, id) };`,
+    ['sales'],
+  ),
+  M(
+    'B-M7',
+    'Devolver a la ubicación de la venta, no a la indicada',
+    `${SALES}/domain/void-return.ts`,
+    "locationId: request.locationId,\n      quantity,\n      unitCost: item.unitCost,\n      type: 'SALE_RETURN' as const,",
+    "locationId: item.locationId,\n      quantity,\n      unitCost: item.unitCost,\n      type: 'SALE_RETURN' as const,",
+    ['sales'],
+  ),
+  M(
+    'B-M8',
+    'No comprobar que la ubicación sea la del producto',
+    `${SALES}/sales.service.ts`,
+    'if (location !== null && location !== input.locationId) {',
+    'if (false) {',
+    ['sales'],
+  ),
+  M(
+    'B-M9',
+    'Precedencia: categoría antes que producto',
+    `${SALES}/domain/margin.ts`,
+    "const PRECEDENCE: readonly MarginLevel[] = ['PRODUCT', 'CATEGORY', 'GLOBAL'];",
+    "const PRECEDENCE: readonly MarginLevel[] = ['CATEGORY', 'PRODUCT', 'GLOBAL'];",
+    ['sales'],
+  ),
+  M(
+    'B-M10',
+    'Olvidar el IT en el margen',
+    `${SALES}/domain/margin.ts`,
+    'const charges = net.mul(money(taxes.iva)).plus(net.mul(money(taxes.it)));',
+    'const charges = net.mul(money(taxes.iva));',
+    ['sales'],
+  ),
+  M(
+    'B-M11',
+    'Descuento sin venta.descuento',
+    `${SALES}/domain/sale.ts`,
+    'if (discount.gt(0) && !input.canDiscount) {',
+    'if (discount.gt(0) && false) {',
+    ['sales'],
+  ),
+  M(
+    'B-M12',
+    'Anular fuera de la jornada (regla retirada el 2026-11-17)',
+    null,
+    null,
+    null,
+    [],
+    'RETIRADA',
+  ),
+  M(
+    'B-M13',
+    'Devolver más de lo pendiente',
+    `${SALES}/domain/void-return.ts`,
+    'if (already + line.quantity > item.quantity) {',
+    'if (line.quantity > item.quantity) {',
+    ['sales'],
+  ),
+  M(
+    'B-M14',
+    'El empleado ve el costo al crear',
+    `${SALES}/sales.controller.ts`,
+    "  @RequirePermission('venta.crear')\n  @SensitiveFields('producto.ver_costo', COST_FIELDS)\n  @SensitiveFields('margen.ver', MARGIN_FIELDS)\n  @ApiDoc({\n    summary: 'Registra y cobra",
+    "  @RequirePermission('venta.crear')\n  @SensitiveFields('margen.ver', MARGIN_FIELDS)\n  @ApiDoc({\n    summary: 'Registra y cobra",
+    ['sales'],
+  ),
+  M(
+    'B-M15',
+    'Anular con venta.crear en lugar de venta.anular',
+    `${SALES}/sales.controller.ts`,
+    "@RequirePermission('venta.anular')",
+    "@RequirePermission('venta.crear')",
+    ['sales'],
+  ),
+  M(
+    'B-M16',
+    'Imprimir el nombre del producto sin escapar',
+    `${SALES}/domain/print.ts`,
+    '<td>${escapeHtml(line.name)}</td>',
+    '<td>${line.name}</td>',
+    ['sales'],
+  ),
+  M(
+    'B-M17',
+    'Movimiento de venta con signo positivo',
+    `${SALES}/domain/sale.ts`,
+    'quantity: -l.quantity,',
+    'quantity: l.quantity,',
+    ['sales'],
+  ),
+  // --- B: integración con el kardex ---
+  M(
+    'B-M18',
+    'Leer el stock de la venta sin el cerrojo de costo',
+    `${SALES}/postgres/inventory-catalog.ts`,
+    "          .where(and(eq(productCost.productId, productId), eq(productCost.branchId, branchId)))\n          .for('update');",
+    '          .where(and(eq(productCost.productId, productId), eq(productCost.branchId, branchId)));',
+    ['int-sales'],
+    'VER NOTA',
+  ),
+  M(
+    'B-M19',
+    'La anulación no repone el kardex',
+    `${SALES}/postgres/inventory-catalog.ts`,
+    'for (const exit of exits) {',
+    'for (const exit of exits.slice(0, 0)) {',
+    ['int-sales'],
+  ),
+  M(
+    'B-M20',
+    'La devolución se valora al promedio, no al costo congelado',
+    `${SALES}/postgres/inventory-catalog.ts`,
+    '              unitCost: movement.unitCost,\n              location: place.code,',
+    '              location: place.code,',
+    ['int-sales'],
+  ),
+  M(
+    'B-M21',
+    'La venta deja de pasar por el kardex (no descuenta stock)',
+    `${SALES}/postgres/inventory-catalog.ts`,
+    "          case 'SALE':\n            await stock.recordMovement(tx, {",
+    "          case 'SALE':\n            if (Math.random() > 2) await stock.recordMovement(tx, {",
+    ['int-sales'],
+  ),
+];
+
+const reportDir = mkdtempSync(join(tmpdir(), 'mutaciones-'));
+const reportFile = join(reportDir, 'vitest.json');
+
+function sh(cwd, cmd, args) {
+  return spawnSync(cmd, args, { cwd, encoding: 'utf8', shell: true, maxBuffer: 256 * 1024 * 1024 });
+}
+
+function rebuildShared() {
+  const r = sh(ROOT, 'pnpm', ['--filter', '@sisrep/shared', 'build']);
+  if (r.status !== 0) throw new Error(`No compiló packages/shared:\n${r.stdout}\n${r.stderr}`);
+}
+
+function runSuite(name) {
+  const suite = SUITES[name];
+  rmSync(reportFile, { force: true });
+  const result = sh(suite.cwd, 'npx', [
+    ...suite.args,
+    '--reporter=json',
+    `--outputFile="${reportFile}"`,
+  ]);
+  let failed;
+  try {
+    const report = JSON.parse(readFileSync(reportFile, 'utf8'));
+    failed = report.testResults.flatMap((file) => {
+      const base = file.name.split(/[\\/]/).pop();
+      const tests = file.assertionResults
+        .filter((t) => t.status === 'failed')
+        .map((t) => `${base} > ${t.fullName}`);
+      return tests.length === 0 && file.status === 'failed' ? [`${base}: NO CARGÓ`] : tests;
+    });
+  } catch {
+    failed = [`(sin informe; código ${result.status})`];
+  }
+  return { status: result.status, failed };
+}
+
+const wanted = process.argv.slice(2);
+const selected = MUTATIONS.filter((m) => wanted.length === 0 || wanted.includes(m.id));
+
+// Línea de base: con el código intacto, cada suite que se va a usar pasa.
+for (const name of new Set(selected.flatMap((m) => m.suites))) {
+  if (SUITES[name].rebuildShared) rebuildShared();
+  const { status, failed } = runSuite(name);
+  if (status !== 0) {
+    console.error(`La suite ${name} falla sin mutaciones:`, failed);
+    process.exit(2);
+  }
+}
+
+const rows = [];
+for (const mutation of selected) {
+  if (!mutation.file) {
+    rows.push({ ...mutation, outcome: mutation.expect, failed: [] });
+    continue;
+  }
+  const path = resolve(ROOT, mutation.file);
+  const original = readFileSync(path, 'utf8');
+  const froms = [mutation.from].flat();
+  const tos = [mutation.to].flat();
+  const counts = froms.map((from) => original.split(from).length - 1);
+  if (counts.some((c) => c !== 1)) {
+    rows.push({
+      ...mutation,
+      outcome: `NO APLICADA (${counts.join('/')} coincidencias)`,
+      failed: [],
+    });
+    continue;
+  }
+  const rebuild = mutation.suites.some((s) => SUITES[s].rebuildShared);
+  writeFileSync(
+    path,
+    froms.reduce((text, from, i) => text.replace(from, tos[i]), original),
+  );
+  try {
+    if (rebuild) rebuildShared();
+    const failed = [];
+    let anyFailed = false;
+    for (const suite of mutation.suites) {
+      const r = runSuite(suite);
+      if (r.status !== 0) anyFailed = true;
+      failed.push(...r.failed);
+    }
+    const loadError = failed.some((f) => f.includes('NO CARGÓ') || f.startsWith('(sin informe'));
+    rows.push({
+      ...mutation,
+      outcome: !anyFailed ? 'SOBREVIVE' : loadError ? 'ERROR DE CARGA' : 'MUERTA',
+      failed,
+    });
+  } finally {
+    writeFileSync(path, original);
+    if (rebuild) rebuildShared();
+  }
+  console.error(`${mutation.id}: ${rows.at(-1).outcome}`);
+}
+
+console.log(
+  '| ID | Regla mutada | Esperado | Resultado | Tests que fallan | Primer test que falla |',
+);
+console.log('|---|---|---|---|---|---|');
+for (const row of rows) {
+  console.log(
+    `| ${row.id} | ${row.rule} | ${row.expect} | ${row.outcome} | ${row.failed.length} | ${(row.failed[0] ?? '—').replaceAll('|', '\\|')} |`,
+  );
+}
+const unexpected = rows.filter(
+  (r) => r.outcome !== 'MUERTA' && r.outcome !== r.expect && r.expect !== 'VER NOTA',
+);
+console.log(`\n${rows.filter((r) => r.outcome === 'MUERTA').length} muertas de ${rows.length}.`);
+rmSync(reportDir, { recursive: true, force: true });
+process.exit(unexpected.length === 0 ? 0 : 1);
