@@ -43,7 +43,7 @@ Estado: **creada** = existe en las migraciones 0000–0003; **planificada** = no
 | costo vigente / historial de costo | `product_cost`, `cost_history` | planificadas | 5 |
 | regla_tributaria | `tax_rule` | planificada | 6 |
 | politica_margen | `margin_policy` | creada (0015) | 6 |
-| precio_historial | `price_history` | planificada | 6 |
+| precio_historial | `price_history` (sin margen, V-19) | creada (0016) | 6 |
 | lote_precio / lote_precio_item | `price_batch`, `price_batch_item` | planificadas | 6 |
 | metodo de pago | `payment_method` (enum, no tabla) [SUPUESTO V-11] | creado (0015) | 6 |
 | venta / venta_item | `sale`, `sale_item` | creadas (0015) | 6 |

@@ -1,9 +1,9 @@
-import { roundDecimalHalfEven } from '@sisrep/shared';
+import { roundDecimalHalfUp } from '@sisrep/shared';
 import { cleanText, columnLetter, PRODUCT_COLUMNS } from './columns.js';
 import type { SheetRow } from './sheet.js';
 
 // IMP-06: una fila de Productos con sus celdas normalizadas. No valida reglas de negocio (eso es el
-// bloque C): solo deja el texto limpio y el costo con 4 decimales, mitad al par (Q-5).
+// bloque C): solo deja el texto limpio y el costo con 4 decimales, mitad hacia arriba (Q-5 y C-6).
 
 type ProductKey = (typeof PRODUCT_COLUMNS)[number]['key'];
 
@@ -45,6 +45,6 @@ export function normalizeProductRow(row: SheetRow): NormalizedProductRow {
   });
   const unitCostRaw = values.unitCost;
   const unitCost =
-    unitCostRaw === null ? null : roundDecimalHalfEven(unitCostRaw, IMPORTED_COST_DECIMALS);
+    unitCostRaw === null ? null : roundDecimalHalfUp(unitCostRaw, IMPORTED_COST_DECIMALS);
   return { rowNumber: row.rowNumber, ...values, unitCost, unitCostRaw, cellIssues };
 }

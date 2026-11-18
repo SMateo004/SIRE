@@ -52,6 +52,16 @@ const SUITES = {
     args: ['vitest', 'run', 'src/inventory.int.test.ts'],
     integration: true,
   },
+  importer: {
+    cwd: API,
+    args: ['vitest', 'run', 'src/modules/catalog-import/normalize-row.test.ts'],
+    rebuildShared: true,
+  },
+  'int-pricing': {
+    cwd: API,
+    args: ['vitest', 'run', '--config', 'vitest.int.config.ts', 'src/modules/pricing'],
+    integration: true,
+  },
 };
 
 // Las tres barreras de una salida en el kardex (cerrojo, comprobación previa y CHECK traducido).
@@ -246,6 +256,48 @@ const MUTATIONS = [
     ['int-db'],
   ),
 
+  // --- C-6: importador ---
+  M(
+    'I-M01',
+    'El importador vuelve a redondear mitad al par',
+    'packages/shared/src/money.ts',
+    '  return value.toDecimalPlaces(places, Decimal.ROUND_HALF_UP).toFixed(places);',
+    '  return value.toDecimalPlaces(places, Decimal.ROUND_HALF_EVEN).toFixed(places);',
+    ['importer'],
+  ),
+  // --- F13: precio aprobado ---
+  M(
+    'F-M1',
+    'Fijar el precio no vuelve vendible al producto',
+    'apps/api/src/modules/pricing/internal/pricing.service.ts',
+    ".set({ priceStatus: 'SELLABLE' })",
+    ".set({ priceStatus: 'PRICE_PENDING' })",
+    ['int-pricing'],
+  ),
+  M(
+    'F-M2',
+    'El catálogo de ventas ignora el precio aprobado',
+    `${SALES}/postgres/inventory-catalog.ts`,
+    'return products.map((p) => ({ ...p, price: prices.get(p.id) ?? null }));',
+    'return products.map((p) => ({ ...p, price: null }));',
+    ['int-pricing'],
+  ),
+  M(
+    'F-M3',
+    'Fijar el precio con producto.ver en lugar de precio.editar',
+    'apps/api/src/modules/pricing/internal/pricing.controller.ts',
+    "@RequirePermission('precio.editar')",
+    "@RequirePermission('producto.ver')",
+    ['int-pricing'],
+  ),
+  M(
+    'F-M4',
+    'El precio vigente es el primero del historial, no el último',
+    'apps/api/src/modules/pricing/internal/pricing.service.ts',
+    '.orderBy(priceHistory.productId, desc(priceHistory.createdAt), desc(priceHistory.id));',
+    '.orderBy(priceHistory.productId, priceHistory.createdAt, priceHistory.id);',
+    ['int-pricing'],
+  ),
   // --- B: ventas ---
   M(
     'B-M1',

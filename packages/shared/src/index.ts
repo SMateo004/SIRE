@@ -57,6 +57,6 @@ export {
   MoneyDecimal,
   type MoneyValue,
   parseMoney,
-  roundDecimalHalfEven,
+  roundDecimalHalfUp,
   toMoneyText,
 } from './money.js';

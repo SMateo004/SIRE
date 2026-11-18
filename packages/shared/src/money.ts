@@ -38,12 +38,13 @@ export function toMoneyText(value: MoneyValue): string {
 }
 
 /**
- * Redondea un decimal escrito como texto a `places` decimales, mitad al par.
- * Devuelve `null` si el texto no es un número o no entra en `numeric(18,6)`.
+ * Redondea un decimal escrito como texto a `places` decimales, mitad hacia arriba (ADR-004; C-6,
+ * 2026-11-18: antes, mitad al par). Devuelve `null` si el texto no es un número o no entra en
+ * `numeric(18,6)`.
  */
-export function roundDecimalHalfEven(text: string, places: number): string | null {
+export function roundDecimalHalfUp(text: string, places: number): string | null {
   if (!DECIMAL_TEXT.test(text)) return null;
   const value = new Exact(text);
   if (!value.isFinite() || value.abs().gte(MAX_ABS)) return null;
-  return value.toDecimalPlaces(places, Decimal.ROUND_HALF_EVEN).toFixed(places);
+  return value.toDecimalPlaces(places, Decimal.ROUND_HALF_UP).toFixed(places);
 }

@@ -406,6 +406,7 @@ Decisiones de la sesión de implementación del módulo de ventas (rama `feat/ve
 | V-16 | Numeración | Número interno global (`identity`), no por sucursal | Sin pedido del dueño |
 | V-17 | Impresión | HTML autocontenido, sin scripts, con política de contenido estricta; muestra IVA incluido e IT | Decisión 5. No es factura |
 | V-18 | Dependencias | **Actualizada el 2026-11-17:** la venta mueve el kardex real del módulo de inventario (`StockService`: `SALE_EXIT`, `CANCELLATION`, `RETURN`). No quedan respuestas 503. El precio aprobado (F13) todavía no se guarda en ninguna tabla: el catálogo lo devuelve nulo y la venta responde 409 `PRODUCT_NOT_SELLABLE` hasta que exista | El inventario llegó con la rama `feat/inventario-compras`; F13 sigue sin construir |
+| V-19 | Precio aprobado (F13) | **[SUPUESTO del responsable, 2026-11-18]** El precio se fija producto por producto con `precio.editar` (`POST /productos/:id/precio`); el vigente es la última fila de `price_history`, que es de solo inserción. Fijarlo vuelve vendible al producto y deja `price.changed` en la auditoría. El historial (`GET /productos/:id/precios`) se ve con `producto.ver`. El historial **no guarda margen**: el costo es por sucursal y el precio es de la organización. El lote de aprobación con precios sugeridos (`price_batch`, ADR-017 §3) queda para después; se agrega sin cambiar esta tabla | ADR-017 y CLAUDE.md §6 piden el lote y el margen en el historial |
 
 ## Preguntas del importador (Q-1 a Q-8, `docs/plan-importador.md` §2)
 
@@ -417,7 +418,7 @@ Decisiones de la sesión de implementación del módulo de ventas (rama `feat/ve
 | Q-2 | OEM repetido en la hoja `Compatibilidad` | **[SUPUESTO del responsable, 2026-11-16]** Se rechaza la fila y se reporta, sin adivinar el producto |
 | Q-3 | Fila sin código interno con un OEM que ya existe | **Propuesta pendiente:** crear el producto con SKU generado y marcarlo como posible duplicado en el reporte |
 | Q-4 | Vehículo que no existe | **[SUPUESTO del responsable, 2026-11-16], corregido el mismo día** La estructura de vehículo es la existente: marca, modelo y año (decisión 26, lectura sin confirmar). Si el vehículo no existe, se rechaza solo esa compatibilidad y se reporta; el producto se conserva. Reemplaza el supuesto anterior, que rechazaba la fila entera |
-| Q-5 | Decimales del costo leído de Excel | **[SUPUESTO del responsable, 2026-11-16]** Se guarda con 4 decimales y se muestra con 2 en pantalla. **Propuesta rechazada:** redondear a 2 decimales al importar y avisar |
+| Q-5 | Decimales del costo leído de Excel | **[SUPUESTO del responsable, 2026-11-16]** Se guarda con 4 decimales y se muestra con 2 en pantalla. **Propuesta rechazada:** redondear a 2 decimales al importar y avisar. **Desde C-6 (2026-11-18), el redondeo es mitad hacia arriba** |
 | Q-6 | Permiso para revertir un lote | **Propuesta pendiente:** solo el ADMIN puede revertir un lote |
 | Q-7 | Ubicación en texto frente a la jerarquía de R-4 | **[SUPUESTO del responsable, 2026-11-16]** La ubicación se importa como texto plano; la jerarquía queda para la etapa 2 |
 | Q-8 | Unidad del producto | **Propuesta pendiente:** columna de unidad opcional, por defecto "unidad" |
@@ -465,7 +466,7 @@ Decisiones tomadas durante la implementación del HITO "Inventario y compras" (r
 |---|---|---|---|
 | ~~C-4~~ | **Resuelta el 2026-11-17: se vuelve al mayor resto de ADR-004.** IC-1: residuo al ítem de mayor valor | ADR-004 (aceptado): método del mayor resto | Nada. Casos numéricos en `costing.test.ts` y en `docs/informes/inventario-compras.md` §2 |
 | ~~C-5~~ | **Resuelta el 2026-11-17: todo el costeo, mitad hacia arriba (ADR-004).** IC-2: importes del reparto mitad al par | ADR-004: importes en BOB mitad hacia arriba | Nada para el costeo. Queda C-6 |
-| C-6 | Q-5 del importador: el costo leído de Excel se redondea a 4 decimales **mitad al par** (`roundDecimalHalfEven`) | ADR-004 y C-5: mitad hacia arriba en el resto del sistema | Decidir si el importador también pasa a mitad hacia arriba. No se cambió: el pedido de unificar se limitó al costeo y las ventas (2026-11-17) |
+| ~~C-6~~ | **Resuelta el 2026-11-18: el importador también redondea mitad hacia arriba (ADR-004).** Q-5 del importador: el costo leído de Excel se redondeaba mitad al par | ADR-004 y C-5 | Nada. `roundDecimalHalfUp` reemplaza a `roundDecimalHalfEven`; casos en `normalize-row.test.ts` (1,23445 → 1,2345; 0,00005 → 0,0001) |
 
 ## Preguntas abiertas (2026-11-14)
 
