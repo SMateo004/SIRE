@@ -252,6 +252,14 @@ Están en `docs/decisiones-piloto.md`, sección "Inventario y compras: supuestos
 
 **Segunda corrida completa de la API, después de 8e24cca:** 16 archivos, **190 de 190**.
 
+- **Verificación final (2026-11-18), después del rebase (sin cambios: `main` sigue en 61ba5de y #69 no está fusionado):**
+  - Unitarias: API 283 de 283, web 211 de 211.
+  - `packages/db`: 75 de 75.
+  - Integración de la API: 195 de 197, con 1 omitido (la medición, que pide `SISREP_PERF=1`) y **1 fallo en `auth.int.test.ts`**. Ese archivo no lo toca esta rama, y su fallo es intermitente:
+    - En la rama falló 3 veces de 4, y cada vez fue otro test, siempre de concurrencia o de ventanas de tiempo del rate limit.
+    - En `main` pasó la única vez que se corrió.
+    - Con Docker así de lento lo atribuyo a la máquina. No está probado: hace falta CI o una máquina sin esa carga.
+
 ## 8. Guía de lectura, de mayor a menor riesgo
 
 Tiempos estimados para una lectura atenta, a unas 15 líneas por minuto en código con reglas de dinero o de concurrencia, y a unas 30 en el resto.
