@@ -97,8 +97,9 @@ describe('inventario y compras', () => {
     expect(res.statusCode).toBe(201);
     const body = res.json<{ id: string; items: Record<string, string>[] }>();
     expect(body.items.map((i) => [i.allocatedExtra, i.realUnitCost, i.location])).toEqual([
-      ['0.08', '2.5200', 'Z-01'],
-      ['0.09', '10.0450', 'Z-01'],
+      // Mayor resto (ADR-004, C-4): flete 0,03 / 0,05 / 0,02 + aduana 0,06 / 0,03 / 0,01.
+      ['0.09', '2.5225', 'Z-01'],
+      ['0.08', '10.0400', 'Z-01'],
       ['0.03', '10.0300', 'Z-02'],
     ]);
     const [sum] = await f.q<{ total: string }>(

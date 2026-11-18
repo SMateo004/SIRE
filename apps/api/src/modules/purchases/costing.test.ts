@@ -1,40 +1,57 @@
 import { allocateExtraCosts, realUnitCosts, weightedAverageCost } from '@sisrep/shared';
 import { describe, expect, it } from 'vitest';
 
-// Casos calculados a mano (docs/informes/inventario-compras.md, "Casos numéricos"). Reglas
-// [SUPUESTO del responsable, 2026-11-17]: los costos adicionales se reparten al centavo, mitad al par,
-// y el residuo del redondeo va al ítem de mayor valor (cantidad × costo unitario; con empate, el
-// primero). El costo unitario real y el promedio se guardan con 4 decimales, mitad al par.
+// Casos calculados a mano (docs/informes/inventario-compras.md, "Casos numéricos"). Reglas de
+// ADR-004 (C-4 y C-5 resueltas el 2026-11-17): los costos adicionales se reparten con el método del
+// mayor resto (parte exacta truncada al centavo; los centavos que faltan, a los mayores restos; con
+// empate, a la primera línea). El costo unitario real y el promedio: 4 decimales, mitad hacia arriba.
 
 const items = [
   { quantity: '4', unitCost: '2.5000' }, // valor 10
-  { quantity: '2', unitCost: '10.0000' }, // valor 20: el de mayor valor
+  { quantity: '2', unitCost: '10.0000' }, // valor 20
   { quantity: '1', unitCost: '10.0000' }, // valor 10
 ];
 
-describe('prorrateo de costos adicionales', () => {
-  it('por valor, con residuo: 0,10 Bs sobre valores 10/20/10 da 0,02 / 0,06 / 0,02', () => {
-    // Exacto: 0,025 / 0,05 / 0,025 → al centavo mitad al par: 0,02 / 0,05 / 0,02 = 0,09.
-    // Falta 0,01: va al ítem de mayor valor (el segundo).
+describe('prorrateo de costos adicionales (mayor resto, ADR-004)', () => {
+  it('por valor: 0,10 Bs sobre valores 10/20/10 da 0,03 / 0,05 / 0,02', () => {
+    // Exacto: 0,025 / 0,05 / 0,025 → truncado: 0,02 / 0,05 / 0,02 = 0,09. Falta 0,01.
+    // Restos: 0,005 / 0 / 0,005: empatan la primera y la tercera, y gana la primera.
     expect(allocateExtraCosts(items, [{ amount: '0.10', method: 'BY_VALUE' }])).toEqual([
-      '0.02',
-      '0.06',
+      '0.03',
+      '0.05',
       '0.02',
     ]);
   });
 
-  it('por unidad, con residuo: 0,10 Bs sobre 1/1/1 unidades va 0,04 al de mayor valor, no al primero', () => {
+  it('por unidad, restos iguales: el centavo va a la primera línea aunque otra valga más', () => {
     const oneEach = [
       { quantity: '1', unitCost: '10.0000' },
       { quantity: '1', unitCost: '20.0000' },
       { quantity: '1', unitCost: '10.0000' },
     ];
-    // Exacto: 0,0333… cada uno → 0,03 × 3 = 0,09; el 0,01 va al de 20 Bs.
+    // Exacto: 0,0333… cada una → 0,03 × 3 = 0,09; el resto es igual en las tres: va a la primera.
     expect(allocateExtraCosts(oneEach, [{ amount: '0.10', method: 'BY_UNIT' }])).toEqual([
-      '0.03',
       '0.04',
       '0.03',
+      '0.03',
     ]);
+  });
+
+  it('el centavo va al mayor resto, no a la primera línea ni a la de mayor valor', () => {
+    // Por unidad 0,10 sobre 4/2/1: exacto 0,057142… / 0,028571… / 0,014285…
+    // Truncado 0,05 / 0,02 / 0,01 = 0,08: faltan 2 centavos. Restos 0,0071 / 0,0086 / 0,0043:
+    // el primer centavo va a la segunda línea, el segundo a la primera.
+    expect(allocateExtraCosts(items, [{ amount: '0.10', method: 'BY_UNIT' }])).toEqual([
+      '0.06',
+      '0.03',
+      '0.01',
+    ]);
+  });
+
+  it('un importe con fracción de centavo se rechaza', () => {
+    expect(() => allocateExtraCosts(items, [{ amount: '0.105', method: 'BY_UNIT' }])).toThrow(
+      /centavos/,
+    );
   });
 
   it('con empate de valor, el residuo va al primero de los empatados', () => {
@@ -51,13 +68,13 @@ describe('prorrateo de costos adicionales', () => {
   });
 
   it('flete por valor y aduana por unidad en la misma compra se suman por ítem', () => {
-    // Por unidad, 0,10 sobre 4/2/1 unidades: 0,0571 / 0,0286 / 0,0143 → 0,06 / 0,03 / 0,01, sin residuo.
+    // Flete 0,03 / 0,05 / 0,02 + aduana 0,06 / 0,03 / 0,01 = 0,09 / 0,08 / 0,03.
     expect(
       allocateExtraCosts(items, [
         { amount: '0.10', method: 'BY_VALUE' },
         { amount: '0.10', method: 'BY_UNIT' },
       ]),
-    ).toEqual(['0.08', '0.09', '0.03']);
+    ).toEqual(['0.09', '0.08', '0.03']);
   });
 
   it('la suma prorrateada es siempre igual al total, al centavo (1.000 compras al azar)', () => {
@@ -96,12 +113,14 @@ describe('prorrateo de costos adicionales', () => {
 
 describe('costo unitario real', () => {
   it('(valor de la línea + prorrateo) / cantidad, con 4 decimales', () => {
-    // A: (10 + 0,08) / 4 = 2,52 · B: (20 + 0,09) / 2 = 10,045 · C: (10 + 0,03) / 1 = 10,03.
-    expect(realUnitCosts(items, ['0.08', '0.09', '0.03'])).toEqual([
-      '2.5200',
-      '10.0450',
+    // A: (10 + 0,09) / 4 = 2,5225 · B: (20 + 0,08) / 2 = 10,04 · C: (10 + 0,03) / 1 = 10,03.
+    expect(realUnitCosts(items, ['0.09', '0.08', '0.03'])).toEqual([
+      '2.5225',
+      '10.0400',
       '10.0300',
     ]);
+    // Mitad hacia arriba al cuarto decimal: (1 + 0,00005 × 2) / 2 = 0,50005 → 0,5001.
+    expect(realUnitCosts([{ quantity: '2', unitCost: '0.5000' }], ['0.0001'])).toEqual(['0.5001']);
     // (3 + 0,01) / 3 = 1,00333… → 1,0033.
     expect(realUnitCosts([{ quantity: '3', unitCost: '1.0000' }], ['0.01'])).toEqual(['1.0033']);
   });
@@ -124,8 +143,10 @@ describe('costo promedio ponderado', () => {
     expect(weightedAverageCost({ stock: '0', average: '6.5000' }, '2', '9.0000')).toBe('9.0000');
   });
 
-  it('mitad al par, con decimal exacto: 1 a 1,0004 y 1 a 3,3333 da 2,16685 → 2,1668', () => {
-    expect(weightedAverageCost({ stock: '1', average: '1.0004' }, '1', '3.3333')).toBe('2.1668');
-    expect(weightedAverageCost({ stock: '1', average: '1.0000' }, '1', '1.0001')).toBe('1.0000');
+  it('mitad hacia arriba, con decimal exacto: 1 a 1,0004 y 1 a 3,3333 da 2,16685 → 2,1669', () => {
+    expect(weightedAverageCost({ stock: '1', average: '1.0004' }, '1', '3.3333')).toBe('2.1669');
+    // 1,00005 → 1,0001 (mitad al par habría dado 1,0000).
+    expect(weightedAverageCost({ stock: '1', average: '1.0000' }, '1', '1.0001')).toBe('1.0001');
+    // `number` daría 2,1668 por el error binario de 2,16685: el cálculo exacto no.
   });
 });

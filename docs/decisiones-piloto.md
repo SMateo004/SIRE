@@ -441,8 +441,8 @@ Decisiones tomadas durante la implementación del HITO "Inventario y compras" (r
 
 | # | Tema | Supuesto |
 |---|---|---|
-| IC-1 | Reparto de los costos adicionales | Cada costo adicional se reparte al centavo, mitad al par, entre los ítems; el residuo del redondeo va al ítem de **mayor valor** (cantidad × costo unitario) y, con empate, al primero. Es lo que pidió el responsable. **Contradice ADR-004** (aceptado), que manda el método del mayor resto y descarta concentrar el error en una línea: ver C-4 |
-| IC-2 | Redondeo | Costo unitario real y costo promedio con **4 decimales, mitad al par** (como el costo importado, Q-5), guardados en columnas `numeric(18,6)` de ADR-004. Importes del reparto al centavo, mitad al par. **ADR-004 pide mitad hacia arriba para los importes**: ver C-5 |
+| IC-1 | Reparto de los costos adicionales | **Resuelta el 2026-11-17 (C-4): método del mayor resto de ADR-004.** La parte exacta de cada ítem se trunca al centavo y los centavos que faltan van a los mayores restos; con empate, al primer ítem. Antes: residuo al ítem de mayor valor |
+| IC-2 | Redondeo | **Resuelta el 2026-11-17 (C-5): mitad hacia arriba, como pide ADR-004.** Costo unitario real y costo promedio con 4 decimales, guardados en `numeric(18,6)`. El reparto ya no redondea importes: trunca al centavo (IC-1) |
 | IC-3 | Método de reparto | Por valor o por unidad, elegido en **cada** costo adicional (flete, aduana, otros). El reparto por peso de ADR-004 no se hizo |
 | IC-4 | Estado de la compra | Nace **confirmada**, sin borrador. Exige `compra.crear` (ruta), `compra.registrar_costo` y `compra.confirmar` (organización) y `compra.recepcionar` en la sucursal |
 | IC-5 | Proveedor | Texto libre (nombre y documento): no hay tabla de proveedores todavía |
@@ -463,8 +463,9 @@ Decisiones tomadas durante la implementación del HITO "Inventario y compras" (r
 
 | # | Qué choca | Con qué | Qué falta |
 |---|---|---|---|
-| C-4 | IC-1: residuo al ítem de mayor valor | ADR-004 (aceptado): método del mayor resto | Un ADR nuevo que reemplace ese punto de ADR-004, o volver al mayor resto. No se editó el ADR aceptado |
-| C-5 | IC-2: importes del reparto mitad al par | ADR-004: importes en BOB mitad hacia arriba | La misma decisión que C-4 |
+| ~~C-4~~ | **Resuelta el 2026-11-17: se vuelve al mayor resto de ADR-004.** IC-1: residuo al ítem de mayor valor | ADR-004 (aceptado): método del mayor resto | Nada. Casos numéricos en `costing.test.ts` y en `docs/informes/inventario-compras.md` §2 |
+| ~~C-5~~ | **Resuelta el 2026-11-17: todo el costeo, mitad hacia arriba (ADR-004).** IC-2: importes del reparto mitad al par | ADR-004: importes en BOB mitad hacia arriba | Nada para el costeo. Queda C-6 |
+| C-6 | Q-5 del importador: el costo leído de Excel se redondea a 4 decimales **mitad al par** (`roundDecimalHalfEven`) | ADR-004 y C-5: mitad hacia arriba en el resto del sistema | Decidir si el importador también pasa a mitad hacia arriba. No se cambió: el pedido de unificar se limitó al costeo y las ventas (2026-11-17) |
 
 ## Preguntas abiertas (2026-11-14)
 

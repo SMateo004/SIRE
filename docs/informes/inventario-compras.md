@@ -51,17 +51,19 @@ Se escribieron antes que el código (`costing.test.ts`) y se vieron fallar (`all
 
 **Reparto, ítems A = 4 × 2,50; B = 2 × 10,00; C = 1 × 10,00 (valores 10 / 20 / 10):**
 
-| Costo adicional | Exacto | Al centavo, mitad al par | Residuo | Resultado |
-|---|---|---|---|---|
-| Flete 0,10 por valor | 0,025 / 0,05 / 0,025 | 0,02 / 0,05 / 0,02 = 0,09 | +0,01 a B (mayor valor) | 0,02 / 0,06 / 0,02 |
-| Aduana 0,10 por unidad (4 / 2 / 1) | 0,0571 / 0,0286 / 0,0143 | 0,06 / 0,03 / 0,01 = 0,10 | 0 | 0,06 / 0,03 / 0,01 |
-| Total por ítem | | | | **0,08 / 0,09 / 0,03 = 0,20** |
+**Actualizado el 2026-11-17 (C-4 y C-5):** el reparto usa el método del mayor resto de ADR-004 y el redondeo es mitad hacia arriba. Los casos de esta sección son los vigentes; los anteriores daban 0,08 / 0,09 / 0,03.
 
-- **Costo real:** A = (10 + 0,08) / 4 = **2,5200**; B = (20 + 0,09) / 2 = **10,0450**; C = (10 + 0,03) / 1 = **10,0300**.
-- **Por unidad, con el mayor valor en segundo lugar** (1 × 10 / 1 × 20 / 1 × 10, flete 0,10): 0,03 / 0,03 / 0,03 = 0,09, y el 0,01 va al de 20 Bs, no al primero: **0,03 / 0,04 / 0,03**.
+| Costo adicional | Exacto | Truncado al centavo | Centavos que faltan, por mayor resto | Resultado |
+|---|---|---|---|---|
+| Flete 0,10 por valor | 0,025 / 0,05 / 0,025 | 0,02 / 0,05 / 0,02 = 0,09 | 1: restos 0,005 / 0 / 0,005, empate, gana A | 0,03 / 0,05 / 0,02 |
+| Aduana 0,10 por unidad (4 / 2 / 1) | 0,0571 / 0,0286 / 0,0143 | 0,05 / 0,02 / 0,01 = 0,08 | 2: restos 0,0071 / 0,0086 / 0,0043, a B y a A | 0,06 / 0,03 / 0,01 |
+| Total por ítem | | | | **0,09 / 0,08 / 0,03 = 0,20** |
+
+- **Costo real:** A = (10 + 0,09) / 4 = **2,5225**; B = (20 + 0,08) / 2 = **10,0400**; C = (10 + 0,03) / 1 = **10,0300**.
+- **Por unidad, restos iguales** (1 × 10 / 1 × 20 / 1 × 10, flete 0,10): 0,03 / 0,03 / 0,03 = 0,09, y el 0,01 va a la primera línea, aunque la segunda valga más: **0,04 / 0,03 / 0,03**.
 - **Empate:** tres ítems de 10 Bs y 10,00 de flete: 3,33 × 3 = 9,99, y el 0,01 va al primero: **3,34 / 3,33 / 3,33**.
 
-**Promedio ponderado, (saldo × promedio + cantidad × costo) / (saldo + cantidad), 4 decimales mitad al par:**
+**Promedio ponderado, (saldo × promedio + cantidad × costo) / (saldo + cantidad), 4 decimales mitad hacia arriba:**
 
 | Paso | Cuenta | Promedio |
 |---|---|---|
@@ -74,7 +76,7 @@ Se escribieron antes que el código (`costing.test.ts`) y se vieron fallar (`all
 - Compra 10 a 5, venta de 4 (saldo 6, promedio 5, la salida se valora a 5,0000) y compra 6 a 8: (6 × 5 + 6 × 8) / 12 = 78 / 12 = **6,5000**.
 - Si se ponderara con las 10 compradas en vez del saldo, daría (10 × 5 + 6 × 8) / 16 = 6,125. Con saldo 0, el promedio arranca de nuevo: 2 a 9 da **9,0000**.
 
-**Caso que separa la aritmética exacta de `number`:** saldo 1 a 1,0004 y entrada 1 a 3,3333 da exactamente 2,16685. Mitad al par da **2,1668**; `Math.round` o mitad hacia arriba darían 2,1669.
+**Caso que separa la aritmética exacta de `number`:** saldo 1 a 1,0004 y entrada 1 a 3,3333 da exactamente 2,16685. Mitad hacia arriba da **2,1669** (desde C-5; antes, mitad al par, daba 2,1668). Con `number`, 2,16685 no es exacto y el redondeo puede caer en 2,1668.
 
 ## 3. Tests
 
