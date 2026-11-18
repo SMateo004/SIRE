@@ -1,5 +1,58 @@
 # Informe: módulo de ventas (HITO Venta)
 
+## 0. Estado vigente (2026-11-18): ventas integrada con inventario y compras
+
+Esta sección prevalece sobre las siguientes, que describen la entrega del 2026-11-17 sin Docker ni inventario. Rama **`feat/inventario-ventas`**: sale de `feat/inventario-compras` (A) y trae `feat/ventas` (B) con un merge. Commits locales, sin push, sin fusionar en `main`, sin `--no-verify`.
+
+### Respuestas directas
+
+| Pregunta | Respuesta |
+|---|---|
+| ¿Redondeo unificado? | **Sí, mitad hacia arriba (ADR-004), en costeo, inventario y ventas.** El reparto de costos adicionales usa el **método del mayor resto** de ADR-004: trunca al centavo y da los centavos que faltan a los mayores restos (C-4 y C-5 resueltas). **Excepción:** el importador sigue redondeando el costo leído de Excel **mitad al par** (Q-5); queda registrado como C-6, sin cambiar |
+| Número de la migración de ventas | **`0015_sales`**, encadenada a `0014_inventory_purchasing` de A. Las 58 sentencias de la 0014 anterior quedaron idénticas, más 2 FK nuevas (`sale_item.location_id` y `sale_return.location_id` → `location`); la parte escrita a mano se conserva |
+| Mutaciones que sobreviven | **Una, por diseño: A-M12** (el kardex sin la comprobación previa de saldo), porque el `CHECK` de la base rechaza igual el saldo negativo con el mismo 409. B-M12 quedó **retirada**: la regla de anular el mismo día ya no existe. Las otras 41 mueren |
+| Regresión completa | **Toda en verde.** Formato, lint, tipos, build y `drizzle-kit check`; unitarios: API 347, web 211; integración contra PostgreSQL: base 75 de 75 (7 archivos), API 199 de 199 (19 archivos) |
+
+### Qué se hizo en la integración
+
+1. **Merge** (`98c24ea`): nueve conflictos, todos listas a las que las dos ramas agregaban entradas, más los metadatos de la 0014. Se conservó lo de ambas y ventas pasó a `0015_sales`.
+2. **Redondeo y reparto** (`31fae2d`): `packages/shared/src/costing.ts` pasa a mitad hacia arriba y al mayor resto. Casos rehechos a mano: flete 0,10 por valor sobre 10/20/10 da 0,03 / 0,05 / 0,02; por unidad sobre 4/2/1 da 0,06 / 0,03 / 0,01; costo real 2,5225 / 10,0400 / 10,0300; promedio 2,16685 → 2,1669.
+3. **Ventas sobre el kardex** (`5bef2a8`): la venta registra `SALE_EXIT`, la anulación anula cada salida con `CANCELLATION` al mismo costo, y la devolución registra `RETURN` al costo congelado. Sin respuestas 503: el catálogo lee los productos reales con precio nulo (F13 no existe) y la venta responde 409 `PRODUCT_NOT_SELLABLE`. **La anulación ya no se limita al mismo día** (V-8).
+4. **Cerrojo de costo al leer el stock:** ventas toma el mismo cerrojo que el kardex (`product_cost … FOR UPDATE`). Así, si entra una compra del mismo producto a la vez, el costo congelado en la línea es el mismo con que el kardex valora la salida.
+
+### Tests contra PostgreSQL agregados
+
+| Test | Qué demuestra |
+|---|---|
+| Dos ventas simultáneas de la última unidad | Una se vende; la otra recibe 409 `INSUFFICIENT_STOCK`. Una sola `SALE_EXIT`, una sola línea de venta |
+| Anulación | Repone el saldo con `CANCELLATION`, que apunta a la salida original y tiene su costo. La segunda anulación se rechaza, y la base también impide editarla o borrarla |
+| Devolución parcial a otra ubicación | 1 de 3 a la sucursal Norte, en una zona donde el producto no tenía lugar: `RETURN` al costo congelado (40), reembolso 98,0000. Después, el resto a la central y un rechazo por exceso |
+| Compra y venta simultáneas del mismo producto | La compra queda esperando el cerrojo de la venta; el costo congelado y el de la salida son 40, y el promedio queda en 71,5789 después |
+| Empleado sin `producto.ver_costo` por HTTP | Con login y rol reales, y todos los permisos de venta: ninguna de las 10 respuestas (ventas, devolución, anulación, cotizaciones, impresión y conversión) lleva costo ni margen |
+| Barrido dinámico de `GET` (B6-14) | Ahora pasa también por `ventas/:id`, `cotizaciones/:id` e `imprimir`, con datos sembrados |
+
+### Mutaciones (script `apps/api/scripts/mutations.mjs`)
+
+Corrida completa de las 43 mutaciones; después se agregaron tests para las que sobrevivían y se repitieron.
+
+| Sobrevivía | Por qué | Qué se hizo | Ahora |
+|---|---|---|---|
+| A-M03: centavos a la primera línea | Ningún caso dejaba el mayor resto fuera de las primeras líneas | Caso 3/3/1 por unidad: 0,04 / 0,04 / 0,02 | Muere |
+| A-M06: promedio con `number` | Con 2,16685, `number` coincidía por casualidad con mitad hacia arriba | Caso 1 a 1,0000 más 1 a 4,0013: 2,50065 → 2,5007 (con `number`, 2,5006) | Muere |
+| B-M18: leer stock sin cerrojo | El 409 lo garantiza el cerrojo del kardex; lo que se perdía (costo congelado igual al de la salida) no tenía test | Test de compra y venta simultáneas | Muere |
+| A-M12: sin comprobación previa de saldo | Por diseño: el `CHECK` de la base da el mismo 409 | Nada | Sobrevive |
+
+**Cambio respecto del informe de A:** A-M13 (sin cerrojo ni comprobación previa) figuraba como sobreviviente por diseño; ahora muere por el test de dos entradas simultáneas que A agregó en `53baeb7`.
+
+### Lo que sigue sin verificar
+
+- **Precio aprobado (F13):** no existe. Las ventas por la API real responden 409 hasta que exista; los tests reemplazan solo la fuente de precios.
+- **Importador:** sigue redondeando mitad al par (C-6).
+- **Concurrencia entre sucursales:** no se probó una transferencia ni una devolución a otra sucursal mientras se vende allí.
+- **Docker compartido:** durante esta sesión otra sesión creó a mano el contenedor `diag-pg` y Docker Desktop se reinició solo una vez. Las corridas que fallaron por eso se repitieron completas.
+
+---
+
 Rama `feat/ventas`, desde `main` en `61ba5de`. Commits locales, sin push ni PR. Sesión del 2026-11-17, trabajada sin Docker porque la sesión A lo estaba usando.
 
 ## 1. Qué se construyó

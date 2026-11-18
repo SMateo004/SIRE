@@ -104,6 +104,8 @@ Se escribieron antes que el código (`costing.test.ts`) y se vieron fallar (`all
 
 ## 4. Mutaciones
 
+**Repetidas el 2026-11-18** con el script versionado `apps/api/scripts/mutations.mjs`, sobre la rama integrada `feat/inventario-ventas` y con las reglas nuevas de C-4 y C-5: resultados en `docs/informes/ventas.md` §0. M01, M03 y M07 cambiaron de sentido con esas reglas.
+
 Cada mutación se aplicó sobre el código, se corrió el test indicado y se restauró el archivo (script en el scratchpad de la sesión). "Falla" quiere decir que algún test la detectó.
 
 **Dinero (tests unitarios de `costing.test.ts`; se recompila `packages/shared` en cada una):**
