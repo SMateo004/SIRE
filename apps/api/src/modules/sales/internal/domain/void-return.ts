@@ -1,4 +1,4 @@
-import { DEFAULT_TIME_ZONE, money, toMoneyText } from '@sisrep/shared';
+import { money, toMoneyText } from '@sisrep/shared';
 import { SaleRuleError } from './errors.js';
 import { assertQuantity } from './sale.js';
 import type { StockMovementRequest } from './types.js';
@@ -30,18 +30,12 @@ export function requireReason(reason: string): string {
   return trimmed;
 }
 
-const localDay = new Intl.DateTimeFormat('en-CA', {
-  timeZone: DEFAULT_TIME_ZONE,
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-});
-
-// Anulación: misma jornada, venta completa, motivo y movimiento inverso (FLUJOS F8). Una venta
-// anulada no se anula dos veces; con devoluciones ya no se anula: se devuelve el resto [SUPUESTO].
+// Anulación: venta completa, motivo y movimiento inverso (FLUJOS F8), en cualquier fecha (pedido del
+// responsable, 2026-11-17: se quitó el límite de la misma jornada). Una venta anulada no se anula dos
+// veces; con devoluciones ya no se anula: se devuelve el resto [SUPUESTO V-8].
 export function planVoid(
   sale: SaleForReversal,
-  request: { reason: string; now: Date },
+  request: { reason: string },
 ): { reason: string; movements: StockMovementRequest[] } {
   if (sale.status === 'VOIDED') {
     throw new SaleRuleError('SALE_ALREADY_VOIDED', 'La venta ya está anulada.');
@@ -51,12 +45,6 @@ export function planVoid(
     throw new SaleRuleError(
       'SALE_HAS_RETURNS',
       'La venta tiene devoluciones: registre la devolución del resto en lugar de anularla.',
-    );
-  }
-  if (localDay.format(sale.createdAt) !== localDay.format(request.now)) {
-    throw new SaleRuleError(
-      'VOID_WINDOW_CLOSED',
-      'Solo se anula una venta el mismo día: después, registre una devolución.',
     );
   }
   return {

@@ -362,7 +362,6 @@ describe('anulación', () => {
   it('genera el movimiento inverso al costo congelado y en la ubicación original', () => {
     const plan = planVoid(sold(), {
       reason: 'error de cobro',
-      now: new Date('2026-11-17T20:00:00Z'),
     });
     expect(plan.movements).toEqual([
       { productId: 'a', locationId: 'loc-a', quantity: 3, unitCost: '40.0000', type: 'SALE_VOID' },
@@ -371,35 +370,30 @@ describe('anulación', () => {
   });
 
   it('una venta anulada no se anula dos veces', () => {
-    expect(() =>
-      planVoid(
-        { ...sold(), status: 'VOIDED' },
-        { reason: 'otra vez', now: new Date('2026-11-17T20:00:00Z') },
-      ),
-    ).toThrow(expect.objectContaining({ code: 'SALE_ALREADY_VOIDED' }));
+    expect(() => planVoid({ ...sold(), status: 'VOIDED' }, { reason: 'otra vez' })).toThrow(
+      expect.objectContaining({ code: 'SALE_ALREADY_VOIDED' }),
+    );
   });
 
   it('motivo obligatorio', () => {
-    expect(() =>
-      planVoid(sold(), { reason: '   ', now: new Date('2026-11-17T20:00:00Z') }),
-    ).toThrow(expect.objectContaining({ code: 'REASON_REQUIRED' }));
+    expect(() => planVoid(sold(), { reason: '   ' })).toThrow(
+      expect.objectContaining({ code: 'REASON_REQUIRED' }),
+    );
   });
 
   it('una venta con devoluciones no se anula: se devuelve el resto [SUPUESTO]', () => {
     const withReturn = { ...sold(), returnedByItem: new Map([['i1', 1]]) };
-    expect(() =>
-      planVoid(withReturn, { reason: 'error', now: new Date('2026-11-17T20:00:00Z') }),
-    ).toThrow(expect.objectContaining({ code: 'SALE_HAS_RETURNS' }));
+    expect(() => planVoid(withReturn, { reason: 'error' })).toThrow(
+      expect.objectContaining({ code: 'SALE_HAS_RETURNS' }),
+    );
   });
 
-  it('solo la misma jornada en La Paz (UTC−4) [SUPUESTO, FLUJOS F8]', () => {
-    // 14:00 UTC del 17 = 10:00 en La Paz; 04:30 UTC del 18 = 00:30 del 18 en La Paz.
-    expect(() =>
-      planVoid(sold(), { reason: 'tarde', now: new Date('2026-11-18T04:30:00Z') }),
-    ).toThrow(expect.objectContaining({ code: 'VOID_WINDOW_CLOSED' }));
-    expect(() =>
-      planVoid(sold(), { reason: 'a tiempo', now: new Date('2026-11-18T03:59:00Z') }),
-    ).not.toThrow();
+  it('se anula en cualquier fecha, no solo el mismo día (pedido del 2026-11-17)', () => {
+    // Venta del 17 a las 10:00 en La Paz; anulación un mes después.
+    const plan = planVoid(sold(), { reason: 'cliente devolvió la factura' });
+    expect(plan.movements).toEqual([
+      { productId: 'a', locationId: 'loc-a', quantity: 3, unitCost: '40.0000', type: 'SALE_VOID' },
+    ]);
   });
 });
 

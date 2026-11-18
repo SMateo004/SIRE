@@ -19,7 +19,8 @@ import { and, asc, desc, eq, inArray, lt, or } from 'drizzle-orm';
 import { z } from 'zod';
 import { recordAuditEvent } from '../../../../infra/audit/index.js';
 import { DATABASE } from '../../../../infra/database/index.js';
-import { type MarginPolicy, SaleRuleError, type SaleSettings } from '../domain/index.js';
+import { StockService } from '../../../inventory/index.js';
+import type { MarginPolicy, SaleSettings } from '../domain/index.js';
 import type {
   CatalogPort,
   DirectoryPort,
@@ -36,39 +37,16 @@ import type {
   SalesSettingsPort,
   SalesUnitOfWork,
 } from '../ports.js';
+import {
+  type CatalogFactory,
+  postgresInventory,
+  SALES_CATALOG_FACTORY,
+} from './inventory-catalog.js';
 
-// PENDIENTE DE EJECUTAR contra PostgreSQL (sin Docker en esta sesión; ver docs/informes/ventas.md).
 // Cada caso de uso corre en una transacción: venta, kardex y auditoría se escriben juntos o nada.
 
 const quantityOf = (text: string): number => Number(text);
 const quantityText = (value: number): string => String(value);
-
-// --- Pendientes: los implementan otros módulos ---------------------------------------------------
-
-// El precio aprobado (F13, price_history) todavía no existe: sin él no hay producto vendible.
-export const pendingCatalog: CatalogPort = {
-  productsForSale: () =>
-    Promise.reject(
-      new SaleRuleError(
-        'MODULE_PENDING',
-        'Los precios aprobados todavía no están disponibles (F13): no se puede vender.',
-      ),
-    ),
-};
-
-// El kardex, los saldos y las ubicaciones son del módulo de inventario (HITO 5, sesión A).
-export const pendingInventory: InventoryPort = {
-  stockForSale: () => Promise.reject(inventoryPending()),
-  locationOf: () => Promise.reject(inventoryPending()),
-  record: () => Promise.reject(inventoryPending()),
-};
-
-function inventoryPending(): SaleRuleError {
-  return new SaleRuleError(
-    'MODULE_PENDING',
-    'El inventario todavía no está disponible (HITO 5): no se puede mover stock.',
-  );
-}
 
 // --- Configuración ----------------------------------------------------------------------------
 
@@ -568,11 +546,20 @@ export function postgresPorts(
 
 @Injectable()
 export class PostgresSalesUnitOfWork implements SalesUnitOfWork {
-  constructor(@Inject(DATABASE) private readonly db: Database) {}
+  constructor(
+    @Inject(DATABASE) private readonly db: Database,
+    private readonly stock: StockService,
+    @Inject(SALES_CATALOG_FACTORY) private readonly catalog: CatalogFactory,
+  ) {}
 
   run<T>(context: SalesAuditContext, work: (ports: SalesPorts) => Promise<T>): Promise<T> {
     return this.db.transaction((tx) =>
-      work(postgresPorts(tx, context, { catalog: pendingCatalog, inventory: pendingInventory })),
+      work(
+        postgresPorts(tx, context, {
+          catalog: this.catalog(tx),
+          inventory: postgresInventory(tx, this.stock),
+        }),
+      ),
     );
   }
 }

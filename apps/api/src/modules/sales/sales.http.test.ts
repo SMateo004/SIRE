@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import {
   type CanActivate,
   type ExecutionContext,
+  Global,
   Injectable,
   Module,
   UnauthorizedException,
@@ -13,10 +14,13 @@ import type { PermissionKey } from '@sisrep/shared';
 import type { FastifyRequest } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { configureApp, createAdapter } from '../../app.js';
+import { AuditModule } from '../../infra/audit/index.js';
+import { DATABASE } from '../../infra/database/index.js';
 import { createLogger } from '../../infra/logging/index.js';
 import { testAppConfig } from '../../testing/app-config.js';
 import { sensitiveKeysIn } from '../../testing/sensitive-audit.js';
 import { AccessModule, PermissionGuard, PermissionService } from '../access/index.js';
+import { StockService } from '../inventory/index.js';
 import { SalesModule } from './index.js';
 import { MemorySalesStore } from './internal/memory/memory-store.js';
 import { SALES_CLOCK, SALES_UNIT_OF_WORK } from './internal/ports.js';
@@ -83,8 +87,17 @@ const fakePermissions = {
   },
 };
 
+// InventoryModule llega con SalesModule: sus controladores piden la base y la auditoría, que aquí no
+// se usan (la unidad de trabajo en memoria reemplaza al kardex).
+@Global()
 @Module({
-  imports: [AccessModule, SalesModule],
+  providers: [{ provide: DATABASE, useValue: {} }],
+  exports: [DATABASE],
+})
+class NoDatabaseModule {}
+
+@Module({
+  imports: [NoDatabaseModule, AuditModule, AccessModule, SalesModule],
   providers: [
     { provide: APP_GUARD, useClass: HeaderAuthGuard },
     { provide: APP_GUARD, useClass: PermissionGuard },
@@ -102,6 +115,9 @@ beforeAll(async () => {
   const moduleRef = await Test.createTestingModule({ imports: [SalesHttpTestModule] })
     .overrideProvider(PermissionService)
     .useValue(fakePermissions)
+    // El kardex real no se usa: la unidad de trabajo en memoria lo reemplaza.
+    .overrideProvider(StockService)
+    .useValue({})
     .overrideProvider(SALES_UNIT_OF_WORK)
     .useValue(store)
     .overrideProvider(SALES_CLOCK)

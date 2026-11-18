@@ -174,10 +174,7 @@ export class SalesService {
       const sale = await ports.sales.find(org, id, { lock: true });
       if (!sale || !(await actor.can('venta.anular', sale.branchId))) throw saleNotFound();
       const returns = await ports.sales.returnsOf(org, id);
-      const plan = planVoid(forReversal(sale, returns), {
-        reason: input.reason,
-        now: this.clock.now(),
-      });
+      const plan = planVoid(forReversal(sale, returns), { reason: input.reason });
       const voided = { reason: plan.reason, byUserId: actor.userId, at: this.clock.now() };
       await ports.sales.markVoided(org, id, voided);
       await ports.inventory.record(org, sale.branchId, plan.movements, {
@@ -212,7 +209,8 @@ export class SalesService {
       });
       for (const item of plan.items) {
         const location = await ports.inventory.locationOf(org, input.branchId, item.productId);
-        if (location !== input.locationId) {
+        // Sin ubicación en esa sucursal, el kardex la asigna con la indicada; con una, tiene que ser esa.
+        if (location !== null && location !== input.locationId) {
           throw new SaleRuleError(
             'RETURN_LOCATION_MISMATCH',
             'La ubicación indicada no es la del producto en esa sucursal: cada producto tiene un solo lugar por sucursal.',
