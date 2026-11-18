@@ -80,7 +80,11 @@ describe('F13: precio aprobado del producto', () => {
       price: '160.50',
     });
     expect(res.statusCode).toBe(201);
-    const history = await f.request('GET', `/api/v1/productos/${productId}/precios`, seller);
+    // Con el ADMIN: producto.ver es de organización y el vendedor del seed lo tiene por un rol de
+    // sucursal, que no otorga permisos de organización (hallazgo anotado en docs/informes/ventas.md).
+    const fromSeller = await f.request('GET', `/api/v1/productos/${productId}/precios`, seller);
+    expect(fromSeller.statusCode).toBe(403);
+    const history = await f.request('GET', `/api/v1/productos/${productId}/precios`, admin);
     expect(history.statusCode).toBe(200);
     const body = history.json<{ current: PriceView | null; history: PriceView[] }>();
     expect(body.current?.price).toBe('160.5000');
