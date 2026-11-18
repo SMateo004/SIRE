@@ -48,6 +48,21 @@ describe('prorrateo de costos adicionales (mayor resto, ADR-004)', () => {
     ]);
   });
 
+  it('el mayor resto puede estar en la última línea (agregado por la mutación A-M03)', () => {
+    // Por unidad 0,10 sobre 3/3/1: exacto 0,0428… / 0,0428… / 0,0142… → truncado 0,04 / 0,04 / 0,01.
+    // Falta 1 centavo; restos 0,0029 / 0,0029 / 0,0043: va a la tercera, no a la primera.
+    const lastWins = [
+      { quantity: '3', unitCost: '1.0000' },
+      { quantity: '3', unitCost: '1.0000' },
+      { quantity: '1', unitCost: '1.0000' },
+    ];
+    expect(allocateExtraCosts(lastWins, [{ amount: '0.10', method: 'BY_UNIT' }])).toEqual([
+      '0.04',
+      '0.04',
+      '0.02',
+    ]);
+  });
+
   it('un importe con fracción de centavo se rechaza', () => {
     expect(() => allocateExtraCosts(items, [{ amount: '0.105', method: 'BY_UNIT' }])).toThrow(
       /centavos/,
@@ -147,6 +162,11 @@ describe('costo promedio ponderado', () => {
     expect(weightedAverageCost({ stock: '1', average: '1.0004' }, '1', '3.3333')).toBe('2.1669');
     // 1,00005 → 1,0001 (mitad al par habría dado 1,0000).
     expect(weightedAverageCost({ stock: '1', average: '1.0000' }, '1', '1.0001')).toBe('1.0001');
-    // `number` daría 2,1668 por el error binario de 2,16685: el cálculo exacto no.
+  });
+
+  it('el error binario de `number` no cambia el redondeo (agregado por la mutación A-M06)', () => {
+    // (1 × 1,0000 + 1 × 4,0013) / 2 = 2,50065 exacto → 2,5007. Con `number`, 2,50065 × 10.000 da
+    // 25006,4999… y Math.round deja 2,5006.
+    expect(weightedAverageCost({ stock: '1', average: '1.0000' }, '1', '4.0013')).toBe('2.5007');
   });
 });

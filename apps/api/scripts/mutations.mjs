@@ -439,6 +439,8 @@ function runSuite(name) {
   rmSync(reportFile, { force: true });
   const result = sh(suite.cwd, 'npx', [
     ...suite.args,
+    // Docker puede tardar en levantar PostgreSQL: el arranque no debe confundirse con una mutación.
+    ...(suite.integration ? ['--hookTimeout=700000', '--testTimeout=180000'] : []),
     '--reporter=json',
     `--outputFile="${reportFile}"`,
   ]);
