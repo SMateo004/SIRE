@@ -28,6 +28,7 @@ const EXPECTED_TABLES = [
   'organization',
   'organization_setting',
   'permission',
+  'price_history',
   'product',
   'product_branch',
   'product_code',

@@ -36,6 +36,19 @@ describe('F13: precio aprobado del producto', () => {
   it('sin precio.editar: 403; precio inválido: 422; producto de otra organización: 404', async () => {
     const url = `/api/v1/productos/${productId}/precio`;
     expect((await f.request('POST', url, seller, { price: '150' })).statusCode).toBe(403);
+    // Con producto.ver de organización pero sin precio.editar: ve el historial y no fija precios
+    // (agregado por la mutación F-M3: el vendedor del seed no distinguía los dos permisos).
+    const [role] = await f.q<{ id: string }>(
+      "insert into role (organization_id, name, scope) values ($1, 'Solo catálogo', 'ORGANIZATION') returning id",
+      [ORG],
+    );
+    await f.q("insert into role_permission (role_id, permission_key) values ($1, 'producto.ver')", [
+      role!.id,
+    ]);
+    const viewer = (await f.login((await f.createUser(role!.id, null)).username)).token;
+    expect((await f.request('POST', url, viewer, { price: '150' })).statusCode).toBe(403);
+    const visible = await f.request('GET', `/api/v1/productos/${productId}/precios`, viewer);
+    expect(visible.statusCode).toBe(200);
     for (const price of ['0', '-1', '1.23456', 150, '']) {
       expect((await f.request('POST', url, admin, { price })).statusCode, String(price)).toBe(422);
     }
