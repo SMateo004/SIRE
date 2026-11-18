@@ -42,6 +42,9 @@ const EXPECTED = {
   'GET cotizaciones/:id': 'permission:venta.crear',
   'POST cotizaciones/:id/convertir': 'permission:venta.crear',
   'GET cotizaciones/:id/imprimir': 'permission:venta.crear',
+  // Precio aprobado (F13).
+  'POST productos/:id/precio': 'permission:precio.editar',
+  'GET productos/:id/precios': 'permission:producto.ver',
 };
 
 describe('declaración de las rutas de la API', () => {

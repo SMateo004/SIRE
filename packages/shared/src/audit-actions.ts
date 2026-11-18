@@ -44,6 +44,7 @@ export const AUDIT_ACTIONS = {
   'sale.returned': 'domain',
   'quote.created': 'domain',
   'quote.converted': 'domain',
+  'price.changed': 'domain',
 } as const satisfies Record<string, AuditCategory>;
 
 export type AuditAction = keyof typeof AUDIT_ACTIONS;

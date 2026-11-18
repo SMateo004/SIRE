@@ -9,6 +9,7 @@ import {
 import { formatDecimal, UNIT_COST_DECIMALS } from '@sisrep/shared';
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import type { StockService } from '../../../inventory/index.js';
+import type { PricingService } from '../../../pricing/index.js';
 import { SaleRuleError, type SaleProduct } from '../domain/index.js';
 import type { CatalogPort, InventoryPort } from '../ports.js';
 
@@ -24,9 +25,8 @@ export type CatalogFactory = (tx: Transaction) => CatalogPort;
 export const SALES_CATALOG_FACTORY = Symbol('SALES_CATALOG_FACTORY');
 
 /**
- * Productos reales de la organización. El precio aprobado todavía no se guarda en ninguna tabla
- * (F13, `price_history`): mientras tanto llega nulo, y la venta responde 409 PRODUCT_NOT_SELLABLE
- * ("sin precio aprobado no se vende"), no un 503.
+ * Productos reales de la organización, sin precio. Lo usa pricedCatalog, que le suma el precio
+ * aprobado vigente; un producto sin precio aprobado sigue sin venderse (409 PRODUCT_NOT_SELLABLE).
  */
 export const postgresCatalog: CatalogFactory = (tx) => ({
   async productsForSale(organizationId, productIds) {
@@ -45,6 +45,21 @@ export const postgresCatalog: CatalogFactory = (tx) => ({
     return rows.map((row): SaleProduct => ({ ...row, price: null }));
   },
 });
+
+/** Catálogo con el precio aprobado vigente (F13), leído por el servicio del módulo de precios. */
+export function pricedCatalog(pricing: PricingService): CatalogFactory {
+  return (tx) => ({
+    async productsForSale(organizationId, productIds) {
+      const products = await postgresCatalog(tx).productsForSale(organizationId, productIds);
+      const prices = await pricing.currentPrices(
+        tx,
+        organizationId,
+        products.map((p) => p.id),
+      );
+      return products.map((p) => ({ ...p, price: prices.get(p.id) ?? null }));
+    },
+  });
+}
 
 export function postgresInventory(tx: Transaction, stock: StockService): InventoryPort {
   return {

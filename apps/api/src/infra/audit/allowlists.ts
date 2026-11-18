@@ -48,6 +48,7 @@ export const AUDIT_ALLOWLISTS = defineAuditAllowlists({
   sale: ['number', 'total', 'belowMinimum', 'physicalInvoiceNumber', 'status'],
   sale_return: ['saleId', 'refundTotal'],
   quote: ['number', 'total', 'saleId', 'saleNumber'],
+  product_price: ['productId', 'price', 'priceStatus'],
 });
 
 export type AuditEntityType = keyof typeof AUDIT_ALLOWLISTS;
