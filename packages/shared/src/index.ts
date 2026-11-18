@@ -47,6 +47,7 @@ export {
   addDecimals,
   allocateExtraCosts,
   AMOUNT_DECIMALS,
+  averageAfterReversal,
   formatDecimal,
   realUnitCosts,
   UNIT_COST_DECIMALS,

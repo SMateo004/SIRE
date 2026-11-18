@@ -13,6 +13,7 @@ import {
 } from '@sisrep/db';
 import {
   addDecimals,
+  averageAfterReversal,
   formatDecimal,
   UNIT_COST_DECIMALS,
   weightedAverageCost,
@@ -123,6 +124,25 @@ export class StockService {
 
     const unitCost = this.movementCost(input, entry, average);
 
+    // Anular una entrada retira la cantidad a su costo original [SUPUESTO IC-11]. Si el promedio
+    // resultante fuera negativo no hay un valor válido: se rechaza antes de escribir nada.
+    const reversesEntry = input.type === 'CANCELLATION' && !entry;
+    const averageAfterCancel = reversesEntry
+      ? averageAfterReversal(
+          { stock: stockBefore, average: decimalText(average) },
+          magnitude,
+          unitCost,
+        )
+      : average;
+    if (reversesEntry && averageAfterCancel === null && average !== null) {
+      throw new PublicHttpError(
+        HttpStatus.CONFLICT,
+        'COST_REVERSAL_IMPOSSIBLE',
+        'No se puede anular: parte de esa entrada ya salió valorada a un promedio menor y el costo ' +
+          'promedio quedaría negativo. Registre un ajuste.',
+      );
+    }
+
     // 4. Movimiento, saldo (trigger) y promedio.
     let movementId: string;
     try {
@@ -150,12 +170,17 @@ export class StockService {
     }
 
     let averageAfter = average;
-    if (entry) {
-      averageAfter = weightedAverageCost(
-        { stock: stockBefore, average: decimalText(average) },
-        magnitude,
-        unitCost,
-      );
+    if (entry || reversesEntry) {
+      averageAfter = entry
+        ? weightedAverageCost(
+            { stock: stockBefore, average: decimalText(average) },
+            magnitude,
+            unitCost,
+          )
+        : averageAfterCancel;
+    }
+    // Sin promedio previo no hay nada que recalcular (una anulación de entrada siempre lo tiene).
+    if ((entry || reversesEntry) && averageAfter !== null) {
       await tx
         .update(productCost)
         .set({ averageCost: averageAfter })
@@ -169,7 +194,8 @@ export class StockService {
         movementId,
         previousAverage: average,
         newAverage: averageAfter,
-        quantityIn: magnitude,
+        // En la anulación de una entrada, la cantidad va en negativo: es lo que se retira.
+        quantityIn: entry ? magnitude : quantity,
         unitCostIn: unitCost,
         stockBefore,
       });
@@ -187,8 +213,9 @@ export class StockService {
   }
 
   /**
-   * Anula un movimiento con el inverso, al mismo costo. Anular una salida la vuelve a valorar como
-   * entrada (recalcula el promedio); anular una entrada deja el promedio como está [SUPUESTO].
+   * Anula un movimiento con el inverso, al mismo costo [SUPUESTO IC-11]. Anular una salida la vuelve
+   * a valorar como entrada (promedio ponderado); anular una entrada la retira a su costo original
+   * (averageAfterReversal), o se rechaza si el promedio quedaría negativo.
    */
   async cancelMovement(
     tx: Transaction,

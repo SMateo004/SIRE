@@ -131,3 +131,25 @@ export function weightedAverageCost(
   const total = stock.times(position.average).plus(incoming.times(unitCost));
   return round(total.div(stock.plus(incoming)), UNIT_COST_DECIMALS);
 }
+
+/**
+ * Promedio tras anular una entrada [SUPUESTO IC-11]: se retira la cantidad a su costo original,
+ * (saldo × promedio − cantidad × costo) / (saldo − cantidad), con 4 decimales. No intenta volver al
+ * promedio histórico: si hubo movimientos en el medio, este es el que mantiene el valor del
+ * inventario igual a lo que dice el kardex. Con saldo restante 0 el promedio no cambia. Si el
+ * resultado fuera negativo (parte de lo anulado ya salió a un promedio menor) devuelve `null`: no
+ * hay un promedio válido y quien llama rechaza la anulación.
+ */
+export function averageAfterReversal(
+  position: StockPosition,
+  quantity: string,
+  unitCost: string,
+): string | null {
+  const stock = new Exact(position.stock);
+  const outgoing = new Exact(quantity);
+  const remaining = stock.minus(outgoing);
+  if (remaining.lte(0) || position.average === null) return position.average;
+  const value = stock.times(position.average).minus(outgoing.times(unitCost));
+  if (value.isNegative()) return null;
+  return round(value.div(remaining), UNIT_COST_DECIMALS);
+}

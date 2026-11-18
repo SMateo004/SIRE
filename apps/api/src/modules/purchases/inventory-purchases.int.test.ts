@@ -247,6 +247,132 @@ describe('inventario y compras', () => {
     });
   });
 
+  describe('anulación de movimientos [SUPUESTO IC-11]', () => {
+    const actorId = async () =>
+      (await f.q<{ id: string }>("select id from app_user where username = 'admin'"))[0]!.id;
+    const cancel = async (movementId: string, organizationId: string = ORG) => {
+      const userId = await actorId();
+      return db().transaction((tx) =>
+        stockService().cancelMovement(tx, organizationId, movementId, 'Error de carga', userId),
+      );
+    };
+    const sell = async (productId: string, quantity: string) => {
+      const userId = await actorId();
+      return db().transaction((tx) =>
+        stockService().recordMovement(tx, {
+          organizationId: ORG,
+          branchId: CENTRAL.id,
+          productId,
+          type: 'SALE_EXIT',
+          quantity,
+          reason: 'Venta de prueba',
+          userId,
+        }),
+      );
+    };
+    const buy = async (productId: string, quantity: string, unitCost: string) => {
+      const res = await purchase(admin, {
+        branchId: CENTRAL.id,
+        items: [{ productId, quantity, unitCost, location: 'Z-90' }],
+      });
+      expect(res.statusCode).toBe(201);
+      return res.json<{ items: { movementId: string }[] }>().items[0]!.movementId;
+    };
+    const position = async (productId: string) =>
+      (await f.get(`/api/v1/stock?productId=${productId}&branchId=${CENTRAL.id}`, admin)).json<{
+        items: Record<string, string>[];
+      }>().items[0]!;
+
+    it('anular una entrada sin movimientos en el medio vuelve al promedio de antes (5)', async () => {
+      const p = await newProduct();
+      await buy(p, '10', '5');
+      const second = await buy(p, '10', '8');
+      expect(await position(p)).toMatchObject({ quantity: '20', averageCost: '6.5000' });
+      const cancelled = await cancel(second);
+      expect(cancelled).toMatchObject({
+        quantity: '-10',
+        unitCost: '8.0000',
+        averageCost: '5.0000',
+      });
+      expect(await position(p)).toMatchObject({ quantity: '10', averageCost: '5.0000' });
+      const history = await f.q<{ new_average: string; quantity_in: string }>(
+        'select new_average::text, quantity_in::text from cost_history where product_id = $1 order by created_at',
+        [p],
+      );
+      expect(history.map((h) => [h.new_average, h.quantity_in])).toEqual([
+        ['5.000000', '10.000'],
+        ['6.500000', '10.000'],
+        ['5.000000', '-10.000'],
+      ]);
+    });
+
+    it('con una salida en el medio, retira a su costo: (15 × 6,5 − 10 × 8) / 5 = 3,5', async () => {
+      const p = await newProduct();
+      await buy(p, '10', '5');
+      const second = await buy(p, '10', '8');
+      await sell(p, '5');
+      await cancel(second);
+      expect(await position(p)).toMatchObject({ quantity: '5', averageCost: '3.5000' });
+    });
+
+    it('anular una salida la devuelve a su costo y el promedio no cambia', async () => {
+      const p = await newProduct();
+      await buy(p, '10', '5');
+      await buy(p, '10', '8');
+      const sale = await sell(p, '4');
+      expect(sale.unitCost).toBe('6.5000');
+      const back = await cancel(sale.movementId);
+      expect(back).toMatchObject({ quantity: '4', unitCost: '6.5000', averageCost: '6.5000' });
+      expect(await position(p)).toMatchObject({ quantity: '20', averageCost: '6.5000' });
+    });
+
+    it('si el saldo queda en 0, el promedio no cambia', async () => {
+      const p = await newProduct();
+      const only = await buy(p, '10', '5');
+      await cancel(only);
+      expect(await position(p)).toMatchObject({ quantity: '0', averageCost: '5.0000' });
+    });
+
+    it('si el promedio daría negativo, la anulación se rechaza y no queda nada escrito', async () => {
+      // 10 a 12 y 10 a 2 → 20 a 7; salen 10 → 10 a 7 (70). Anular los 10 a 12: (70 − 120) / 0 → saldo 0,
+      // así que se usa un saldo de 11: se compra 1 a 7 antes.
+      const p = await newProduct();
+      const expensive = await buy(p, '10', '12');
+      await buy(p, '10', '2');
+      await sell(p, '10');
+      await buy(p, '1', '7');
+      // Saldo 11 a 7 (77). Retirar 10 a 12 (120) daría (77 − 120) / 1 = −43.
+      await expect(cancel(expensive)).rejects.toMatchObject({ code: 'COST_REVERSAL_IMPOSSIBLE' });
+      expect(await position(p)).toMatchObject({ quantity: '11', averageCost: '7.0000' });
+      const [count] = await f.q<{ n: string }>(
+        "select count(*)::text as n from stock_movement where product_id = $1 and type = 'CANCELLATION'",
+        [p],
+      );
+      expect(count!.n).toBe('0');
+    });
+
+    it('una anulación no se repite, no se anula y no deja el saldo negativo', async () => {
+      const p = await newProduct();
+      const entry = await buy(p, '10', '5');
+      await sell(p, '8');
+      // Quedan 2: anular la entrada de 10 dejaría −8.
+      await expect(cancel(entry)).rejects.toMatchObject({ code: 'INSUFFICIENT_STOCK' });
+      const sale = (
+        await f.q<{ id: string }>(
+          "select id from stock_movement where product_id = $1 and type = 'SALE_EXIT'",
+          [p],
+        )
+      )[0]!.id;
+      const reversal = await cancel(sale);
+      await expect(cancel(sale)).rejects.toMatchObject({ code: 'ALREADY_CANCELLED' });
+      await expect(cancel(reversal.movementId)).rejects.toMatchObject({
+        code: 'CANNOT_CANCEL_CANCELLATION',
+      });
+      // Un movimiento de otra organización no existe para esta.
+      await expect(cancel(sale, f.otherOrgId)).rejects.toMatchObject({ status: 404 });
+    });
+  });
+
   it('una compra con un producto en otra ubicación se rechaza entera (LOCATION_MISMATCH)', async () => {
     const [p, q] = [await newProduct(), await newProduct()];
     await purchase(admin, {

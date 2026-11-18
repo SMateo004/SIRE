@@ -1,4 +1,9 @@
-import { allocateExtraCosts, realUnitCosts, weightedAverageCost } from '@sisrep/shared';
+import {
+  allocateExtraCosts,
+  averageAfterReversal,
+  realUnitCosts,
+  weightedAverageCost,
+} from '@sisrep/shared';
 import { describe, expect, it } from 'vitest';
 
 // Casos calculados a mano (docs/informes/inventario-compras.md, "Casos numéricos"). Reglas de
@@ -168,5 +173,32 @@ describe('costo promedio ponderado', () => {
     // (1 × 1,0000 + 1 × 4,0013) / 2 = 2,50065 exacto → 2,5007. Con `number`, 2,50065 × 10.000 da
     // 25006,4999… y Math.round deja 2,5006.
     expect(weightedAverageCost({ stock: '1', average: '1.0000' }, '1', '4.0013')).toBe('2.5007');
+  });
+});
+
+describe('promedio al anular una entrada [SUPUESTO IC-11]', () => {
+  // Regla: se retira la cantidad a su costo original, (S × A − q × c) / (S − q), con 4 decimales
+  // mitad al par. Con saldo restante 0 el promedio no cambia; si daría negativo, no hay regla
+  // válida y la anulación se rechaza (null).
+  it('sin movimientos en el medio vuelve exactamente al promedio de antes: 20 a 6,5 − 10 a 8 = 5', () => {
+    // 10 a 5 y 10 a 8 dieron 6,5; anular la segunda: (130 − 80) / 10 = 5.
+    expect(averageAfterReversal({ stock: '20', average: '6.5000' }, '10', '8.0000')).toBe('5.0000');
+  });
+
+  it('con una salida en el medio no vuelve al de antes: 15 a 6,5 − 10 a 8 = 3,5', () => {
+    // Salieron 5 al promedio 6,5: quedan 15 por 97,5. Retirar 10 a 8: (97,5 − 80) / 5 = 3,5.
+    expect(averageAfterReversal({ stock: '15', average: '6.5000' }, '10', '8.0000')).toBe('3.5000');
+  });
+
+  it('mitad al par: (3 × 1,0003 − 1 × 1) / 2 = 1,00045 → 1,0004', () => {
+    expect(averageAfterReversal({ stock: '3', average: '1.0003' }, '1', '1.0000')).toBe('1.0004');
+  });
+
+  it('si el saldo queda en 0, el promedio no cambia', () => {
+    expect(averageAfterReversal({ stock: '10', average: '5.0000' }, '10', '5.0000')).toBe('5.0000');
+  });
+
+  it('si daría negativo, no hay promedio válido: (11 × 7 − 10 × 12) / 1 = −43', () => {
+    expect(averageAfterReversal({ stock: '11', average: '7.0000' }, '10', '12.0000')).toBeNull();
   });
 });
