@@ -1,5 +1,69 @@
 # Informe: módulo de ventas (HITO Venta)
 
+## Estado vigente (2026-11-18, segunda parte): precio aprobado, importador y flujo completo
+
+Prevalece sobre todo lo que sigue. Rama local `feat/inventario-ventas`, sin push, sin fusionar y sin `--no-verify`.
+
+### Qué se hizo
+
+| Pedido | Resultado | Commits |
+|---|---|---|
+| F13: precio aprobado con permiso, historial y auditoría | `price_history` (migración **0016**) de solo inserción: el precio vigente es la última fila. `POST /productos/:id/precio` exige `precio.editar`, toma un cerrojo del producto, lo pasa a `SELLABLE` y deja `price.changed` en la auditoría. `GET /productos/:id/precios` muestra el vigente y el historial, con `producto.ver` | `f2366f3` |
+| Conectar el catálogo de ventas | El catálogo pide el precio vigente a `PricingService` (no lee la tabla de otro módulo). **La venta ya no responde 409** cuando el producto tiene precio aprobado; sin precio, sigue en 409, que es la regla de F13 | `f2366f3` |
+| C-6: importador a mitad hacia arriba | `roundDecimalHalfUp` reemplaza a `roundDecimalHalfEven`. Casos: 1,23445 → 1,2345; 1,23465 → 1,2347; 0,00005 → 0,0001. Los tres tests **se vieron fallar** antes del cambio. C-6 cerrada | `bd419b3` |
+| Flujo completo por la API real | Sin reemplazar ningún proveedor: compra 10 a 40 con flete 2,00 (costo real 40,2000) → stock 10 → sin precio, 409 → precio 100 → venta de 3 (stock 7) → anulación (stock 10 de nuevo con `CANCELLATION`) → devolución parcial en F-01 al costo congelado → cotización impresa en BOB y convertida → **el saldo final es la suma de los movimientos** | `13ecece` |
+
+Todo el sistema redondea ahora mitad hacia arriba, ADR-004: costeo, inventario, ventas y también el importador.
+
+### Pruebas y regresión completa
+
+- **Unitarios:** API 348 y web 211, con formato, lint, tipos, build y `drizzle-kit check` limpios.
+- **Integración contra PostgreSQL, en una corrida final limpia:**
+  - Base: 75 de 75, en 7 archivos.
+  - API: **213 de 213**, en 21 archivos, incluidos F13 (6), el flujo completo (8) y el barrido de campos sensibles con la ruta nueva.
+- **Mutaciones nuevas, todas muertas:**
+  - **I-M01:** el importador vuelve a mitad al par.
+  - **F-M1:** fijar el precio no vuelve vendible al producto.
+  - **F-M2:** ventas ignora el precio.
+  - **F-M3:** fijar el precio con `producto.ver`.
+  - **F-M4:** el vigente pasa a ser el primero del historial.
+
+  F-M3 **sobrevivía** en la primera corrida; agregué un usuario con `producto.ver` y sin `precio.editar`. Las 43 mutaciones anteriores de inventario y ventas no se repitieron en esta ronda.
+- **La regresión completa encontró dos olvidos míos**, ya corregidos: `schema.int` no listaba `price_history`, y el barrido dinámico no tenía datos para `GET productos/:id/precios`.
+
+### Hallazgo que necesita decisión
+
+El rol **Vendedor** del seed es de sucursal e incluye `producto.ver`, que es un permiso de **organización**. Un rol de sucursal no otorga permisos de organización, así que el vendedor **no puede** usar `producto.ver`: recibe 403 al ver el historial de precios. No cambié el modelo de permisos. Las salidas son dos: que `producto.ver` pase a ser de sucursal, o que el vendedor reciba también un rol de organización.
+
+### Supuestos nuevos (V-19 en `docs/decisiones-piloto.md`)
+
+- **Precio uno por uno:** el lote de aprobación con precios sugeridos (`price_batch`, ADR-017 §3) queda para después.
+- **Historial sin margen:** el costo es por sucursal y el precio es de la organización.
+- **Lectura del historial:** con `producto.ver`.
+
+### Lo que no se pudo verificar
+
+- **Dos cambios de precio simultáneos:** el cerrojo existe, pero ningún test lo prueba.
+- **Alta de productos y margen mínimo:** no tienen API todavía; en los tests entran por SQL.
+- **Aviso de margen tras una reimportación** (F13, paso 5) y **precio sugerido:** no se construyeron.
+
+### Guía de lectura, de mayor a menor riesgo
+
+| # | Qué leer | Por qué | Tiempo |
+|---|---|---|---|
+| 1 | `packages/db/migrations/0016_pricing.sql` | Migración nueva: tabla, CHECK y el trigger de solo inserción escrito a mano | 10 min |
+| 2 | `apps/api/src/modules/pricing/internal/pricing.service.ts` | Fija el precio que cobra cada venta: cerrojo, `SELLABLE`, auditoría y la consulta del precio vigente (`DISTINCT ON`) | 15 min |
+| 3 | `apps/api/src/modules/sales/internal/postgres/inventory-catalog.ts` (`pricedCatalog`) y `sales.module.ts` | Por aquí entra el precio a la venta | 10 min |
+| 4 | `apps/api/src/modules/pricing/internal/pricing.controller.ts` | Permisos de las dos rutas y validación del precio; junto con el hallazgo de permisos | 10 min |
+| 5 | `packages/shared/src/money.ts` y `catalog-import/internal/normalize-row.ts` | Cambio de redondeo del importador (C-6) | 5 min |
+| 6 | `apps/api/src/modules/sales/full-flow.int.test.ts` | El recorrido completo; sirve para ver cómo encajan los módulos | 15 min |
+| 7 | `apps/api/scripts/mutations.mjs` (I-M01, F-M1 a F-M4) | Qué protege cada test nuevo | 5 min |
+| 8 | `docs/decisiones-piloto.md` (V-19 y C-6) | Decisiones que el dueño puede revertir | 5 min |
+
+**Total estimado:** unos 75 minutos.
+
+---
+
 ## 0. Estado vigente (2026-11-18): ventas integrada con inventario y compras
 
 Esta sección prevalece sobre las siguientes, que describen la entrega del 2026-11-17 sin Docker ni inventario. Rama **`feat/inventario-ventas`**: sale de `feat/inventario-compras` (A) y trae `feat/ventas` (B) con un merge. Commits locales, sin push, sin fusionar en `main`, sin `--no-verify`.
