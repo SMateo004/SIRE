@@ -3,6 +3,7 @@ import { Controller, Get, Module, Param, Req } from '@nestjs/common';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Test, type TestingModuleBuilder } from '@nestjs/testing';
 import { createDatabase, type DatabaseConnection } from '@sisrep/db';
+import { PROVISIONAL_COMPANION_ROLES } from '@sisrep/shared';
 import { startTestDatabase, type TestDatabase } from '@sisrep/db/testing';
 import type { FastifyRequest } from 'fastify';
 import { randomBytes } from 'node:crypto';
@@ -26,6 +27,10 @@ const orgId = DEV_SEED.organization.id;
 const [adminRole, sellerRole] = DEV_SEED.roles;
 export const [, SC1, SC2] = DEV_SEED.branches;
 export const SELLER_ROLE_ID = sellerRole.id;
+const ORG_ID = DEV_SEED.organization.id;
+const SELLER_COMPANIONS = (PROVISIONAL_COMPANION_ROLES[sellerRole.name] ?? []).map((name) =>
+  name.toLowerCase(),
+);
 
 @Controller('solo-test-stock')
 class StockProbeController {
@@ -81,7 +86,7 @@ export function useIdorFixture(
     q: async <T = Record<string, unknown>>(text: string, values: unknown[] = []) =>
       (await conn.pool.query(text, values)).rows as T[],
     request: (
-      method: 'GET' | 'POST',
+      method: 'GET' | 'POST' | 'PATCH' | 'PUT',
       url: string,
       token: string,
       payload?: Record<string, unknown>,
@@ -129,7 +134,18 @@ export function useIdorFixture(
       );
       return { id: user!.id, username };
     },
-    createSeller: () => f.createUser(sellerRole.id, SC1.id),
+    // Como el seed: el Vendedor de SC1 más sus roles de organización (Consulta de catálogo, Clientes).
+    createSeller: async () => {
+      const user = await f.createUser(sellerRole.id, SC1.id);
+      await f.q(
+        `insert into user_role_assignment (user_id, role_id, branch_id)
+         select $1, r.id, null from role r
+         where r.organization_id = $2 and r.provisional and r.scope = 'ORGANIZATION'
+           and lower(r.name) = any($3::text[])`,
+        [user.id, ORG_ID, SELLER_COMPANIONS],
+      );
+      return user;
+    },
     enroll: async (token: string) => enrollMfa(f.app, token, nextIp()),
     // Por el camino real (ADR-031): enrola desde la sesión en que cambió la temporal, y un ADMIN
     // recién enrolado tiene además el paso reciente. Su contraseña final es la de la fixture.

@@ -49,6 +49,22 @@ export const AUDIT_ALLOWLISTS = defineAuditAllowlists({
   sale_return: ['saleId', 'refundTotal'],
   quote: ['number', 'total', 'saleId', 'saleNumber'],
   product_price: ['productId', 'price', 'priceStatus'],
+  // Catálogo (2026-11-19). Los códigos van como "TIPO:valor" en una lista: "code" a secas es un
+  // nombre prohibido de la lista de secretos, y un código de repuesto no es un secreto.
+  product: [
+    'sku',
+    'name',
+    'categoryId',
+    'brandId',
+    'unitId',
+    'status',
+    'attributes',
+    'codes',
+    'locations',
+  ],
+  category: ['name', 'parentId'],
+  brand: ['name'],
+  margin_policy: ['level', 'productId', 'categoryId', 'minMargin'],
 });
 
 export type AuditEntityType = keyof typeof AUDIT_ALLOWLISTS;

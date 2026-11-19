@@ -45,6 +45,11 @@ export const AUDIT_ACTIONS = {
   'quote.created': 'domain',
   'quote.converted': 'domain',
   'price.changed': 'domain',
+  'product.created': 'domain',
+  'product.updated': 'domain',
+  'category.created': 'domain',
+  'brand.created': 'domain',
+  'margin_policy.changed': 'domain',
 } as const satisfies Record<string, AuditCategory>;
 
 export type AuditAction = keyof typeof AUDIT_ACTIONS;

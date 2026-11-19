@@ -3,12 +3,13 @@ import {
   branch,
   type Database,
   role,
+  rolePermission,
   type Transaction,
   userMfa,
   userRoleAssignment,
 } from '@sisrep/db';
-import { ADMIN_ROLE_KEY, type TokenScope } from '@sisrep/shared';
-import { and, eq, sql } from 'drizzle-orm';
+import { ADMIN_ROLE_KEY, PERMISSIONS, type TokenScope } from '@sisrep/shared';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 
 type Executor = Database | Transaction;
 
@@ -52,18 +53,26 @@ export function scopeFor(account: AccountState, sessionMfaVerified = false): Tok
   return 'full';
 }
 
-// Sucursales activas en las que el usuario tiene algún rol: todas si tiene un rol de organización.
+const BRANCH_SCOPED_KEYS = PERMISSIONS.filter((p) => p.scope === 'BRANCH').map((p) => p.key);
+
+// Una asignación abre una sucursal si es de esa sucursal, o si es de organización y el rol trae algún
+// permiso de sucursal (ADMIN). Un rol de organización solo con permisos de organización (Consulta de
+// catálogo, Clientes) no abre sucursales: si no, el Vendedor perdería su sucursal activa al iniciar
+// sesión (2026-11-19).
+const opensBranch = sql`(${userRoleAssignment.branchId} = ${branch.id} or (
+  ${userRoleAssignment.branchId} is null and exists (
+    select 1 from ${rolePermission}
+    where ${rolePermission.roleId} = ${userRoleAssignment.roleId}
+      and ${inArray(rolePermission.permissionKey, BRANCH_SCOPED_KEYS)}
+  )
+))`;
+
+// Sucursales activas en las que el usuario tiene algún rol que las abre (ver opensBranch).
 export async function accessibleBranchIds(db: Executor, account: AccountState): Promise<string[]> {
   const rows = await db
     .selectDistinct({ id: branch.id })
     .from(branch)
-    .innerJoin(
-      userRoleAssignment,
-      and(
-        eq(userRoleAssignment.userId, account.id),
-        sql`(${userRoleAssignment.branchId} is null or ${userRoleAssignment.branchId} = ${branch.id})`,
-      ),
-    )
+    .innerJoin(userRoleAssignment, and(eq(userRoleAssignment.userId, account.id), opensBranch))
     .where(and(eq(branch.organizationId, account.organizationId), eq(branch.active, true)));
   return rows.map((r) => r.id).sort();
 }
@@ -77,13 +86,7 @@ export async function accessibleBranchIdByCode(
   const [row] = await db
     .select({ id: branch.id })
     .from(branch)
-    .innerJoin(
-      userRoleAssignment,
-      and(
-        eq(userRoleAssignment.userId, account.id),
-        sql`(${userRoleAssignment.branchId} is null or ${userRoleAssignment.branchId} = ${branch.id})`,
-      ),
-    )
+    .innerJoin(userRoleAssignment, and(eq(userRoleAssignment.userId, account.id), opensBranch))
     .where(
       and(
         eq(branch.organizationId, account.organizationId),

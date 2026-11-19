@@ -14,9 +14,10 @@ import {
   DEFAULT_LOCALE,
   DEFAULT_TIME_ZONE,
   PERMISSION_KEYS,
+  PROVISIONAL_COMPANION_ROLES,
   PROVISIONAL_ROLES,
 } from '@sisrep/shared';
-import { inArray, ne } from 'drizzle-orm';
+import { eq, inArray, ne } from 'drizzle-orm';
 import { generateTemporaryPassword, PasswordHasher } from '../infra/crypto/index.js';
 
 // SEED-01: datos base para desarrollo. Nunca en producción: crea usuarios con una contraseña
@@ -76,6 +77,19 @@ export const DEV_SEED = {
     {
       id: '019a2b00-0000-7000-8000-000000000203',
       ...PROVISIONAL_ROLES[1],
+      systemKey: null,
+      provisional: true,
+    },
+    // Roles de organización que acompañan a Vendedor y Almacenista (2026-11-19).
+    {
+      id: '019a2b00-0000-7000-8000-000000000204',
+      ...PROVISIONAL_ROLES[2],
+      systemKey: null,
+      provisional: true,
+    },
+    {
+      id: '019a2b00-0000-7000-8000-000000000205',
+      ...PROVISIONAL_ROLES[3],
       systemKey: null,
       provisional: true,
     },
@@ -186,12 +200,21 @@ export async function seedDev(
         })),
       )
       .onConflictDoNothing();
+    // Por nombre: una base que ya corrió la migración 0017 tiene los roles de organización
+    // provisionales con otro id, y el insert de arriba no los pisa.
+    const savedRoles = await tx
+      .select({ id: role.id, name: role.name })
+      .from(role)
+      .where(eq(role.organizationId, orgId));
+    const idByName = new Map(savedRoles.map((r) => [r.name.toLowerCase(), r.id] as const));
+    const roleIdOf = (r: { id: string; name: string }) =>
+      idByName.get(r.name.toLowerCase()) ?? r.id;
     // Solo agrega: un permiso que el admin quitó a mano en desarrollo vuelve en la siguiente corrida.
     await tx
       .insert(rolePermission)
       .values(
         DEV_SEED.roles.flatMap((r) =>
-          r.permissions.map((permissionKey) => ({ roleId: r.id, permissionKey })),
+          r.permissions.map((permissionKey) => ({ roleId: roleIdOf(r), permissionKey })),
         ),
       )
       .onConflictDoNothing();
@@ -232,19 +255,35 @@ export async function seedDev(
     }
 
     // Rol ORGANIZATION → una asignación sin sucursal; rol BRANCH → una por sucursal (ADR-006 §1).
+    // Vendedor y Almacenista llevan además sus roles de organización (PROVISIONAL_COMPANION_ROLES).
     const branchIdByCode = new Map(DEV_SEED.branches.map((b) => [b.code, b.id] as const));
+    const roleById = new Map<string, (typeof DEV_SEED.roles)[number]>(
+      DEV_SEED.roles.map((r) => [r.id, r] as const),
+    );
+    const companions = (roleId: string) =>
+      (PROVISIONAL_COMPANION_ROLES[roleById.get(roleId)?.name ?? ''] ?? []).map((name) => {
+        const companion = DEV_SEED.roles.find((r) => r.name === name)!;
+        return roleIdOf(companion);
+      });
     await tx
       .insert(userRoleAssignment)
       .values(
         DEV_SEED.users.flatMap(
           (u): { userId: string; roleId: string; branchId: string | null }[] =>
             u.branches.length === 0
-              ? [{ userId: u.id, roleId: u.roleId, branchId: null }]
-              : u.branches.map((code) => ({
-                  userId: u.id,
-                  roleId: u.roleId,
-                  branchId: branchIdByCode.get(code)!,
-                })),
+              ? [{ userId: u.id, roleId: roleIdOf(roleById.get(u.roleId)!), branchId: null }]
+              : [
+                  ...u.branches.map((code) => ({
+                    userId: u.id,
+                    roleId: roleIdOf(roleById.get(u.roleId)!),
+                    branchId: branchIdByCode.get(code)!,
+                  })),
+                  ...companions(u.roleId).map((roleId) => ({
+                    userId: u.id,
+                    roleId,
+                    branchId: null,
+                  })),
+                ],
         ),
       )
       .onConflictDoNothing();

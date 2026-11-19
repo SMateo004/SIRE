@@ -45,6 +45,10 @@ const EXPECTED = {
   // Precio aprobado (F13).
   'POST productos/:id/precio': 'permission:precio.editar',
   'GET productos/:id/precios': 'permission:producto.ver',
+  // Catálogo: alta y edición de productos (ADR-027 §7).
+  'POST productos': 'permission:producto.crear',
+  'PATCH productos/:id': 'permission:producto.editar',
+  'GET productos/:id': 'permission:producto.ver',
 };
 
 describe('declaración de las rutas de la API', () => {

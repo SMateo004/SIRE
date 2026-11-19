@@ -62,6 +62,26 @@ const SUITES = {
     args: ['vitest', 'run', '--config', 'vitest.int.config.ts', 'src/modules/pricing'],
     integration: true,
   },
+  'int-roles': {
+    cwd: API,
+    args: [
+      'vitest',
+      'run',
+      '--config',
+      'vitest.int.config.ts',
+      '--no-file-parallelism',
+      'src/modules/access/companion-roles.int.test.ts',
+      'src/cli/cli.int.test.ts',
+      'src/cli/create-user.int.test.ts',
+    ],
+    integration: true,
+    rebuildShared: true,
+  },
+  'int-db-roles': {
+    cwd: resolve(ROOT, 'packages/db'),
+    args: ['vitest', 'run', 'src/companion-roles-upgrade.int.test.ts'],
+    integration: true,
+  },
 };
 
 // Las tres barreras de una salida en el kardex (cerrojo, comprobación previa y CHECK traducido).
@@ -297,6 +317,55 @@ const MUTATIONS = [
     '.orderBy(priceHistory.productId, desc(priceHistory.createdAt), desc(priceHistory.id));',
     '.orderBy(priceHistory.productId, priceHistory.createdAt, priceHistory.id);',
     ['int-pricing'],
+  ),
+  M(
+    'P-M1',
+    'Fijar el precio sin cerrojo del producto',
+    'apps/api/src/modules/pricing/internal/pricing.service.ts',
+    "          and(eq(product.id, input.productId), eq(product.organizationId, input.organizationId)),\n        )\n        .for('update');",
+    "          and(eq(product.id, input.productId), eq(product.organizationId, input.organizationId)),\n        );",
+    ['int-pricing'],
+  ),
+  // --- R: producto.ver del Vendedor por roles de organización (2026-11-19) ---
+  M(
+    'R-M1',
+    'Un rol de organización sin permisos de sucursal abre todas las sucursales',
+    'apps/api/src/modules/auth/internal/account-state.ts',
+    '  ${userRoleAssignment.branchId} is null and exists (',
+    '  ${userRoleAssignment.branchId} is null and true or exists (',
+    ['int-roles'],
+  ),
+  M(
+    'R-M2',
+    'El seed no asigna los roles de organización',
+    'apps/api/src/cli/seed-dev.ts',
+    "(PROVISIONAL_COMPANION_ROLES[roleById.get(roleId)?.name ?? ''] ?? []).map((name) => {",
+    '([] as string[]).map((name) => {',
+    ['int-roles'],
+  ),
+  M(
+    'R-M3',
+    'producto.ver vuelve al rol de sucursal del Vendedor',
+    'packages/shared/src/permissions.ts',
+    "  seller: ['stock.ver', 'stock.ver_otras_sucursales', 'venta.crear'],",
+    "  seller: ['producto.ver', 'stock.ver', 'stock.ver_otras_sucursales', 'venta.crear'],",
+    ['int-roles'],
+  ),
+  M(
+    'R-M4',
+    'create-user no asigna los roles de organización',
+    'apps/api/src/cli/create-user-core.ts',
+    '    const companionNames = target.provisional\n      ? (PROVISIONAL_COMPANION_ROLES[target.name] ?? [])\n      : [];',
+    '    const companionNames: readonly string[] = [];',
+    ['int-roles'],
+  ),
+  M(
+    'R-M5',
+    '0017 deja los permisos de organización en los roles de sucursal',
+    'packages/db/migrations/0017_provisional_companion_roles.sql',
+    "  AND p.\"permission_key\" IN ('producto.ver', 'cliente.gestionar');",
+    '  AND p."permission_key" IN (\'ninguno\');',
+    ['int-db-roles'],
   ),
   // --- B: ventas ---
   M(

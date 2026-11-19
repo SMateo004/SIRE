@@ -70,9 +70,9 @@ describe('auditoría', () => {
   });
 
   describe('catálogo de acciones', () => {
-    it('tiene las 28 acciones de ADR-021, las 2 del 2FA de R-04, user.admin_created, las 2 de inventario y compras, las 6 de ventas y la de precios', () => {
+    it('tiene las 28 acciones de ADR-021, las 2 del 2FA de R-04, user.admin_created, las 2 de inventario y compras, las 6 de ventas, la de precios y las 5 del catálogo', () => {
       const categories = Object.values(AUDIT_ACTIONS);
-      expect(categories).toHaveLength(40);
+      expect(categories).toHaveLength(45);
       expect(categories.filter((c) => c === 'security')).toHaveLength(21);
     });
 
@@ -81,7 +81,7 @@ describe('auditoría', () => {
       // @ts-expect-error acción fuera del catálogo
       event({ action: 'user.hacked', entityType: 'app_user', entityId: '1' });
       // @ts-expect-error entidad sin lista permitida
-      event({ action: 'user.created', entityType: 'product', entityId: '1' });
+      event({ action: 'user.created', entityType: 'vehicle', entityId: '1' });
       expect(true).toBe(true);
     });
   });

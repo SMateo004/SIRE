@@ -7,6 +7,7 @@ import { LoggingModule } from './infra/logging/index.js';
 import { OpenApiModule } from './infra/openapi/index.js';
 import { AccessModule } from './modules/access/index.js';
 import { AuthModule } from './modules/auth/index.js';
+import { CatalogModule } from './modules/catalog/index.js';
 import { HealthModule } from './modules/health/index.js';
 import { InventoryModule } from './modules/inventory/index.js';
 import { PurchasesModule } from './modules/purchases/index.js';
@@ -26,6 +27,7 @@ export class AppModule {
         OpenApiModule.forRoot({ expose: !config.isProduction }),
         AccessModule,
         AuthModule,
+        CatalogModule,
         HealthModule,
         InventoryModule,
         PurchasesModule,

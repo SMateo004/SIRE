@@ -30,6 +30,7 @@ export async function startTestDatabase(): Promise<TestDatabase> {
     .withCopyFilesToContainer([
       { source: initScript, target: '/docker-entrypoint-initdb.d/10-roles.sh', mode: 0o755 },
     ])
+    .withStartupTimeout(540_000)
     .start();
 
   const url = (role: TestRole) =>
