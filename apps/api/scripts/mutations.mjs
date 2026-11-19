@@ -1,4 +1,4 @@
-// Mutaciones por regla de inventario y compras (A) y de ventas (B). Cada mutación cambia una regla,
+// Mutaciones por regla de inventario y compras (A), de ventas (B), de catálogo (C) y de roles (R). Cada mutación cambia una regla,
 // corre los tests que la juzgan y anota cuáles fallan. El archivo se restaura siempre, también si el
 // proceso se corta con un error. Una mutación de costeo recompila packages/shared antes y después.
 //
@@ -17,6 +17,7 @@ const API = resolve('.');
 const SALES = 'apps/api/src/modules/sales/internal';
 const STOCK = 'apps/api/src/modules/inventory/internal/stock.service.ts';
 const COSTING = 'packages/shared/src/costing.ts';
+const CATALOG = 'apps/api/src/modules/catalog/internal';
 
 const SUITES = {
   sales: { cwd: API, args: ['vitest', 'run', 'src/modules/sales'] },
@@ -76,6 +77,19 @@ const SUITES = {
     ],
     integration: true,
     rebuildShared: true,
+  },
+  catalog: { cwd: API, args: ['vitest', 'run', 'src/modules/catalog'] },
+  'int-catalog': {
+    cwd: API,
+    args: [
+      'vitest',
+      'run',
+      '--config',
+      'vitest.int.config.ts',
+      '--no-file-parallelism',
+      'src/modules/catalog',
+    ],
+    integration: true,
   },
   'int-db-roles': {
     cwd: resolve(ROOT, 'packages/db'),
@@ -323,7 +337,7 @@ const MUTATIONS = [
     'Fijar el precio sin cerrojo del producto',
     'apps/api/src/modules/pricing/internal/pricing.service.ts',
     "          and(eq(product.id, input.productId), eq(product.organizationId, input.organizationId)),\n        )\n        .for('update');",
-    "          and(eq(product.id, input.productId), eq(product.organizationId, input.organizationId)),\n        );",
+    '          and(eq(product.id, input.productId), eq(product.organizationId, input.organizationId)),\n        );',
     ['int-pricing'],
   ),
   // --- R: producto.ver del Vendedor por roles de organización (2026-11-19) ---
@@ -366,6 +380,170 @@ const MUTATIONS = [
     "  AND p.\"permission_key\" IN ('producto.ver', 'cliente.gestionar');",
     '  AND p."permission_key" IN (\'ninguno\');',
     ['int-db-roles'],
+  ),
+  // --- C: catálogo (2026-11-19) ---
+  M(
+    'C-M01',
+    'Alta con margen mínimo sin precio.editar',
+    `${CATALOG}/products.service.ts`,
+    'if (minMargin !== null && !actor.canEditMargins) throw marginPermissionRequired();',
+    'if (minMargin !== null && false) throw marginPermissionRequired();',
+    ['int-catalog'],
+  ),
+  M(
+    'C-M02',
+    'Edición del margen mínimo sin precio.editar',
+    `${CATALOG}/products.service.ts`,
+    'if (input.minMargin !== undefined && !actor.canEditMargins) throw marginPermissionRequired();',
+    'if (input.minMargin !== undefined && false) throw marginPermissionRequired();',
+    ['int-catalog'],
+  ),
+  M(
+    'C-M03',
+    'Otra ubicación en la misma sucursal se ignora en vez de rechazarse',
+    `${CATALOG}/products.service.ts`,
+    'if (current.code === code) continue;',
+    'continue;',
+    ['int-catalog'],
+  ),
+  M(
+    'C-M04',
+    'La ubicación virtual de tránsito se asigna a un producto',
+    `${CATALOG}/products.service.ts`,
+    "if (place!.kind !== 'ZONE') {",
+    'if (false) {',
+    ['int-catalog'],
+  ),
+  M(
+    'C-M05',
+    'Dos ubicaciones para la misma sucursal pasan la validación',
+    `${CATALOG}/products.service.ts`,
+    'if (branchIds.length !== locations.length) {',
+    'if (false) {',
+    ['int-catalog'],
+  ),
+  M(
+    'C-M06',
+    'Ubicación en una sucursal inactiva',
+    `${CATALOG}/products.service.ts`,
+    '          eq(branch.active, true),\n',
+    '',
+    ['int-catalog'],
+  ),
+  M(
+    'C-M07',
+    'Quitar un código que el producto no tiene no es error',
+    `${CATALOG}/products.service.ts`,
+    'if (removed.length === 0) {',
+    'if (false) {',
+    ['int-catalog'],
+  ),
+  M(
+    'C-M08',
+    'Categoría de tercer nivel',
+    `${CATALOG}/catalog-settings.service.ts`,
+    'if (parent.parentId !== null) {',
+    'if (false) {',
+    ['int-catalog'],
+  ),
+  M(
+    'C-M09',
+    'El interruptor se audita aunque no cambie',
+    `${CATALOG}/catalog-settings.service.ts`,
+    'if (current?.value === enabled) return;',
+    '',
+    ['int-catalog'],
+  ),
+  M(
+    'C-M10',
+    'Margen igual escrito distinto cuenta como cambio',
+    `${CATALOG}/margin-policy.ts`,
+    'sameRate(previous, minMargin)',
+    'previous === minMargin',
+    ['int-catalog'],
+  ),
+  M(
+    'C-M11',
+    'La auditoría de la edición lleva todos los campos, también los que no cambiaron',
+    `${CATALOG}/products.service.ts`,
+    '(key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]),',
+    '() => true,',
+    ['int-catalog'],
+  ),
+  M(
+    'C-M12',
+    'Un atributo en null no se quita',
+    `${CATALOG}/products.service.ts`,
+    'if (value === null) delete merged[key];',
+    'if (false) delete merged[key];',
+    ['int-catalog'],
+  ),
+  M(
+    'C-M13',
+    'El atributo obligatorio de la categoría no se exige',
+    `${CATALOG}/attributes.ts`,
+    'if (rule.required && applies(rule, categoryId) && !(rule.key in attributes)) {',
+    'if (false) {',
+    ['catalog', 'int-catalog'],
+  ),
+  M(
+    'C-M14',
+    'Todo atributo aplica a todas las categorías',
+    `${CATALOG}/attributes.ts`,
+    'rule.categoryIds.length === 0 ||',
+    'true ||',
+    ['catalog'],
+  ),
+  M(
+    'C-M15',
+    'El margen del producto viaja sin margen.ver',
+    `${CATALOG}/products.controller.ts`,
+    "  'minMargin',\n  'globalMinMargin',",
+    "  'globalMinMargin',",
+    ['int-catalog'],
+  ),
+  M(
+    'C-M16',
+    'Un producto de otra organización se ve',
+    `${CATALOG}/products.service.ts`,
+    '.where(and(eq(product.id, productId), eq(product.organizationId, organizationId)));',
+    '.where(eq(product.id, productId));',
+    ['int-catalog'],
+  ),
+  M(
+    'C-M17',
+    '0018 sin el índice de marca sin distinguir mayúsculas',
+    'packages/db/migrations/0018_catalog_names_ci.sql',
+    'CREATE UNIQUE INDEX "brand_org_lower_name_uq" ON "brand" USING btree ("organization_id",lower("name"));',
+    'SELECT 1;',
+    ['int-catalog'],
+  ),
+  M(
+    'C-M18',
+    'El interruptor con producto.ver en vez de configuracion.gestionar',
+    `${CATALOG}/catalog-settings.controller.ts`,
+    "@RequirePermission('configuracion.gestionar')",
+    "@RequirePermission('producto.ver')",
+    ['int-catalog'],
+  ),
+  M(
+    'C-M19',
+    'Tasas: los decimales no se completan a 4',
+    `${CATALOG}/rates.ts`,
+    "dec.padEnd(4, '0')",
+    'dec',
+    ['catalog'],
+  ),
+  // Defensa en profundidad: la ruta ya exige precio.editar, así que quitar el chequeo del servicio
+  // no cambia lo que se ve por HTTP.
+  M(
+    'C-M20',
+    'Margen de categoría sin el chequeo de precio.editar del servicio',
+    `${CATALOG}/catalog-settings.service.ts`,
+    '  ): Promise<{ categoryId: string; minMargin: string | null }> {\n    if (!actor.canEditMargins) throw marginPermissionRequired();',
+    '  ): Promise<{ categoryId: string; minMargin: string | null }> {',
+    ['int-catalog'],
+    'SOBREVIVE',
   ),
   // --- B: ventas ---
   M(

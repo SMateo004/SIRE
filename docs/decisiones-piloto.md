@@ -408,6 +408,22 @@ Decisiones de la sesión de implementación del módulo de ventas (rama `feat/ve
 | V-18 | Dependencias | **Actualizada el 2026-11-17:** la venta mueve el kardex real del módulo de inventario (`StockService`: `SALE_EXIT`, `CANCELLATION`, `RETURN`). No quedan respuestas 503. El precio aprobado (F13) todavía no se guarda en ninguna tabla: el catálogo lo devuelve nulo y la venta responde 409 `PRODUCT_NOT_SELLABLE` hasta que exista | El inventario llegó con la rama `feat/inventario-compras`; F13 sigue sin construir |
 | V-19 | Precio aprobado (F13) | **[SUPUESTO del responsable, 2026-11-18]** El precio se fija producto por producto con `precio.editar` (`POST /productos/:id/precio`); el vigente es la última fila de `price_history`, que es de solo inserción. Fijarlo vuelve vendible al producto y deja `price.changed` en la auditoría. El historial (`GET /productos/:id/precios`) se ve con `producto.ver`. El historial **no guarda margen**: el costo es por sucursal y el precio es de la organización. El lote de aprobación con precios sugeridos (`price_batch`, ADR-017 §3) queda para después; se agrega sin cambiar esta tabla | ADR-017 y CLAUDE.md §6 piden el lote y el margen en el historial |
 
+## Supuestos del catálogo: alta y edición (2026-11-19)
+
+Decisiones de la sesión que cerró la API de alta y edición de productos, categorías, marcas, margen mínimo e interruptor (módulo `apps/api/src/modules/catalog`, migración 0018). Cada fila es **[SUPUESTO del responsable, 2026-11-19]** hasta que el dueño o el responsable la confirmen.
+
+| # | Tema | Supuesto | Por qué / con qué choca |
+|---|---|---|---|
+| P-1 | SKU | Se fija al dar de alta (informado o generado `SIS-0000001`) y no se edita | El código INTERNAL lo crea un trigger solo al insertar (0013); editarlo dejaría el buscador desincronizado |
+| P-2 | Códigos en la edición | Se agregan (`addCodes`) y se quitan (`removeCodes`); primero se quitan. Quitar uno que no está es 422 `CODE_NOT_FOUND`; agregar uno que ya tiene, 422 | Pedido explícito del usuario (2026-11-19), en lugar de reemplazar la lista completa |
+| P-3 | Atributos por categoría | Un atributo sin categorías aplica a todos; uno con categorías, solo a esas: un valor de otra categoría se rechaza y un obligatorio de otra no se exige | ADR-027 §6 deja la regla al servicio |
+| P-4 | Límites entre módulos | El catálogo escribe directamente `margin_policy` (ventas), el ajuste del interruptor (configuración) y `location`/`product_branch` (inventario) | CLAUDE.md §5 pide pasar por servicios; ninguno lo expone y esos archivos son de otras sesiones. Moverlo cuando existan |
+| P-5 | Ubicación inicial | Se fija en el alta o en la edición mientras la sucursal no tenga una; la misma no cambia nada; otra es reubicación (409 `LOCATION_MISMATCH`, con `stock.reubicar`, fuera de esta API). Sucursal inactiva o ajena: 422. La ubicación virtual de tránsito no se asigna | D-07 y ADR-016 |
+| P-6 | Margen mínimo del producto | Se fija en el alta o la edición con `precio.editar` además de `producto.crear` o `producto.editar`; deja `margin_policy.changed`, no entra en `product.updated` | CLAUDE.md §4: precios y márgenes son de `precio.editar` |
+| P-7 | Nombres únicos | Marca y categoría (en el mismo nivel y padre) únicas sin distinguir mayúsculas (migración 0018). Categorías de dos niveles (CAT-03) | Si una base ya tiene "Bosch" y "BOSCH", 0018 falla y hay que unificarlas antes |
+| P-8 | Interruptor visible solo con `margen.ver` | `belowMarginRequiresAuthorization` viaja solo con `margen.ver`: quien tiene `configuracion.gestionar` sin `margen.ver` lo cambia pero no ve su valor | El barrido B6-13 trata todo nombre con "margin" como sensible; no se renombra para esquivarlo. Revisar con el dueño |
+| V-20 | Interruptor de la alerta | Lo cambia `configuracion.gestionar`, no `precio.editar` | Es configuración de la organización, no política de precios |
+
 ## Preguntas del importador (Q-1 a Q-8, `docs/plan-importador.md` §2)
 
 **Al 2026-11-15 seguían sin respuesta las 8.** El 2026-11-16 el responsable decidió Q-1, Q-2, Q-4 y Q-7 como supuestos, y dejó Q-3, Q-5, Q-6 y Q-8 como propuestas pendientes. **Ninguna tiene todavía respuesta del dueño.**
