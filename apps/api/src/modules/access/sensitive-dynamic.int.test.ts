@@ -213,6 +213,7 @@ describe('barrido dinámico de cost* y margin* (B6-14)', () => {
       'cotizaciones/:id': `cotizaciones/${quoteId}`,
       'cotizaciones/:id/imprimir': `cotizaciones/${quoteId}/imprimir`,
       'productos/:id/precios': `productos/${productId}/precios`,
+      'productos/:id': `productos/${productId}`,
     };
 
     const token = await login(sellerName);

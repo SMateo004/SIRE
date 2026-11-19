@@ -28,8 +28,6 @@ interface ErrorBody {
   error: { code: string; issues?: { path: string; message: string }[] };
 }
 
-const byType = (a: { type: string }, b: { type: string }) => a.type.localeCompare(b.type);
-
 describe('alta y edición de productos', () => {
   const f = useIdorFixture();
   let admin: string;
@@ -138,13 +136,12 @@ describe('alta y edición de productos', () => {
       minMargin: null,
     });
     expect(body.sku).toMatch(/^SIS-\d{7}$/);
-    expect(body.codes).toEqual(
-      [
-        { type: 'INTERNAL', code: body.sku },
-        { type: 'OEM', code: '0 986-AF 0143' },
-        { type: 'EAN', code: '4047024123456' },
-      ].sort(byType),
-    );
+    // En el orden del tipo (el del enum): interno, OEM, proveedor, EAN, otro.
+    expect(body.codes).toEqual([
+      { type: 'INTERNAL', code: body.sku },
+      { type: 'OEM', code: '0 986-AF 0143' },
+      { type: 'EAN', code: '4047024123456' },
+    ]);
     const audit = await auditOf(body.id, 'product.created');
     expect(audit).toHaveLength(1);
     expect(audit[0]!.after).toMatchObject({ sku: body.sku, name: 'Filtro de aceite' });

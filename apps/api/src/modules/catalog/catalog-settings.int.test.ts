@@ -195,8 +195,9 @@ describe('categorías, marcas y margen mínimo', () => {
     ).toBe(422);
     const on = await f.request('PUT', url, manager, { belowMarginRequiresAuthorization: true });
     expect(on.statusCode).toBe(200);
-    // El gestor no tiene margen.ver: ve el interruptor, no el margen global.
-    expect(on.json<MarginSettings>()).toEqual({ belowMarginRequiresAuthorization: true });
+    // El gestor no tiene margen.ver: lo cambia, pero la respuesta no trae ni el margen global ni el
+    // interruptor ([SUPUESTO P-8]).
+    expect(on.json<MarginSettings>()).toEqual({});
     const [setting] = await f.q<{ value: unknown }>(
       'select value from organization_setting where organization_id = $1 and key = $2',
       [ORG, SWITCH],

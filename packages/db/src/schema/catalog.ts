@@ -65,6 +65,13 @@ export const category = pgTable(
     unique('category_org_parent_name_uq')
       .on(t.organizationId, t.parentId, t.name)
       .nullsNotDistinct(),
+    // Sin distinguir mayúsculas (2026-11-19): "Filtros" y "FILTROS" en el mismo nivel son la misma.
+    uniqueIndex('category_org_root_lower_name_uq')
+      .on(t.organizationId, sql`lower(${t.name})`)
+      .where(sql`${t.parentId} is null`),
+    uniqueIndex('category_org_parent_lower_name_uq')
+      .on(t.organizationId, t.parentId, sql`lower(${t.name})`)
+      .where(sql`${t.parentId} is not null`),
     check('category_not_own_parent_check', sql`${t.parentId} is null or ${t.parentId} <> ${t.id}`),
   ],
 );
@@ -84,6 +91,8 @@ export const brand = pgTable(
   (t) => [
     unique('brand_org_id_uq').on(t.organizationId, t.id),
     uniqueIndex('brand_org_name_uq').on(t.organizationId, t.name),
+    // Sin distinguir mayúsculas (2026-11-19): "Bosch" y "BOSCH" son la misma marca.
+    uniqueIndex('brand_org_lower_name_uq').on(t.organizationId, sql`lower(${t.name})`),
   ],
 );
 

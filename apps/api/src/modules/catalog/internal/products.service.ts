@@ -1,16 +1,19 @@
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import {
   attributeDefinition,
   attributeDefinitionCategory,
+  branch,
   brand,
   category,
   type Database,
+  location,
   product,
+  productBranch,
   productCode,
   type Transaction,
   unit,
 } from '@sisrep/db';
-import { and, asc, eq, ne } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { AuditService } from '../../../infra/audit/index.js';
 import { DATABASE } from '../../../infra/database/index.js';
 import {
@@ -18,18 +21,25 @@ import {
   ValidationError,
   type ValidationIssue,
 } from '../../../infra/http/index.js';
+import { normalizeLocation } from '../../inventory/index.js';
 import {
   type AttributeDefinitionRule,
   type AttributeValue,
   validateAttributes,
 } from './attributes.js';
+import { marginPermissionRequired, productMinMargin, setMarginPolicy } from './margin-policy.js';
 
 // Alta y edición de productos (ADR-027 §1, §2, §6 y §7). El producto nunca se borra: se descontinúa.
 //
 // [SUPUESTO P-1] El SKU se fija al dar de alta (informado o generado `SIS-0000001` por la base) y no
 // se edita: el código INTERNAL que lo hace buscable lo crea un trigger solo al insertar.
-// [SUPUESTO P-2] En la edición, `codes` reemplaza la lista completa de códigos no internos (OEM,
-// proveedor, EAN, otro); si no viene, los códigos quedan como estaban.
+// [SUPUESTO P-2] En la edición, los códigos no internos se agregan (addCodes) y se quitan
+// (removeCodes); primero se quitan. Quitar uno que el producto no tiene es un error, no un no-op.
+// [SUPUESTO P-5] La ubicación inicial por sucursal (D-07) se fija al dar de alta o al editar,
+// mientras la sucursal no tenga una: la misma no cambia nada y otra es una reubicación
+// (stock.reubicar), que no se hace aquí.
+// [SUPUESTO P-6] El margen mínimo del producto se fija en el alta o la edición, pero pide además
+// precio.editar (CLAUDE.md §4) y deja su propio evento margin_policy.changed.
 
 export type EditableCodeType = 'OEM' | 'SUPPLIER' | 'EAN' | 'OTHER';
 export type ProductStatus = 'ACTIVE' | 'DISCONTINUED';
@@ -39,8 +49,18 @@ export interface ProductCodeInput {
   code: string;
 }
 
-export interface CreateProductInput {
+export interface LocationInput {
+  branchId: string;
+  location: string;
+}
+
+export interface Actor {
   organizationId: string;
+  /** precio.editar: el margen mínimo es parte de la política de precios. */
+  canEditMargins: boolean;
+}
+
+export interface CreateProductInput {
   sku?: string | undefined;
   name: string;
   brandId?: string | null | undefined;
@@ -48,19 +68,23 @@ export interface CreateProductInput {
   unitId?: string | null | undefined;
   codes?: readonly ProductCodeInput[] | undefined;
   attributes?: Readonly<Record<string, unknown>> | undefined;
+  locations?: readonly LocationInput[] | undefined;
+  minMargin?: string | null | undefined;
 }
 
 export interface UpdateProductInput {
-  organizationId: string;
-  productId: string;
   name?: string | undefined;
   brandId?: string | null | undefined;
   categoryId?: string | null | undefined;
   unitId?: string | null | undefined;
   status?: ProductStatus | undefined;
-  codes?: readonly ProductCodeInput[] | undefined;
+  addCodes?: readonly ProductCodeInput[] | undefined;
+  removeCodes?: readonly ProductCodeInput[] | undefined;
   /** Se combina con los actuales: un valor null quita el atributo. */
   attributes?: Readonly<Record<string, unknown>> | undefined;
+  locations?: readonly LocationInput[] | undefined;
+  /** null quita el margen propio del producto. */
+  minMargin?: string | null | undefined;
   reason?: string | undefined;
 }
 
@@ -75,18 +99,16 @@ export interface ProductRecord {
   priceStatus: 'PRICE_PENDING' | 'SELLABLE';
   attributes: Record<string, AttributeValue>;
   codes: { type: 'INTERNAL' | EditableCodeType; code: string }[];
+  locations: { branchId: string; location: string }[];
+  minMargin: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
 
 type Executor = Database | Transaction;
 
-const codeTaken = () =>
-  new PublicHttpError(
-    409,
-    'PRODUCT_CODE_TAKEN',
-    'Ese SKU o código EAN ya pertenece a otro producto de la organización.',
-  );
+const fail = (status: number, code: string, message: string) =>
+  new PublicHttpError(status, code, message);
 
 /** Unicidad violada: SKU repetido, INTERNAL o EAN de otro producto, o el mismo código dos veces. */
 function uniqueViolation(error: unknown): string | null {
@@ -102,21 +124,24 @@ export class ProductsService {
     private readonly audit: AuditService,
   ) {}
 
-  async create(input: CreateProductInput): Promise<ProductRecord> {
+  async create(actor: Actor, input: CreateProductInput): Promise<ProductRecord> {
+    const minMargin = input.minMargin ?? null;
+    if (minMargin !== null && !actor.canEditMargins) throw marginPermissionRequired();
+    const organizationId = actor.organizationId;
     try {
       return await this.db.transaction(async (tx) => {
         const categoryId = input.categoryId ?? null;
-        await this.checkReferences(tx, input.organizationId, input);
+        await this.checkReferences(tx, organizationId, input);
         const attributes = await this.checkAttributes(
           tx,
-          input.organizationId,
+          organizationId,
           input.attributes ?? {},
           categoryId,
         );
         const [row] = await tx
           .insert(product)
           .values({
-            organizationId: input.organizationId,
+            organizationId,
             sku: input.sku?.trim() ?? '',
             name: input.name.trim(),
             brandId: input.brandId ?? null,
@@ -125,22 +150,35 @@ export class ProductsService {
             attributes,
           })
           .returning({ id: product.id });
-        await this.insertCodes(tx, input.organizationId, row!.id, input.codes ?? []);
-        const created = await this.load(tx, input.organizationId, row!.id);
+        const productId = row!.id;
+        await this.insertCodes(tx, organizationId, productId, input.codes ?? []);
+        await this.assignLocations(tx, organizationId, productId, input.locations ?? []);
+        const created = await this.load(tx, organizationId, productId);
         await this.audit.record(tx, {
           action: 'product.created',
           entityType: 'product',
-          entityId: created.id,
+          entityId: productId,
           after: snapshot(created),
         });
-        return created;
+        if (minMargin !== null) {
+          await setMarginPolicy(
+            tx,
+            this.audit,
+            organizationId,
+            { level: 'PRODUCT', productId },
+            minMargin,
+          );
+        }
+        return { ...created, minMargin: await productMinMargin(tx, organizationId, productId) };
       });
     } catch (error) {
       throw translate(error);
     }
   }
 
-  async update(input: UpdateProductInput): Promise<ProductRecord> {
+  async update(actor: Actor, productId: string, input: UpdateProductInput): Promise<ProductRecord> {
+    if (input.minMargin !== undefined && !actor.canEditMargins) throw marginPermissionRequired();
+    const organizationId = actor.organizationId;
     try {
       return await this.db.transaction(async (tx) => {
         // Cerrojo del producto: dos ediciones a la vez quedan una después de la otra y el "antes" de
@@ -148,14 +186,12 @@ export class ProductsService {
         const [locked] = await tx
           .select({ id: product.id })
           .from(product)
-          .where(
-            and(eq(product.id, input.productId), eq(product.organizationId, input.organizationId)),
-          )
+          .where(and(eq(product.id, productId), eq(product.organizationId, organizationId)))
           .for('update');
         if (!locked) throw new NotFoundException();
-        const before = await this.load(tx, input.organizationId, input.productId);
+        const before = await this.load(tx, organizationId, productId);
 
-        await this.checkReferences(tx, input.organizationId, input);
+        await this.checkReferences(tx, organizationId, input);
         const categoryId = input.categoryId === undefined ? before.categoryId : input.categoryId;
         const merged: Record<string, unknown> = { ...before.attributes };
         for (const [key, value] of Object.entries(input.attributes ?? {})) {
@@ -164,7 +200,7 @@ export class ProductsService {
         }
         // Se valida el conjunto final: un cambio de categoría puede volver obligatorio un atributo
         // o dejar fuera uno que ya estaba.
-        const attributes = await this.checkAttributes(tx, input.organizationId, merged, categoryId);
+        const attributes = await this.checkAttributes(tx, organizationId, merged, categoryId);
 
         await tx
           .update(product)
@@ -176,44 +212,48 @@ export class ProductsService {
             ...(input.status === undefined ? {} : { status: input.status }),
             attributes,
           })
-          .where(eq(product.id, input.productId));
-        if (input.codes !== undefined) {
-          await tx
-            .delete(productCode)
-            .where(
-              and(
-                eq(productCode.organizationId, input.organizationId),
-                eq(productCode.productId, input.productId),
-                ne(productCode.type, 'INTERNAL'),
-              ),
-            );
-          await this.insertCodes(tx, input.organizationId, input.productId, input.codes);
-        }
+          .where(eq(product.id, productId));
+        await this.removeCodes(tx, organizationId, productId, input.removeCodes ?? []);
+        await this.insertCodes(tx, organizationId, productId, input.addCodes ?? []);
+        await this.assignLocations(tx, organizationId, productId, input.locations ?? []);
 
-        const after = await this.load(tx, input.organizationId, input.productId);
+        const after = await this.load(tx, organizationId, productId);
         const changed = diff(snapshot(before), snapshot(after));
         if (changed) {
           const reason = input.reason?.trim() ? input.reason.trim() : null;
           await this.audit.record(tx, {
             action: 'product.updated',
             entityType: 'product',
-            entityId: after.id,
+            entityId: productId,
             before: changed.before,
             after: changed.after,
             reason,
           });
         }
-        return after;
+        if (input.minMargin !== undefined) {
+          await setMarginPolicy(
+            tx,
+            this.audit,
+            organizationId,
+            { level: 'PRODUCT', productId },
+            input.minMargin,
+          );
+        }
+        return { ...after, minMargin: await productMinMargin(tx, organizationId, productId) };
       });
     } catch (error) {
       throw translate(error);
     }
   }
 
-  async get(organizationId: string, productId: string): Promise<ProductRecord> {
-    return this.load(this.db, organizationId, productId);
+  get(organizationId: string, productId: string): Promise<ProductRecord> {
+    return this.db.transaction(async (tx) => {
+      const found = await this.load(tx, organizationId, productId);
+      return { ...found, minMargin: await productMinMargin(tx, organizationId, productId) };
+    });
   }
 
+  /** El producto sin su margen (lo agrega quien llama, dentro de la misma transacción). */
   private async load(
     db: Executor,
     organizationId: string,
@@ -231,6 +271,17 @@ export class ProductsService {
         and(eq(productCode.organizationId, organizationId), eq(productCode.productId, productId)),
       )
       .orderBy(asc(productCode.type), asc(productCode.normalizedCode));
+    const locations = await db
+      .select({ branchId: productBranch.branchId, location: location.code })
+      .from(productBranch)
+      .innerJoin(location, eq(location.id, productBranch.locationId))
+      .where(
+        and(
+          eq(productBranch.organizationId, organizationId),
+          eq(productBranch.productId, productId),
+        ),
+      )
+      .orderBy(asc(productBranch.branchId));
     return {
       id: row.id,
       sku: row.sku,
@@ -242,6 +293,8 @@ export class ProductsService {
       priceStatus: row.priceStatus,
       attributes: row.attributes as Record<string, AttributeValue>,
       codes,
+      locations,
+      minMargin: null,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     };
@@ -322,6 +375,109 @@ export class ProductsService {
       .insert(productCode)
       .values(codes.map((c) => ({ organizationId, productId, type: c.type, code: c.code.trim() })));
   }
+
+  private async removeCodes(
+    tx: Transaction,
+    organizationId: string,
+    productId: string,
+    codes: readonly ProductCodeInput[],
+  ): Promise<void> {
+    for (const c of codes) {
+      const removed = await tx
+        .delete(productCode)
+        .where(
+          and(
+            eq(productCode.organizationId, organizationId),
+            eq(productCode.productId, productId),
+            eq(productCode.type, c.type),
+            eq(productCode.normalizedCode, sql`normalize_code(${c.code})`),
+          ),
+        )
+        .returning({ id: productCode.id });
+      if (removed.length === 0) {
+        throw fail(
+          HttpStatus.UNPROCESSABLE_ENTITY,
+          'CODE_NOT_FOUND',
+          `El producto no tiene el código ${c.type} ${c.code}.`,
+        );
+      }
+    }
+  }
+
+  // Ubicación inicial por sucursal (D-07: una sola por producto y sucursal). Ver [SUPUESTO P-5].
+  private async assignLocations(
+    tx: Transaction,
+    organizationId: string,
+    productId: string,
+    locations: readonly LocationInput[],
+  ): Promise<void> {
+    if (locations.length === 0) return;
+    const branchIds = [...new Set(locations.map((l) => l.branchId))];
+    if (branchIds.length !== locations.length) {
+      throw fail(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        'DUPLICATE_BRANCH',
+        'Una sola ubicación por sucursal.',
+      );
+    }
+    const active = await tx
+      .select({ id: branch.id })
+      .from(branch)
+      .where(
+        and(
+          eq(branch.organizationId, organizationId),
+          inArray(branch.id, branchIds),
+          eq(branch.active, true),
+        ),
+      );
+    if (active.length !== branchIds.length) {
+      throw fail(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        'BRANCH_NOT_FOUND',
+        'La sucursal no existe o no está activa.',
+      );
+    }
+    for (const wanted of locations) {
+      const code = normalizeLocation(wanted.location);
+      const [current] = await tx
+        .select({ code: location.code })
+        .from(productBranch)
+        .innerJoin(location, eq(location.id, productBranch.locationId))
+        .where(
+          and(eq(productBranch.productId, productId), eq(productBranch.branchId, wanted.branchId)),
+        );
+      if (current) {
+        if (current.code === code) continue;
+        throw fail(
+          HttpStatus.CONFLICT,
+          'LOCATION_MISMATCH',
+          `El producto ya está en ${current.code} en esa sucursal. Cambiar de ubicación es una ` +
+            'reubicación, no una edición del producto.',
+        );
+      }
+      await tx
+        .insert(location)
+        .values({ organizationId, branchId: wanted.branchId, code })
+        .onConflictDoNothing();
+      const [place] = await tx
+        .select({ id: location.id, kind: location.kind })
+        .from(location)
+        .where(and(eq(location.branchId, wanted.branchId), eq(location.code, code)));
+      if (place!.kind !== 'ZONE') {
+        throw fail(
+          HttpStatus.UNPROCESSABLE_ENTITY,
+          'LOCATION_NOT_ZONE',
+          'La ubicación virtual de tránsito no se asigna a un producto.',
+        );
+      }
+      await tx.insert(productBranch).values({
+        organizationId,
+        productId,
+        branchId: wanted.branchId,
+        locationId: place!.id,
+      });
+    }
+  }
 }
 
 function translate(error: unknown): unknown {
@@ -330,11 +486,19 @@ function translate(error: unknown): unknown {
   if (constraint === 'product_code_product_type_code_uq') {
     return new ValidationError([{ path: 'codes', message: 'El mismo código está repetido' }]);
   }
-  return codeTaken();
+  if (constraint === 'product_org_sku_uq' || constraint === 'product_code_org_unique_types_uq') {
+    return fail(
+      HttpStatus.CONFLICT,
+      'PRODUCT_CODE_TAKEN',
+      'Ese SKU o código EAN ya pertenece a otro producto de la organización.',
+    );
+  }
+  return error;
 }
 
 type Snapshot = Record<string, unknown>;
 
+// Sin el margen: va en su propio evento (margin_policy.changed).
 function snapshot(p: ProductRecord): Snapshot {
   return {
     sku: p.sku,
@@ -345,6 +509,7 @@ function snapshot(p: ProductRecord): Snapshot {
     status: p.status,
     attributes: p.attributes,
     codes: p.codes.map((c) => `${c.type}:${c.code}`),
+    locations: p.locations.map((l) => `${l.branchId}:${l.location}`),
   };
 }
 

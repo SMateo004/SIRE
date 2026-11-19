@@ -49,6 +49,14 @@ const EXPECTED = {
   'POST productos': 'permission:producto.crear',
   'PATCH productos/:id': 'permission:producto.editar',
   'GET productos/:id': 'permission:producto.ver',
+  'POST categorias': 'permission:categoria.gestionar',
+  'GET categorias': 'permission:producto.ver',
+  'PUT categorias/:id/margen-minimo': 'permission:precio.editar',
+  'POST marcas': 'permission:marca.gestionar',
+  'GET marcas': 'permission:producto.ver',
+  'GET configuracion/margen': 'permission:margen.ver',
+  'PUT configuracion/margen-global': 'permission:precio.editar',
+  'PUT configuracion/alerta-margen': 'permission:configuracion.gestionar',
 };
 
 describe('declaración de las rutas de la API', () => {
