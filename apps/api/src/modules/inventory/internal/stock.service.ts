@@ -22,6 +22,24 @@ import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { DATABASE } from '../../../infra/database/index.js';
 import { PublicHttpError } from '../../../infra/http/index.js';
 import { isEntry, reversedQuantity, signedQuantity, type MovementType } from './movement-rules.js';
+import { encodeStockCursor, type StockCursor } from './stock-cursor.js';
+
+/** Filas de GET /stock por página sin producto [SUPUESTO IC-18]. */
+export const STOCK_PAGE_DEFAULT = 100;
+export const STOCK_PAGE_MAX = 200;
+// Con producto: una fila por sucursal; el tope solo protege de datos inesperados.
+const PRODUCT_ROWS_MAX = 500;
+
+export interface StockRow {
+  productId: string;
+  productName: string;
+  sku: string;
+  branchId: string;
+  branchName: string;
+  location: string;
+  quantity: string;
+  averageCost: string | null;
+}
 
 // Kardex (HITO "Inventario y compras"). Todo movimiento pasa por recordMovement, dentro de la
 // transacción de quien lo pide (compra, ajuste, venta futura):
@@ -329,9 +347,20 @@ export class StockService {
     return this.stockOf(this.db, productId, branchId);
   }
 
-  /** Saldo, ubicación y costo promedio por producto y sucursal. */
-  async listStock(organizationId: string, branchIds: readonly string[], productId?: string) {
-    if (branchIds.length === 0) return [];
+  /**
+   * Saldo, ubicación y costo promedio por producto y sucursal. Con producto, todas sus sucursales
+   * (a lo sumo una fila por sucursal) y sin paginar. Sin producto, por páginas [SUPUESTO IC-18]: orden
+   * total (nombre e id del producto, nombre e id de la sucursal) y cursor con la última fila; se pide
+   * una fila de más para saber si hay otra página.
+   */
+  async listStock(
+    organizationId: string,
+    branchIds: readonly string[],
+    options: { productId?: string | undefined; limit?: number; after?: StockCursor | null } = {},
+  ): Promise<{ items: StockRow[]; nextCursor: string | null }> {
+    if (branchIds.length === 0) return { items: [], nextCursor: null };
+    const { productId, after } = options;
+    const limit = productId ? PRODUCT_ROWS_MAX : (options.limit ?? STOCK_PAGE_DEFAULT);
     const rows = await this.db
       .select({
         productId: productBranch.productId,
@@ -361,15 +390,32 @@ export class StockService {
           eq(productBranch.organizationId, organizationId),
           inArray(productBranch.branchId, [...branchIds]),
           productId ? eq(productBranch.productId, productId) : undefined,
+          !productId && after
+            ? sql`(${product.name}, ${product.id}, ${branch.name}, ${branch.id}) > (${after.productName}, ${after.productId}::uuid, ${after.branchName}, ${after.branchId}::uuid)`
+            : undefined,
         ),
       )
-      .orderBy(asc(product.name), asc(branch.name))
-      .limit(500);
-    return rows.map((r) => ({
-      ...r,
-      quantity: decimalText(r.quantity)!,
-      averageCost: costText(r.averageCost),
-    }));
+      .orderBy(asc(product.name), asc(product.id), asc(branch.name), asc(branch.id))
+      .limit(limit + 1);
+    const more = rows.length > limit;
+    const page = rows.slice(0, limit);
+    const last = page.at(-1);
+    return {
+      items: page.map((r) => ({
+        ...r,
+        quantity: decimalText(r.quantity)!,
+        averageCost: costText(r.averageCost),
+      })),
+      nextCursor:
+        !productId && more && last
+          ? encodeStockCursor({
+              productName: last.productName,
+              productId: last.productId,
+              branchName: last.branchName,
+              branchId: last.branchId,
+            })
+          : null,
+    };
   }
 
   /** Movimientos del producto en la sucursal, del más nuevo al más viejo. */

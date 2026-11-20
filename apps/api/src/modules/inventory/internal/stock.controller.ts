@@ -22,6 +22,7 @@ import {
   PublicHttpError,
   RequirePermission,
   SensitiveFields,
+  ValidationError,
   ZodPipe,
 } from '../../../infra/http/index.js';
 import { ApiDoc } from '../../../infra/openapi/index.js';
@@ -35,6 +36,7 @@ import {
   stockQuery,
   stockResponse,
 } from './schemas.js';
+import { decodeStockCursor } from './stock-cursor.js';
 import { StockService } from './stock.service.js';
 
 // Costos: el interceptor quita estos campos de toda respuesta si el usuario no tiene
@@ -76,6 +78,20 @@ export class StockController {
   ): Promise<z.infer<typeof stockResponse>> {
     const auth = authOf(request);
     const organizationId = auth.account.organizationId;
+    // Con producto no se pagina [SUPUESTO IC-18].
+    if (query.productId && (query.cursor !== undefined || query.limit !== undefined)) {
+      throw new ValidationError([
+        { path: 'cursor', message: 'Con productId no hay paginación: sin cursor ni limit' },
+      ]);
+    }
+    const after = query.cursor === undefined ? null : decodeStockCursor(query.cursor);
+    if (query.cursor !== undefined && after === null) {
+      throw new PublicHttpError(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        'INVALID_CURSOR',
+        'El cursor no es válido: vuelva a pedir la primera página.',
+      );
+    }
     let branchIds: string[];
     if (query.branchId) {
       await this.permissions.requireInBranch(auth, 'stock.ver', query.branchId);
@@ -86,7 +102,11 @@ export class StockController {
         if (await this.permissions.has(auth.account, 'stock.ver', b.id)) branchIds.push(b.id);
       }
     }
-    return { items: await this.stock.listStock(organizationId, branchIds, query.productId) };
+    return this.stock.listStock(organizationId, branchIds, {
+      productId: query.productId,
+      ...(query.limit === undefined ? {} : { limit: query.limit }),
+      after,
+    });
   }
 
   @Post('ajustes')

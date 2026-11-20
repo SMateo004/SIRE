@@ -475,6 +475,7 @@ Decisiones tomadas durante la implementación del HITO "Inventario y compras" (r
 | IC-15 | Auditoría | Sin costos en el evento: la auditoría la ve quien tiene `auditoria.ver`, que no implica `producto.ver_costo` |
 | IC-16 | Promedio con saldo 0 | Si el saldo es 0 o el producto nunca tuvo costo, el promedio arranca en el costo de la entrada |
 | IC-17 | IMP-21 (aplicar el lote del importador a stock inicial) | No se hizo: no existe `import_batch` (IMP-02 sigue pendiente). Queda documentado en el informe |
+| IC-18 | `GET /stock` sin producto (2026-11-20) | **[SUPUESTO del responsable]** Paginado por cursor: orden total (nombre e id del producto, nombre e id de la sucursal), `limit` de 1 a 200 con 100 por defecto, `nextCursor` opaco (`null` en la última página). Con `productId` no se pagina: todas sus sucursales, y `cursor` o `limit` dan 422. Un cursor ilegible es 422 `INVALID_CURSOR` | Antes devolvía hasta 500 filas sin aviso de que había más. Cambia la respuesta: agrega `nextCursor` |
 
 ### Contradicciones abiertas de este hito
 

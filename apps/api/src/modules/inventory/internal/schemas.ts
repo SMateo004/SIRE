@@ -10,9 +10,18 @@ const notZero = (value: string) => !/^-?0+$/.test(value);
 
 export const locationText = z.string().trim().min(1).max(60);
 
+// Sin producto, GET /stock va por páginas [SUPUESTO IC-18]: limit de 1 a 200 (100 por defecto) y el
+// cursor opaco de la página anterior. Con producto no se pagina: cursor y limit no se aceptan.
 export const stockQuery = z.strictObject({
   productId: z.uuid().optional(),
   branchId: z.uuid().optional(),
+  limit: z
+    .string()
+    .regex(/^\d{1,3}$/, 'limit entero de 1 a 200')
+    .transform(Number)
+    .refine((n) => n >= 1 && n <= 200, 'limit entero de 1 a 200')
+    .optional(),
+  cursor: z.string().min(1).max(2000).optional(),
 });
 
 export const stockItem = z.object({
@@ -25,7 +34,11 @@ export const stockItem = z.object({
   quantity: z.string(),
   averageCost: z.string().nullable().optional().describe('Solo con producto.ver_costo'),
 });
-export const stockResponse = z.object({ items: z.array(stockItem) });
+export const stockResponse = z.object({
+  items: z.array(stockItem),
+  // Cursor de la página siguiente; null en la última, y siempre null con productId.
+  nextCursor: z.string().nullable(),
+});
 
 export const adjustmentBody = z.strictObject({
   productId: z.uuid(),

@@ -51,7 +51,9 @@ describe('GET /stock sin producto, paginado', () => {
     const names = ['PAG Bomba', 'PAG Bomba', 'PAG Correa', 'PAG Disco', 'PAG Embrague', 'PAG Faro'];
     names.push('PAG Guía');
     for (const [i, name] of names.entries()) {
-      const locations = [{ branchId: SC1.id, location: `P-${i}` }];
+      const locations: { branchId: string; location: string }[] = [
+        { branchId: SC1.id, location: `P-${i}` },
+      ];
       if (i < 3) locations.push({ branchId: SC2.id, location: `Q-${i}` });
       const res = await f.request('POST', '/api/v1/productos', admin, { name, locations });
       expect(res.statusCode, res.body).toBe(201);

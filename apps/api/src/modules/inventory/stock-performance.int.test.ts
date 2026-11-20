@@ -80,8 +80,9 @@ describe.skipIf(!process.env.SISREP_PERF)('rendimiento de GET /stock', () => {
         `/api/v1/stock?productId=${products[i % products.length]!.id}&branchId=${CENTRAL.id}`,
       'un producto en todas las sucursales': (i) =>
         `/api/v1/stock?productId=${products[i % products.length]!.id}`,
-      'sin producto, una sucursal (hasta 500 filas)': () => `/api/v1/stock?branchId=${CENTRAL.id}`,
-      'sin producto ni sucursal (hasta 500 filas)': () => '/api/v1/stock',
+      'sin producto, una sucursal (primera página, 100 filas)': () =>
+        `/api/v1/stock?branchId=${CENTRAL.id}`,
+      'sin producto ni sucursal (primera página, 100 filas)': () => '/api/v1/stock',
     };
 
     const report: string[] = [`carga de ${PRODUCTS} productos: ${loadSeconds.toFixed(1)} s`];

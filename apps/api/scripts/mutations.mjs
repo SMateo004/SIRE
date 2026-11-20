@@ -36,6 +36,17 @@ const SUITES = {
     args: ['vitest', 'run', '--config', 'vitest.int.config.ts', 'src/modules/purchases'],
     integration: true,
   },
+  'int-stock-page': {
+    cwd: API,
+    args: [
+      'vitest',
+      'run',
+      '--config',
+      'vitest.int.config.ts',
+      'src/modules/inventory/stock-pagination.int.test.ts',
+    ],
+    integration: true,
+  },
   'int-sales': {
     cwd: API,
     args: [
@@ -389,6 +400,47 @@ const MUTATIONS = [
     'quantity: reversedQuantity(decimalText(original.quantity)!),',
     'quantity: decimalText(original.quantity)!,',
     ['int-purchases'],
+  ),
+  // --- P: GET /stock sin producto, paginado [SUPUESTO IC-18] ---
+  M(
+    'P-01',
+    'Orden sin desempate por id (no es total)',
+    STOCK,
+    '.orderBy(asc(product.name), asc(product.id), asc(branch.name), asc(branch.id))',
+    '.orderBy(asc(product.name), asc(branch.name))',
+    ['int-stock-page'],
+  ),
+  M(
+    'P-02',
+    'Sin la fila de más: nunca hay página siguiente',
+    STOCK,
+    '.limit(limit + 1);',
+    '.limit(limit);',
+    ['int-stock-page'],
+  ),
+  M(
+    'P-03',
+    'El cursor no se aplica: la misma página otra vez',
+    STOCK,
+    '!productId && after\n',
+    'false && after\n',
+    ['int-stock-page'],
+  ),
+  M(
+    'P-04',
+    'Un cursor ilegible se trata como primera página',
+    'apps/api/src/modules/inventory/internal/stock.controller.ts',
+    'if (query.cursor !== undefined && after === null) {',
+    'if (false) {',
+    ['int-stock-page'],
+  ),
+  M(
+    'P-05',
+    'Acepta cursor o limit junto con productId',
+    'apps/api/src/modules/inventory/internal/stock.controller.ts',
+    'if (query.productId && (query.cursor !== undefined || query.limit !== undefined)) {',
+    'if (false) {',
+    ['int-stock-page'],
   ),
   // --- C-6: importador ---
   M(
