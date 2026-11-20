@@ -91,6 +91,17 @@ const SUITES = {
     ],
     integration: true,
   },
+  'int-db-schema': {
+    cwd: resolve(ROOT, 'packages/db'),
+    args: [
+      'vitest',
+      'run',
+      '--no-file-parallelism',
+      'src/schema.int.test.ts',
+      'src/catalog-upgrade.int.test.ts',
+    ],
+    integration: true,
+  },
   'int-db-roles': {
     cwd: resolve(ROOT, 'packages/db'),
     args: ['vitest', 'run', 'src/companion-roles-upgrade.int.test.ts'],
@@ -223,7 +234,7 @@ const MUTATIONS = [
     [LOCK_FROM, CHECK_FROM],
     [LOCK_TO, CHECK_TO],
     ['int-purchases'],
-    'SOBREVIVE POR DISEÑO',
+    // Muere desde el test de dos entradas simultáneas (corrida completa del 2026-11-19).
   ),
   M(
     'A-M14',
@@ -381,6 +392,47 @@ const MUTATIONS = [
     '  AND p."permission_key" IN (\'ninguno\');',
     ['int-db-roles'],
   ),
+  // --- D: migraciones de roles y catálogo, con los tests al estado posterior a 0017 (2026-11-19) ---
+  M(
+    'D-M1',
+    '0003 no rellena system_key del rol de sistema',
+    'packages/db/migrations/0003_rbac_workstation.sql',
+    `"system_key" = CASE WHEN "is_system" THEN 'ADMIN' END;`,
+    '"system_key" = NULL;',
+    ['int-db-schema'],
+  ),
+  M(
+    'D-M2',
+    '0012 deja los permisos de costos y margen en los roles provisionales',
+    'packages/db/migrations/0012_role_provisional_defaults.sql',
+    "    'producto.ver_costo', 'margen.ver', 'compra.registrar_costo'",
+    "    'ninguno'",
+    ['int-db-schema'],
+  ),
+  M(
+    'D-M3',
+    '0012 no sube perm_version de quien perdió permisos',
+    'packages/db/migrations/0012_role_provisional_defaults.sql',
+    'UPDATE "app_user" SET "perm_version" = "perm_version" + 1',
+    'UPDATE "app_user" SET "perm_version" = "perm_version"',
+    ['int-db-schema'],
+  ),
+  M(
+    'D-M4',
+    '0013 toca datos existentes (intentos de PIN)',
+    'packages/db/migrations/0013_catalog.sql',
+    'FOR EACH ROW EXECUTE FUNCTION set_updated_at();\n--> statement-breakpoint\nCREATE TRIGGER attribute_definition_set_updated_at',
+    'FOR EACH ROW EXECUTE FUNCTION set_updated_at();\n--> statement-breakpoint\nUPDATE "user_pin" SET "failed_count" = "failed_count" + 1;\n--> statement-breakpoint\nCREATE TRIGGER attribute_definition_set_updated_at',
+    ['int-db-schema'],
+  ),
+  M(
+    'D-M5',
+    '0017 quita producto.ver también de roles de sucursal que no son provisionales',
+    'packages/db/migrations/0017_provisional_companion_roles.sql',
+    `WHERE p."role_id" = r."id" AND r."provisional" AND r."scope" = 'BRANCH'`,
+    `WHERE p."role_id" = r."id" AND r."scope" = 'BRANCH'`,
+    ['int-db-schema'],
+  ),
   // --- C: catálogo (2026-11-19) ---
   M(
     'C-M01',
@@ -534,6 +586,14 @@ const MUTATIONS = [
     'dec',
     ['catalog'],
   ),
+  M(
+    'C-M21',
+    'Editar el producto sin cerrojo',
+    `${CATALOG}/products.service.ts`,
+    ".where(and(eq(product.id, productId), eq(product.organizationId, organizationId)))\n          .for('update');",
+    '.where(and(eq(product.id, productId), eq(product.organizationId, organizationId)));',
+    ['int-catalog'],
+  ),
   // Defensa en profundidad: la ruta ya exige precio.editar, así que quitar el chequeo del servicio
   // no cambia lo que se ve por HTTP.
   M(
@@ -543,7 +603,7 @@ const MUTATIONS = [
     '  ): Promise<{ categoryId: string; minMargin: string | null }> {\n    if (!actor.canEditMargins) throw marginPermissionRequired();',
     '  ): Promise<{ categoryId: string; minMargin: string | null }> {',
     ['int-catalog'],
-    'SOBREVIVE',
+    'SOBREVIVE POR DISEÑO',
   ),
   // --- B: ventas ---
   M(
@@ -827,9 +887,16 @@ for (const row of rows) {
     `| ${row.id} | ${row.rule} | ${row.expect} | ${row.outcome} | ${row.failed.length} | ${(row.failed[0] ?? '—').replaceAll('|', '\\|')} |`,
   );
 }
-const unexpected = rows.filter(
-  (r) => r.outcome !== 'MUERTA' && r.outcome !== r.expect && r.expect !== 'VER NOTA',
-);
+// Inesperada: una mutación que debía morir y no murió, o una que no se pudo aplicar o cargar. Las
+// marcadas "SOBREVIVE POR DISEÑO" esperan sobrevivir; si mueren, mejor (se informa, no falla).
+// "RETIRADA" y "VER NOTA" no se juzgan.
+const expected = (r) =>
+  r.outcome === 'MUERTA' ||
+  r.outcome === r.expect ||
+  r.expect === 'VER NOTA' ||
+  (r.expect === 'SOBREVIVE POR DISEÑO' && r.outcome === 'SOBREVIVE');
+const unexpected = rows.filter((r) => !expected(r));
+for (const r of unexpected) console.error(`Inesperada: ${r.id} (${r.expect} → ${r.outcome})`);
 console.log(`\n${rows.filter((r) => r.outcome === 'MUERTA').length} muertas de ${rows.length}.`);
 rmSync(reportDir, { recursive: true, force: true });
 process.exit(unexpected.length === 0 ? 0 : 1);
