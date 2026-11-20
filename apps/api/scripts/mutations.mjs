@@ -312,6 +312,84 @@ const MUTATIONS = [
     ['int-db'],
   ),
 
+  // --- AN: anulación de una entrada [SUPUESTO IC-11], traída de feat/inventario-compras ---
+  // AN-01 a AN-05 juzgan la función pura (costing.test.ts); AN-06 a AN-10, el servicio contra la API
+  // y PostgreSQL. Eran A01–A10 en un script del scratchpad; ahora están versionadas.
+  M(
+    'AN-01',
+    'La anulación suma en vez de restar',
+    COSTING,
+    'const value = stock.times(position.average).minus(outgoing.times(unitCost));',
+    'const value = stock.times(position.average).plus(outgoing.times(unitCost));',
+    ['costing'],
+  ),
+  M(
+    'AN-02',
+    'Retira al promedio, no al costo original',
+    COSTING,
+    'const value = stock.times(position.average).minus(outgoing.times(unitCost));',
+    'const value = stock.times(position.average).minus(outgoing.times(position.average));',
+    ['costing'],
+  ),
+  M(
+    'AN-03',
+    'Divide por el saldo de antes',
+    COSTING,
+    'return round(value.div(remaining), UNIT_COST_DECIMALS);',
+    'return round(value.div(stock), UNIT_COST_DECIMALS);',
+    ['costing'],
+  ),
+  M(
+    'AN-04',
+    'No rechaza el promedio negativo (función)',
+    COSTING,
+    '  if (value.isNegative()) return null;\n',
+    '',
+    ['costing'],
+  ),
+  M(
+    'AN-05',
+    'Con saldo 0 calcula igual',
+    COSTING,
+    'if (remaining.lte(0) || position.average === null) return position.average;',
+    'if (position.average === null) return position.average;',
+    ['costing'],
+  ),
+  M(
+    'AN-06',
+    'Anular una entrada no recalcula el promedio (la regla anterior)',
+    STOCK,
+    "const reversesEntry = input.type === 'CANCELLATION' && !entry;",
+    'const reversesEntry = false;',
+    ['int-purchases'],
+  ),
+  M(
+    'AN-07',
+    'No rechaza el promedio negativo (servicio)',
+    STOCK,
+    'if (reversesEntry && averageAfterCancel === null && average !== null) {',
+    'if (false) {',
+    ['int-purchases'],
+  ),
+  M('AN-08', 'Se puede anular dos veces', STOCK, '    if (already) {\n', '    if (false) {\n', [
+    'int-purchases',
+  ]),
+  M(
+    'AN-09',
+    'Se puede anular una anulación',
+    STOCK,
+    "if (original.type === 'CANCELLATION') {",
+    'if (false) {',
+    ['int-purchases'],
+  ),
+  M(
+    'AN-10',
+    'La anulación no invierte el signo',
+    STOCK,
+    'quantity: reversedQuantity(decimalText(original.quantity)!),',
+    'quantity: decimalText(original.quantity)!,',
+    ['int-purchases'],
+  ),
   // --- C-6: importador ---
   M(
     'I-M01',

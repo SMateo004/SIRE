@@ -178,7 +178,7 @@ describe('costo promedio ponderado', () => {
 
 describe('promedio al anular una entrada [SUPUESTO IC-11]', () => {
   // Regla: se retira la cantidad a su costo original, (S × A − q × c) / (S − q), con 4 decimales
-  // mitad al par. Con saldo restante 0 el promedio no cambia; si daría negativo, no hay regla
+  // mitad hacia arriba. Con saldo restante 0 el promedio no cambia; si daría negativo, no hay regla
   // válida y la anulación se rechaza (null).
   it('sin movimientos en el medio vuelve exactamente al promedio de antes: 20 a 6,5 − 10 a 8 = 5', () => {
     // 10 a 5 y 10 a 8 dieron 6,5; anular la segunda: (130 − 80) / 10 = 5.
@@ -190,8 +190,9 @@ describe('promedio al anular una entrada [SUPUESTO IC-11]', () => {
     expect(averageAfterReversal({ stock: '15', average: '6.5000' }, '10', '8.0000')).toBe('3.5000');
   });
 
-  it('mitad al par: (3 × 1,0003 − 1 × 1) / 2 = 1,00045 → 1,0004', () => {
-    expect(averageAfterReversal({ stock: '3', average: '1.0003' }, '1', '1.0000')).toBe('1.0004');
+  // Mitad hacia arriba, como el resto del costeo (C-4, C-6; ADR-004).
+  it('mitad hacia arriba: (3 × 1,0003 − 1 × 1) / 2 = 1,00045 → 1,0005', () => {
+    expect(averageAfterReversal({ stock: '3', average: '1.0003' }, '1', '1.0000')).toBe('1.0005');
   });
 
   it('si el saldo queda en 0, el promedio no cambia', () => {
