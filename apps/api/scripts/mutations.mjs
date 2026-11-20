@@ -78,6 +78,17 @@ const SUITES = {
     integration: true,
     rebuildShared: true,
   },
+  'int-org-permission': {
+    cwd: API,
+    args: [
+      'vitest',
+      'run',
+      '--config',
+      'vitest.int.config.ts',
+      'src/modules/access/organization-permission-branch-role.int.test.ts',
+    ],
+    integration: true,
+  },
   catalog: { cwd: API, args: ['vitest', 'run', 'src/modules/catalog'] },
   'int-catalog': {
     cwd: API,
@@ -391,6 +402,14 @@ const MUTATIONS = [
     "  AND p.\"permission_key\" IN ('producto.ver', 'cliente.gestionar');",
     '  AND p."permission_key" IN (\'ninguno\');',
     ['int-db-roles'],
+  ),
+  M(
+    'R-M6',
+    'Un permiso de organización en un rol de sucursal vale para toda la organización',
+    'apps/api/src/modules/access/internal/permission.service.ts',
+    'if (row.branchId === null) entry.organization = true;\n      else entry.branches.add(row.branchId);',
+    'entry.organization = true;\n      if (row.branchId !== null) entry.branches.add(row.branchId);',
+    ['int-org-permission'],
   ),
   // --- D: migraciones de roles y catálogo, con los tests al estado posterior a 0017 (2026-11-19) ---
   M(
