@@ -254,7 +254,7 @@ export class ProductsService {
   }
 
   /** El producto sin su margen (lo agrega quien llama, dentro de la misma transacción). */
-  private async load(
+  protected async load(
     db: Executor,
     organizationId: string,
     productId: string,
