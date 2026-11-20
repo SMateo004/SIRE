@@ -60,14 +60,27 @@ Auditoría: `product.created`, `product.updated` (solo lo que cambió), `categor
 C-M20 sobrevive por diseño: la ruta ya exige `precio.editar`, y el chequeo del servicio es una
 segunda barrera.
 
-## Qué no se verificó o queda pendiente
+## Cierre (2026-11-20)
 
-- **Fuera del catálogo:** 3 tests de `packages/db` fallan por la migración 0017 (roles que
-  acompañan al Vendedor): `schema.int.test.ts` (0003 y 0012) y `catalog-upgrade.int.test.ts`
-  (0013). Esperan los roles de antes de 0017. No se tocaron: no son de este alcance.
-- **Sin test de carrera** para dos ediciones simultáneas del mismo producto: el `FOR UPDATE` existe
-  pero ningún test lo juzga.
-- **Ventas no se probó de punta a punta** con un margen fijado por esta API: los tests comprueban
-  las filas de `margin_policy` y el ajuste que ventas lee, no una venta.
+| Pendiente del primer informe | Cómo quedó | Commit |
+|---|---|---|
+| 3 tests de `packages/db` fallaban por 0017 | Migraban hasta su punto de partida y aplicaban todas las siguientes: comprobaban el estado final de la cadena, que 0017 cambió a propósito. Se actualizaron al estado posterior a 0017; D-M1 a D-M5 mueren | `f149fe7` |
+| El script de mutaciones salía con 1 por A-M12 | Comparaba SOBREVIVE con la etiqueta SOBREVIVE POR DISEÑO. Ahora solo es inesperada la que debía morir y no murió, o la que no se pudo aplicar o cargar. A-M13 pasa a esperar MUERTA | `83297d8` |
+| Sin test de dos ediciones simultáneas | `products.race.int.test.ts`; C-M21 (sin cerrojo) muere | `39a8104` |
+| Ventas no probada con un margen del catálogo | `catalog-sale.int.test.ts`, sin SQL de datos: precedencia producto > categoría > global e interruptor | `39a8104` |
+| `organization-permission-branch-role.int.test.ts` fijaba el defecto anterior a 0017 | Prueba la regla de ADR-006 §4 con un rol hecho a mano; R-M6 muere | `c45bec0` |
+| El meta-test de alcances pasó de 30 s | Tarda en proporción a las rutas; con las 11 del catálogo, 44 s. Tiempo propio de 120 s | `0a5681f` |
+| ESLint fallaba con las copias de `docs/rescate` | Se quitaron: su contenido está en el módulo y en la historia (`9e5edf9`) | `e8057a3` |
+
+**Verificación final, en esta máquina, en serie:** `packages/db` 76/76, API unitarios 371/371,
+API integración 246/246, typecheck, lint y formato limpios. En paralelo, los tests de integración
+fallan por tiempo al levantar 27 PostgreSQL a la vez en Docker Desktop: es la máquina, no el código.
+
+## Queda pendiente
+
 - **Límites entre módulos (P-4):** el catálogo escribe tablas de ventas, configuración e inventario.
 - **0018** falla en una base que ya tenga marcas o categorías repetidas con distinta mayúscula.
+- **P-8:** quien cambia el interruptor sin `margen.ver` no ve su valor; revisar con el dueño.
+- **Corrida completa de mutaciones:** la última completa (71 de 74 muertas, las otras 3 por diseño
+  o retiradas) es anterior a D-M1 a D-M5, C-M21 y R-M6, que se corrieron una por una y murieron.
+- **CI:** nada se subió; no corrió ningún job.
