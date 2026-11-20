@@ -38,12 +38,23 @@ const CATALOG_TABLES = [
 
 type Fingerprints = Record<string, { total: number; digest: string }>;
 
+// runMigrations llega hasta la última migración. 0017 agrega a cada organización dos roles de
+// organización provisionales ("Consulta de catálogo" y "Clientes") con un permiso cada uno: son
+// filas nuevas, no cambios a las existentes, y se dejan fuera de la huella para comparar lo que ya
+// estaba. Antes de 0012 no existe la columna provisional, así que el filtro va por nombre.
+const COMPANION_ROLES = `select id from role where scope = 'ORGANIZATION' and system_key is null
+  and lower(name) in ('consulta de catálogo', 'clientes')`;
+const ONLY_EXISTING: Partial<Record<(typeof EXISTING_TABLES)[number], string>> = {
+  role: `where t.id not in (${COMPANION_ROLES})`,
+  role_permission: `where t.role_id not in (${COMPANION_ROLES})`,
+};
+
 async function fingerprint(client: pg.Client): Promise<Fingerprints> {
   const result: Fingerprints = {};
   for (const table of EXISTING_TABLES) {
     const { rows } = await client.query<{ total: number; digest: string }>(
       `select count(*)::int as total, md5(coalesce(string_agg(t::text, '|' order by t::text), '')) as digest
-       from ${table} t`,
+       from ${table} t ${ONLY_EXISTING[table] ?? ''}`,
     );
     result[table] = rows[0]!;
   }
@@ -152,6 +163,16 @@ describe('0013 sobre una base existente', () => {
   it('aplica 0013, no toca lo existente y queda registrada una sola vez', async () => {
     await runMigrations(db.url('app_owner'));
     expect(await fingerprint(owner)).toEqual(before);
+    // Lo único nuevo en role y role_permission son los dos roles de 0017, con un permiso cada uno.
+    const added = await owner.query<{ name: string; keys: string[] }>(
+      `select r.name, array_agg(p.permission_key order by p.permission_key) as keys
+         from role r join role_permission p on p.role_id = r.id
+        where r.id in (${COMPANION_ROLES}) group by r.name order by r.name`,
+    );
+    expect(added.rows).toEqual([
+      { name: 'Clientes', keys: ['cliente.gestionar'] },
+      { name: 'Consulta de catálogo', keys: ['producto.ver'] },
+    ]);
 
     await runMigrations(db.url('app_owner'));
     const { rows } = await owner.query<{ total: number }>(
