@@ -16,11 +16,11 @@ import { PricingService } from '../../pricing/index.js';
 //   página y no cuentan en las facetas. Una sola lectura de las exactas (CTE MATERIALIZED).
 // - Stock, precio y equivalencias solo de las filas de la página (condición 2 del documento).
 //
-// [SUPUESTO W-B1] El cursor es el desplazamiento dentro de las exactas: un producto que se agrega
+// [SUPUESTO MW-1] El cursor es el desplazamiento dentro de las exactas: un producto que se agrega
 // entre dos páginas puede correr una fila. El buscador no promete un orden estable entre páginas.
-// [SUPUESTO W-B2] La ubicación de otra sucursal solo se ve con stock.ver en ella o con
+// [SUPUESTO MW-2] La ubicación de otra sucursal solo se ve con stock.ver en ella o con
 // stock.ver_ubicacion_otras en la sucursal activa; la cantidad, con stock.ver_otras_sucursales.
-// [SUPUESTO W-B3] `margin` viaja nulo: el costo es por sucursal y la fórmula vive en ventas; se
+// [SUPUESTO MW-3] `margin` viaja nulo: el costo es por sucursal y la fórmula vive en ventas; se
 // llena cuando el servicio de precios la exponga. `realCost` es el promedio de la sucursal activa.
 
 export const SEARCH_LIMIT_DEFAULT = 20;
@@ -358,7 +358,7 @@ export class SearchService {
     });
   }
 
-  /** Sucursales cuyo stock se ve, y si se ve la ubicación en cada una [SUPUESTO W-B2]. */
+  /** Sucursales cuyo stock se ve, y si se ve la ubicación en cada una [SUPUESTO MW-2]. */
   private async visibleBranches(
     organizationId: string,
     viewer: SearchViewer,

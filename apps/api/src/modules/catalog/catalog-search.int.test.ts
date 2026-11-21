@@ -38,6 +38,7 @@ describe('GET /catalog/search y equivalentes', () => {
   let adminSc1: string;
   let seller: string;
   let noCatalog: string;
+  let ownBranchOnly: string;
   const id: Record<'iridio' | 'platino' | 'cobre' | 'typo' | 'alt' | 'other', string> = {
     iridio: '',
     platino: '',
@@ -123,7 +124,22 @@ describe('GET /catalog/search y equivalentes', () => {
     await f.q("insert into role_permission (role_id, permission_key) values ($1, 'stock.ver')", [
       role!.id,
     ]);
-    noCatalog = (await f.login((await f.createUser(role!.id, SC1.id)).username)).token;
+    const noCatalogUser = await f.createUser(role!.id, SC1.id);
+    noCatalog = (await f.login(noCatalogUser.username)).token;
+    // Catálogo (organización) y stock.ver en SC1, sin stock.ver_otras_sucursales.
+    const [catalogRole] = await f.q<{ id: string }>(
+      "insert into role (organization_id, name, scope) values ((select organization_id from branch where id = $1), 'Solo catálogo', 'ORGANIZATION') returning id",
+      [SC1.id],
+    );
+    await f.q("insert into role_permission (role_id, permission_key) values ($1, 'producto.ver')", [
+      catalogRole!.id,
+    ]);
+    const own = await f.createUser(role!.id, SC1.id);
+    await f.q(
+      'insert into user_role_assignment (user_id, role_id, branch_id) values ($1, $2, null)',
+      [own.id, catalogRole!.id],
+    );
+    ownBranchOnly = (await f.login(own.username)).token;
   });
 
   it('texto: las exactas arriba y las parciales debajo; las facetas cuentan solo las exactas', async () => {
@@ -194,6 +210,13 @@ describe('GET /catalog/search y equivalentes', () => {
         expect.objectContaining({ branchId: SC2.id, quantity: '0.000', location: null }),
       ]),
     );
+  });
+
+  it('sin stock.ver_otras_sucursales solo se ve la propia sucursal', async () => {
+    const item = (await ok(ownBranchOnly, 'q=bujia%20iridio%20kalmar')).items[0]!;
+    expect(item.stock).toEqual([
+      expect.objectContaining({ branchId: SC1.id, quantity: '5.000', location: 'A-1' }),
+    ]);
   });
 
   it('costo: solo con producto.ver_costo, y de la sucursal activa', async () => {

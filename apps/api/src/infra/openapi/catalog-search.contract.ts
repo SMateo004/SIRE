@@ -54,7 +54,7 @@ export function buildCatalogSearchContract(): JsonSchema {
       title: 'SIS REP API: buscador del catálogo',
       version: '0.1.0',
       description:
-        'Contrato del buscador (ADR-027). `margin` viaja nulo por ahora [SUPUESTO W-B3], y `detectedVehicle`, nulo: no se detecta el vehículo en el texto.',
+        'Contrato del buscador (ADR-027). `margin` viaja nulo por ahora [SUPUESTO MW-3], y `detectedVehicle`, nulo: no se detecta el vehículo en el texto.',
     },
     security: [{ bearerAuth: [] }],
     components: {

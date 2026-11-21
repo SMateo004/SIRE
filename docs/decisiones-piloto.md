@@ -485,6 +485,29 @@ Decisiones tomadas durante la implementación del HITO "Inventario y compras" (r
 | ~~C-5~~ | **Resuelta el 2026-11-17: todo el costeo, mitad hacia arriba (ADR-004).** IC-2: importes del reparto mitad al par | ADR-004: importes en BOB mitad hacia arriba | Nada para el costeo. Queda C-6 |
 | ~~C-6~~ | **Resuelta el 2026-11-18: el importador también redondea mitad hacia arriba (ADR-004).** Q-5 del importador: el costo leído de Excel se redondeaba mitad al par | ADR-004 y C-5 | Nada. `roundDecimalHalfUp` reemplaza a `roundDecimalHalfEven`; casos en `normalize-row.test.ts` (1,23445 → 1,2345; 0,00005 → 0,0001) |
 
+## Mostrador web y buscador: supuestos del responsable (2026-11-21)
+
+Decisiones de la rama `feat/mostrador-web` (informe en `docs/informes/mostrador-web.md`) donde los documentos no decían nada. Todas son [SUPUESTO del responsable, 2026-11-21] hasta que el dueño las confirme. Se numeran MW-n.
+
+| # | Tema | Supuesto |
+|---|---|---|
+| MW-1 | Cursor del buscador | Desplazamiento dentro de las exactas. Las parciales (hasta 10) van solo en la primera página. Un producto que se agrega entre dos páginas puede correr una fila |
+| MW-2 | Stock en el buscador | Cada sucursal donde el usuario tiene `stock.ver` se ve con ubicación. Las demás, con `stock.ver_otras_sucursales` en la sucursal activa, solo con la cantidad; la ubicación de esas, con `stock.ver_ubicacion_otras`. Esto adelanta IC-13 solo en el buscador: `GET /stock` no cambia |
+| MW-3 | Costo en el buscador | `realCost` es el costo promedio de la sucursal activa (nulo sin sucursal activa). `margin` viaja nulo: el costo es por sucursal y la fórmula vive en ventas |
+| MW-4 | Exactas y parciales | El contrato suma `match` (`EXACT` o `PARTIAL`). Si el texto tiene un dígito se prueba primero como código: el código completo es exacto y el prefijo es parcial. Sin coincidencias de código se busca como texto (ADR-027 §8). No se detecta el vehículo dentro del texto |
+| MW-5 | Permisos en `/auth/me` | La respuesta suma `branches` y `permissions` (los de sucursal, en la sucursal activa). La web los usa solo para ordenar el menú y las pantallas; quien hace cumplir es la API |
+| MW-6 | Venta bajo el margen con el interruptor encendido | La API solo acepta autorización de la propia sesión. Si el vendedor no tiene `venta.bajo_margen`, la web bloquea y ofrece guardar la venta como cotización; un ADMIN la convierte en venta desde su sesión, con motivo. No hay PIN de admin en el mostrador (D-06 sigue pendiente) |
+| MW-7 | Pantalla de compra | Se ofrece con `compra.crear`, `compra.registrar_costo` y `compra.confirmar`, que son los permisos que exige la API (IC-4). La vista previa y el costo real guardado solo se muestran con `producto.ver_costo`, como pidió el responsable. Ver la contradicción C-7 |
+| MW-8 | Precio de venta | Se aprueba desde la edición del producto con `precio.editar` (F13). El margen mínimo propio se escribe en porcentaje y viaja como tasa con 4 decimales |
+| MW-9 | Cotización imprimible | La vista imprimible la arma la web con los datos de `GET /cotizaciones/:id` y CSS de impresión. No usa el HTML de `/cotizaciones/:id/imprimir` |
+| MW-10 | Total en pantalla | La venta muestra un total estimado (precio × cantidad) mientras se arma. El total que vale, con descuentos e impuestos, es el de la respuesta de la API |
+
+### Contradicciones abiertas de este trabajo
+
+| # | Qué choca | Con qué | Qué falta |
+|---|---|---|---|
+| C-7 | Pedido del responsable (2026-11-21): costo real de la compra "solo con `producto.ver_costo`" | `CLAUDE.md` §4: `compra.registrar_costo` "ve la vista previa del costo real de esa compra" | Que el dueño elija. Hoy, quien tiene `compra.registrar_costo` sin `producto.ver_costo` registra la compra sin ver el costo real. Cambiarlo es una línea (`canSeeCost` en `PurchaseScreen.tsx`), pero la respuesta de `POST /compras` tampoco trae el costo sin `producto.ver_costo` |
+
 ## Preguntas abiertas (2026-11-14)
 
 | # | Pregunta | Para quién | Qué bloquea |

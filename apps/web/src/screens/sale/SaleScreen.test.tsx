@@ -218,6 +218,24 @@ describe('venta rápida', () => {
     expect(lineRows()).toHaveLength(1);
   });
 
+  it('un producto sin precio aprobado no se puede agregar a la venta (F13)', async () => {
+    const pending = item({ name: 'Bujía platino Kalmar', price: null });
+    stubApi({
+      'GET /auth/me': () => json(meBody(SELLER_PERMISSIONS)),
+      'GET /catalog/search': () => json(searchBody([pending])),
+    });
+    await openScreen('/venta', 'Venta rápida');
+    const box = await screen.findByRole('combobox', { name: 'Agregar repuesto' });
+    fireEvent.change(box, { target: { value: 'bujia platino' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    const option = await screen.findByRole('option', { name: /Bujía platino Kalmar/ });
+    expect(option.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.keyDown(box, { key: 'ArrowDown' });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    fireEvent.mouseDown(option);
+    expect(screen.queryByRole('table', { name: 'Líneas de la venta' })).toBeNull();
+  });
+
   it('sin líneas no cobra', async () => {
     const api = setUp(SELLER_PERMISSIONS, () => json(sale(false), 201));
     await openScreen('/venta', 'Venta rápida');
