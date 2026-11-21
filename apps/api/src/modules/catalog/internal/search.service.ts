@@ -1,0 +1,396 @@
+import { HttpStatus, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import type { Database } from '@sisrep/db';
+import { type CatalogSearchQuery, roundDecimalHalfUp } from '@sisrep/shared';
+import { type SQL, sql } from 'drizzle-orm';
+import { DATABASE } from '../../../infra/database/index.js';
+import { PublicHttpError } from '../../../infra/http/index.js';
+import { type PermissionSubject, PermissionService } from '../../access/index.js';
+import { StockService } from '../../inventory/index.js';
+import { PricingService } from '../../pricing/index.js';
+
+// Buscador del catálogo (CLAUDE.md §7, ADR-027 §8, docs/rendimiento-buscador.md). Un solo cuadro:
+// - Si el texto tiene un dígito, primero se prueba como código normalizado: el código completo es
+//   exacto y el prefijo es parcial. Sin coincidencias de código, se busca como texto.
+// - Texto: exactas (todas las palabras, sin tildes ni terminaciones) y, debajo, hasta 10 parciales
+//   (cada palabra de 3 letras o más parecida a una del nombre). Las parciales solo en la primera
+//   página y no cuentan en las facetas. Una sola lectura de las exactas (CTE MATERIALIZED).
+// - Stock, precio y equivalencias solo de las filas de la página (condición 2 del documento).
+//
+// [SUPUESTO W-B1] El cursor es el desplazamiento dentro de las exactas: un producto que se agrega
+// entre dos páginas puede correr una fila. El buscador no promete un orden estable entre páginas.
+// [SUPUESTO W-B2] La ubicación de otra sucursal solo se ve con stock.ver en ella o con
+// stock.ver_ubicacion_otras en la sucursal activa; la cantidad, con stock.ver_otras_sucursales.
+// [SUPUESTO W-B3] `margin` viaja nulo: el costo es por sucursal y la fórmula vive en ventas; se
+// llena cuando el servicio de precios la exponga. `realCost` es el promedio de la sucursal activa.
+
+export const SEARCH_LIMIT_DEFAULT = 20;
+export const PARTIAL_LIMIT = 10;
+const WORD_SIMILARITY_THRESHOLD = 0.3;
+const MIN_FUZZY_WORD_LENGTH = 3;
+
+export interface SearchViewer {
+  account: PermissionSubject;
+  activeBranchId: string | null;
+  withCost: boolean;
+}
+
+type ProductRow = {
+  id: string;
+  sku: string;
+  name: string;
+  brand_id: string | null;
+  brand_name: string | null;
+  category_id: string | null;
+  category_name: string | null;
+  status: 'ACTIVE' | 'DISCONTINUED';
+  price_status: 'PRICE_PENDING' | 'SELLABLE';
+  attributes: Record<string, string | number | boolean>;
+  has_equivalents: boolean;
+  compatibility_notes: string | null;
+  compatible: boolean | null;
+};
+
+type MatchRow = ProductRow & {
+  partial: boolean;
+  code_type: string | null;
+  code: string | null;
+};
+
+export interface BranchStockView {
+  branchId: string;
+  branchName: string;
+  quantity: string;
+  location: string | null;
+}
+
+export interface ProductItemView {
+  id: string;
+  sku: string;
+  name: string;
+  brand: { id: string; name: string } | null;
+  category: { id: string; name: string } | null;
+  status: 'ACTIVE' | 'DISCONTINUED';
+  priceStatus: 'PRICE_PENDING' | 'SELLABLE';
+  price: string | null;
+  matchedCode: { type: string; code: string } | null;
+  compatibility: { status: 'COMPATIBLE' | 'NOT_LISTED' | 'NOT_EVALUATED'; notes: string | null };
+  stock: BranchStockView[];
+  hasEquivalents: boolean;
+  attributes: Record<string, string | number | boolean>;
+  realCost?: string | null;
+  margin?: string | null;
+}
+
+export const invalidSearchCursor = () =>
+  new PublicHttpError(
+    HttpStatus.UNPROCESSABLE_ENTITY,
+    'INVALID_CURSOR',
+    'El cursor no es válido: vuelva a buscar desde la primera página.',
+  );
+
+export function encodeSearchCursor(offset: number): string {
+  return Buffer.from(JSON.stringify({ o: offset }), 'utf8').toString('base64url');
+}
+
+/** El desplazamiento del cursor, o null si no tiene la forma esperada. */
+export function decodeSearchCursor(text: string): number | null {
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(text, 'base64url').toString('utf8'));
+    const offset = (parsed as { o?: unknown } | null)?.o;
+    return Number.isSafeInteger(offset) && (offset as number) > 0 ? (offset as number) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function fuzzyWords(term: string): string[] {
+  const words = term
+    .trim()
+    .split(/\s+/)
+    .filter((word) => word.length >= MIN_FUZZY_WORD_LENGTH);
+  return words.length > 0 ? words : [term.trim()];
+}
+
+const PRODUCT_COLUMNS = sql`
+  p.id, p.sku, p.name, p.status, p.price_status, p.attributes,
+  p.brand_id, b.name as brand_name, p.category_id, c.name as category_name,
+  exists (select 1 from product_equivalence_view ev
+          where ev.organization_id = p.organization_id and ev.product_id = p.id) as has_equivalents`;
+const PRODUCT_JOINS = sql`
+  left join brand b on b.id = p.brand_id
+  left join category c on c.id = p.category_id`;
+
+@Injectable()
+export class SearchService {
+  constructor(
+    @Inject(DATABASE) private readonly db: Database,
+    private readonly stock: StockService,
+    private readonly pricing: PricingService,
+    private readonly permissions: PermissionService,
+  ) {}
+
+  async search(organizationId: string, viewer: SearchViewer, query: CatalogSearchQuery) {
+    const limit = query.limit ?? SEARCH_LIMIT_DEFAULT;
+    const offset = query.cursor === undefined ? 0 : decodeSearchCursor(query.cursor);
+    if (offset === null) throw invalidSearchCursor();
+    const compat = this.compatibilityColumns(query);
+
+    if (/\d/.test(query.q)) {
+      const byCode = await this.byCode(organizationId, query, limit, compat);
+      if (byCode.rows.length > 0) {
+        return {
+          view: viewView(viewer),
+          items: withMatch(
+            byCode.rows,
+            await this.items(organizationId, viewer, byCode.rows, query),
+          ),
+          query: {
+            raw: query.q,
+            mode: 'CODE' as const,
+            normalizedCode: byCode.normalized,
+            detectedVehicle: null,
+          },
+          facets: { brands: [], categories: [], attributes: [] },
+          nextCursor: null,
+        };
+      }
+    }
+
+    const filters = this.filters(query);
+    const words = fuzzyWords(query.q);
+    const fuzzy = sql.join(
+      words.map((w) => sql`lower(immutable_unaccent(${w}::text)) <% p.name_search`),
+      sql` and `,
+    );
+    const textQuery = sql`plainto_tsquery('spanish', immutable_unaccent(${query.q}))`;
+    const trigram = sql`word_similarity(lower(immutable_unaccent(${query.q})), p.name_search)`;
+    const partials =
+      offset === 0
+        ? sql`union all (
+            select p.id, ${trigram} as score, true as partial from product p
+            where p.organization_id = ${organizationId} and p.status = 'ACTIVE'
+              and ${fuzzy} ${filters}
+              and not exists (select 1 from exact e where e.id = p.id)
+            order by score desc, p.id
+            limit ${PARTIAL_LIMIT})`
+        : sql``;
+
+    const result = await this.db.transaction(async (tx) => {
+      // Umbral por palabra de <% (BUS-02): con 0,4, "bugia platino" deja de encontrar "Bujía".
+      await tx.execute(
+        sql.raw(`set local pg_trgm.word_similarity_threshold = ${WORD_SIMILARITY_THRESHOLD}`),
+      );
+      return tx.execute<{
+        items: (MatchRow & { score: number })[] | null;
+        facets: Facets | null;
+      }>(sql`
+        with exact as materialized (
+          select p.id, p.brand_id, p.category_id,
+                 greatest(${trigram}, ts_rank(p.name_tsv, ${textQuery})) as score
+          from product p
+          where p.organization_id = ${organizationId} and p.status = 'ACTIVE'
+            and p.name_tsv @@ ${textQuery} ${filters}
+        ),
+        page as (
+          (select id, score, false as partial from exact order by score desc, id
+           limit ${limit + 1} offset ${offset})
+          ${partials}
+        )
+        select
+          (select json_agg(row_to_json(x)) from (
+             select ${PRODUCT_COLUMNS}, m.score, m.partial, null as code_type, null as code,
+                    ${compat.columns}
+             from page m join product p on p.id = m.id ${PRODUCT_JOINS}
+             order by m.partial, m.score desc, m.id) x) as items,
+          (select json_build_object(
+             'brands', coalesce((select json_agg(json_build_object('id', b.id, 'name', b.name, 'count', f.n)
+                                 order by f.n desc, b.name)
+                        from (select brand_id, count(*)::int as n from exact
+                              where brand_id is not null group by brand_id order by n desc limit 30) f
+                        join brand b on b.id = f.brand_id), '[]'::json),
+             'categories', coalesce((select json_agg(json_build_object('id', c.id, 'name', c.name, 'count', f.n)
+                                     order by f.n desc, c.name)
+                        from (select category_id, count(*)::int as n from exact
+                              where category_id is not null group by category_id order by n desc limit 30) f
+                        join category c on c.id = f.category_id), '[]'::json),
+             'attributes', '[]'::json)) as facets
+      `);
+    });
+    const row = result.rows[0]!;
+    const all = row.items ?? [];
+    const exact = all.filter((r) => !r.partial);
+    const more = exact.length > limit;
+    const rows = [...exact.slice(0, limit), ...all.filter((r) => r.partial)];
+    return {
+      view: viewView(viewer),
+      items: withMatch(rows, await this.items(organizationId, viewer, rows, query)),
+      query: { raw: query.q, mode: 'TEXT' as const, normalizedCode: null, detectedVehicle: null },
+      facets: row.facets ?? { brands: [], categories: [], attributes: [] },
+      nextCursor: more ? encodeSearchCursor(offset + limit) : null,
+    };
+  }
+
+  /** Equivalentes directos, primero los IDENTICAL (F4). Sin transitividad (ADR-027 §5). */
+  async equivalents(organizationId: string, viewer: SearchViewer, productId: string) {
+    const exists = await this.db.execute<{ id: string }>(
+      sql`select id from product where organization_id = ${organizationId} and id = ${productId}`,
+    );
+    if (exists.rows.length === 0) throw new NotFoundException();
+    const result = await this.db.execute<
+      MatchRow & { equivalence_type: 'IDENTICAL' | 'ALTERNATIVE'; equivalence_notes: string | null }
+    >(sql`
+      select ${PRODUCT_COLUMNS}, false as partial, null as code_type, null as code,
+             null::boolean as compatible, null::text as compatibility_notes,
+             v.type as equivalence_type, v.notes as equivalence_notes
+      from product_equivalence_view v
+      join product p on p.id = v.equivalent_id ${PRODUCT_JOINS}
+      where v.organization_id = ${organizationId} and v.product_id = ${productId}
+      order by (v.type = 'IDENTICAL') desc, p.name, p.id`);
+    const items = await this.items(organizationId, viewer, result.rows);
+    return {
+      view: viewView(viewer),
+      items: items.map((item, i) => ({
+        ...item,
+        equivalenceType: result.rows[i]!.equivalence_type,
+        equivalenceNotes: result.rows[i]!.equivalence_notes,
+      })),
+    };
+  }
+
+  private async byCode(
+    organizationId: string,
+    query: CatalogSearchQuery,
+    limit: number,
+    compat: { columns: SQL },
+  ): Promise<{ rows: MatchRow[]; normalized: string }> {
+    const result = await this.db.execute<MatchRow & { normalized: string }>(sql`
+      with codes as (
+        select distinct on (c.product_id) c.product_id, c.type, c.code,
+               c.normalized_code = normalize_code(${query.q}) as is_exact, c.normalized_code
+        from product_code c
+        where c.organization_id = ${organizationId}
+          and c.normalized_code like normalize_code(${query.q}) || '%'
+        order by c.product_id, (c.normalized_code = normalize_code(${query.q})) desc, c.normalized_code
+      )
+      select ${PRODUCT_COLUMNS}, not m.is_exact as partial, m.type as code_type, m.code,
+             normalize_code(${query.q}) as normalized, ${compat.columns}
+      from codes m join product p on p.id = m.product_id ${PRODUCT_JOINS}
+      where true ${this.filters(query)}
+      order by m.is_exact desc, m.normalized_code, p.id
+      limit ${limit}`);
+    const normalized = result.rows[0]?.normalized ?? '';
+    return { rows: result.rows, normalized };
+  }
+
+  private filters(query: CatalogSearchQuery): SQL {
+    const parts: SQL[] = [];
+    if (query.brandId) parts.push(sql`and p.brand_id = ${query.brandId}`);
+    if (query.categoryId) parts.push(sql`and p.category_id = ${query.categoryId}`);
+    for (const pair of query.attr ?? []) {
+      const at = pair.indexOf(':');
+      parts.push(sql`and p.attributes ->> ${pair.slice(0, at)} = ${pair.slice(at + 1)}`);
+    }
+    if (query.vehicleId) {
+      parts.push(sql`and exists (
+        select 1 from product_compatibility pc join vehicle v on v.id = pc.vehicle_id
+        where pc.organization_id = p.organization_id and pc.product_id = p.id
+          and pc.vehicle_id = ${query.vehicleId}
+          ${query.year === undefined ? sql`` : sql`and ${query.year}::smallint between v.year_from and v.year_to`})`);
+    }
+    return parts.length === 0 ? sql`` : sql.join(parts, sql` `);
+  }
+
+  // Con vehículo, todo resultado es compatible (el filtro lo exige) y trae sus notas.
+  private compatibilityColumns(query: CatalogSearchQuery): { columns: SQL } {
+    if (!query.vehicleId) {
+      return { columns: sql`null::boolean as compatible, null::text as compatibility_notes` };
+    }
+    return {
+      columns: sql`true as compatible, (select pc.notes from product_compatibility pc
+        where pc.product_id = p.id and pc.vehicle_id = ${query.vehicleId}) as compatibility_notes`,
+    };
+  }
+
+  private async items(
+    organizationId: string,
+    viewer: SearchViewer,
+    rows: readonly MatchRow[],
+    query?: CatalogSearchQuery,
+  ): Promise<ProductItemView[]> {
+    const ids = rows.map((r) => r.id);
+    const visible = await this.visibleBranches(organizationId, viewer);
+    const [prices, stock] = await Promise.all([
+      this.pricing.currentPrices(this.db, organizationId, ids),
+      this.stock.stockOfProducts(organizationId, ids, [...visible.keys()]),
+    ]);
+    return rows.map((r) => {
+      const own = stock.filter((s) => s.productId === r.id);
+      const price = prices.get(r.id);
+      const item: ProductItemView = {
+        id: r.id,
+        sku: r.sku,
+        name: r.name,
+        brand: r.brand_id ? { id: r.brand_id, name: r.brand_name! } : null,
+        category: r.category_id ? { id: r.category_id, name: r.category_name! } : null,
+        status: r.status,
+        priceStatus: r.price_status,
+        price: price === undefined ? null : roundDecimalHalfUp(price, 2),
+        matchedCode: r.code_type ? { type: r.code_type, code: r.code! } : null,
+        compatibility: query?.vehicleId
+          ? { status: 'COMPATIBLE', notes: r.compatibility_notes }
+          : { status: 'NOT_EVALUATED', notes: null },
+        stock: own.map((s) => ({
+          branchId: s.branchId,
+          branchName: s.branchName,
+          quantity: roundDecimalHalfUp(s.quantity, 3)!,
+          location: visible.get(s.branchId) ? s.location : null,
+        })),
+        hasEquivalents: r.has_equivalents,
+        attributes: r.attributes,
+      };
+      if (viewer.withCost) {
+        const active = own.find((s) => s.branchId === viewer.activeBranchId);
+        const cost = active?.averageCost ?? null;
+        item.realCost = cost === null ? null : roundDecimalHalfUp(cost, 6);
+        item.margin = null;
+      }
+      return item;
+    });
+  }
+
+  /** Sucursales cuyo stock se ve, y si se ve la ubicación en cada una [SUPUESTO W-B2]. */
+  private async visibleBranches(
+    organizationId: string,
+    viewer: SearchViewer,
+  ): Promise<Map<string, boolean>> {
+    const { account, activeBranchId } = viewer;
+    const has = (key: Parameters<PermissionService['has']>[1], branchId: string | null) =>
+      branchId === null ? Promise.resolve(false) : this.permissions.has(account, key, branchId);
+    const [others, otherLocations] = await Promise.all([
+      has('stock.ver_otras_sucursales', activeBranchId),
+      has('stock.ver_ubicacion_otras', activeBranchId),
+    ]);
+    const visible = new Map<string, boolean>();
+    for (const b of await this.stock.activeBranches(organizationId)) {
+      if (await this.permissions.has(account, 'stock.ver', b.id)) visible.set(b.id, true);
+      else if (others) visible.set(b.id, otherLocations);
+    }
+    return visible;
+  }
+}
+
+interface Facets {
+  brands: { id: string; name: string; count: number }[];
+  categories: { id: string; name: string; count: number }[];
+  attributes: never[];
+}
+
+/** Exacta o parcial, de la fila de la que salió cada producto (ADR-027 §8). */
+const withMatch = (rows: readonly MatchRow[], items: ProductItemView[]) =>
+  items.map((item, i) => ({
+    ...item,
+    match: rows[i]!.partial ? 'PARTIAL' : 'EXACT',
+  }));
+
+const viewView = (viewer: SearchViewer): 'BASIC' | 'WITH_COST' =>
+  viewer.withCost ? 'WITH_COST' : 'BASIC';

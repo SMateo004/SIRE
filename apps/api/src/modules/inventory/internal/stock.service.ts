@@ -462,6 +462,52 @@ export class StockService {
   }
 
   /** Sucursales activas de la organización. Ninguna consulta asume que hay una sola. */
+  /**
+   * Stock de varios productos en las sucursales dadas, con su ubicación y su costo promedio: una
+   * sola lectura para una página del buscador (docs/rendimiento-buscador.md, condición 2).
+   */
+  async stockOfProducts(
+    organizationId: string,
+    productIds: readonly string[],
+    branchIds: readonly string[],
+  ): Promise<Omit<StockRow, 'productName' | 'sku'>[]> {
+    if (productIds.length === 0 || branchIds.length === 0) return [];
+    const rows = await this.db
+      .select({
+        productId: productBranch.productId,
+        branchId: productBranch.branchId,
+        branchName: branch.name,
+        location: location.code,
+        quantity: sql<string>`coalesce((select sum(sb.quantity) from stock_balance sb
+          join location l on l.id = sb.location_id and l.kind = 'ZONE'
+          where sb.product_id = ${productBranch.productId} and sb.branch_id = ${productBranch.branchId}), 0)::text`,
+        averageCost: productCost.averageCost,
+      })
+      .from(productBranch)
+      .innerJoin(branch, eq(branch.id, productBranch.branchId))
+      .innerJoin(location, eq(location.id, productBranch.locationId))
+      .leftJoin(
+        productCost,
+        and(
+          eq(productCost.productId, productBranch.productId),
+          eq(productCost.branchId, productBranch.branchId),
+        ),
+      )
+      .where(
+        and(
+          eq(productBranch.organizationId, organizationId),
+          inArray(productBranch.productId, [...productIds]),
+          inArray(productBranch.branchId, [...branchIds]),
+        ),
+      )
+      .orderBy(asc(branch.name), asc(branch.id));
+    return rows.map((r) => ({
+      ...r,
+      quantity: decimalText(r.quantity)!,
+      averageCost: costText(r.averageCost),
+    }));
+  }
+
   async activeBranches(organizationId: string): Promise<{ id: string; name: string }[]> {
     return this.db
       .select({ id: branch.id, name: branch.name })

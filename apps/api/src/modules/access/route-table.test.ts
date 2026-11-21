@@ -49,6 +49,8 @@ const EXPECTED = {
   'POST productos': 'permission:producto.crear',
   'PATCH productos/:id': 'permission:producto.editar',
   'GET productos/:id': 'permission:producto.ver',
+  'GET catalog/search': 'permission:producto.ver',
+  'GET catalog/products/:id/equivalents': 'permission:producto.ver',
   'POST categorias': 'permission:categoria.gestionar',
   'GET categorias': 'permission:producto.ver',
   'PUT categorias/:id/margen-minimo': 'permission:precio.editar',

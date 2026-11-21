@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
-// Contrato del buscador (CLAUDE.md §7, BUS-01..06, ADR-027). Sin endpoint todavía: la API lo usará
-// tal cual y docs/api/buscador.openapi.json se genera desde aquí (ADR-002).
+// Contrato del buscador (CLAUDE.md §7, BUS-01..06, ADR-027). La API lo usa tal cual y
+// docs/api/buscador.openapi.json se genera desde aquí (ADR-002).
 
 // Dinero y cantidades viajan como string (ADR-004).
 const money = z.string().regex(/^\d+\.\d{2}$/);
@@ -96,8 +96,16 @@ const costFields = {
     .describe('Fracción del precio según ADR-015. Requiere producto.ver_costo.'),
 };
 
-export const catalogSearchItemBasic = z.strictObject(basicItemFields);
-export const catalogSearchItemWithCost = z.strictObject({ ...basicItemFields, ...costFields });
+// Exactas: todas las palabras, o el código completo. Parciales: parecidas por palabra, o el código por
+// prefijo; van debajo de las exactas (ADR-027 §8). Los equivalentes no llevan este campo.
+const matchField = {
+  match: z.enum(['EXACT', 'PARTIAL']).describe('PARTIAL: va debajo de las exactas (ADR-027 §8).'),
+};
+
+const productItemBasic = z.strictObject(basicItemFields);
+const productItemWithCost = z.strictObject({ ...basicItemFields, ...costFields });
+export const catalogSearchItemBasic = productItemBasic.extend(matchField);
+export const catalogSearchItemWithCost = productItemWithCost.extend(matchField);
 
 const facetValue = z.strictObject({ id: z.uuid(), name: z.string(), count: z.number().int() });
 const facets = z.strictObject({
@@ -152,11 +160,11 @@ const equivalenceFields = {
 export const productEquivalentsResponse = z.discriminatedUnion('view', [
   z.strictObject({
     view: z.literal('BASIC'),
-    items: z.array(catalogSearchItemBasic.extend(equivalenceFields)),
+    items: z.array(productItemBasic.extend(equivalenceFields)),
   }),
   z.strictObject({
     view: z.literal('WITH_COST'),
-    items: z.array(catalogSearchItemWithCost.extend(equivalenceFields)),
+    items: z.array(productItemWithCost.extend(equivalenceFields)),
   }),
 ]);
 export type ProductEquivalentsResponse = z.infer<typeof productEquivalentsResponse>;

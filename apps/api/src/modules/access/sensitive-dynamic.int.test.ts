@@ -206,7 +206,23 @@ describe('barrido dinámico de cost* y margin* (B6-14)', () => {
       [DEV_SEED.organization.id, quoteId, productId],
     );
 
+    // Un equivalente con stock, para que el buscador y los equivalentes devuelvan filas con costo.
+    const [{ id: twinId }] = (
+      await conn.pool.query<{ id: string }>(
+        "insert into product (organization_id, sku, name) values ($1, 'BARRIDO-2', 'Filtro barrido gemelo') returning id",
+        [DEV_SEED.organization.id],
+      )
+    ).rows as [{ id: string }];
+    const [a, b] = [productId, twinId].sort();
+    await conn.pool.query(
+      `insert into product_equivalence (organization_id, product_a_id, product_b_id, type)
+       values ($1, $2, $3, 'IDENTICAL')`,
+      [DEV_SEED.organization.id, a, b],
+    );
+
     const withData: Record<string, string> = {
+      'catalog/search': 'catalog/search?q=filtro%20barrido',
+      'catalog/products/:id/equivalents': `catalog/products/${twinId}/equivalents`,
       'productos/:id/kardex': `productos/${productId}/kardex?branchId=${sc1!.id}`,
       'compras/:id': `compras/${purchaseId}`,
       'ventas/:id': `ventas/${saleId}`,

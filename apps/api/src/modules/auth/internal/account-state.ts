@@ -77,6 +77,19 @@ export async function accessibleBranchIds(db: Executor, account: AccountState): 
   return rows.map((r) => r.id).sort();
 }
 
+/** Las mismas sucursales que accessibleBranchIds, con código y nombre, ordenadas por nombre. */
+export async function accessibleBranches(
+  db: Executor,
+  account: AccountState,
+): Promise<{ id: string; code: string; name: string }[]> {
+  return db
+    .selectDistinct({ id: branch.id, code: branch.code, name: branch.name })
+    .from(branch)
+    .innerJoin(userRoleAssignment, and(eq(userRoleAssignment.userId, account.id), opensBranch))
+    .where(and(eq(branch.organizationId, account.organizationId), eq(branch.active, true)))
+    .orderBy(branch.name, branch.id);
+}
+
 // La sucursal activa accesible con ese código, o null: una ajena y una inexistente dan lo mismo.
 export async function accessibleBranchIdByCode(
   db: Executor,
