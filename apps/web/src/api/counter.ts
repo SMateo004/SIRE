@@ -217,3 +217,22 @@ export const convertQuote = (id: string, input: Omit<SaleInput, 'lines'>) =>
     body: input,
     schema: saleSchema,
   });
+
+const priceSchema = z.object({
+  price: z.string(),
+  priceStatus: z.enum(['PRICE_PENDING', 'SELLABLE']),
+  createdAt: z.string(),
+});
+
+export const fetchPrice = (productId: string) =>
+  authedRequest(`/productos/${encodeURIComponent(productId)}/precios`, {
+    schema: z.object({ current: priceSchema.nullable() }),
+  });
+
+/** F13: el precio aprobado vuelve vendible el producto (precio.editar). */
+export const setPrice = (productId: string, body: { price: string; reason?: string }) =>
+  authedRequest(`/productos/${encodeURIComponent(productId)}/precio`, {
+    method: 'POST',
+    body,
+    schema: priceSchema,
+  });

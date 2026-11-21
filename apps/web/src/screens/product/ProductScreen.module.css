@@ -12,6 +12,13 @@
   background: var(--color-surface);
 }
 
+.price {
+  padding: var(--space-6);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
 .subtitle {
   font-size: var(--text-lg);
   font-weight: var(--weight-strong);

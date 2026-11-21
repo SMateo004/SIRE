@@ -62,6 +62,7 @@ function setUp(permissions: string[], routes: Record<string, Handler> = {}) {
     'GET /marcas': () => json([BRAND]),
     'GET /categorias': () => json([CATEGORY]),
     [`GET /productos/${PRODUCT_ID}`]: () => json(product()),
+    [`GET /productos/${PRODUCT_ID}/precios`]: () => json({ current: null, history: [] }),
     ...routes,
   });
 }
@@ -154,6 +155,47 @@ describe('alta y edición de productos', () => {
       locations: [{ branchId: SC2.id, location: 'B-7' }],
       reason: 'Cambio de proveedor',
     });
+  });
+
+  it('precio de venta (F13): con precio.editar se fija aparte y vuelve vendible el producto', async () => {
+    const api = setUp(ADMIN_PERMISSIONS, {
+      [`POST /productos/${PRODUCT_ID}/precio`]: () =>
+        json(
+          {
+            productId: PRODUCT_ID,
+            price: '60.0000',
+            priceStatus: 'SELLABLE',
+            approvedByUserId: crypto.randomUUID(),
+            reason: 'Lista de noviembre',
+            createdAt: '2026-11-21T12:00:00.000Z',
+          },
+          201,
+        ),
+    });
+    await openScreen(`/productos?id=${PRODUCT_ID}`, 'Productos');
+    const form = await screen.findByRole('form', { name: 'Precio de venta' });
+    expect(
+      within(form).getByText('Sin precio aprobado: el producto no se puede vender.'),
+    ).toBeTruthy();
+
+    fireEvent.change(within(form).getByLabelText('Precio nuevo (Bs)'), { target: { value: '60' } });
+    fireEvent.change(within(form).getByLabelText('Motivo del precio (opcional)'), {
+      target: { value: 'Lista de noviembre' },
+    });
+    fireEvent.click(within(form).getByRole('button', { name: 'Aprobar precio' }));
+
+    expect(await within(form).findByText('Precio vigente: Bs 60,00.')).toBeTruthy();
+    expect(api.requests('POST', `/productos/${PRODUCT_ID}/precio`)[0]!.body).toEqual({
+      price: '60',
+      reason: 'Lista de noviembre',
+    });
+  });
+
+  it('sin precio.editar no se ofrece fijar el precio', async () => {
+    setUp(EDITOR);
+    await openScreen(`/productos?id=${PRODUCT_ID}`, 'Productos');
+    await screen.findByDisplayValue('Bujía iridio Kalmar');
+    expect(screen.queryByRole('form', { name: 'Precio de venta' })).toBeNull();
   });
 
   it('sin cambios no envía nada', async () => {

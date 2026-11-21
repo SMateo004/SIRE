@@ -10,13 +10,14 @@ import {
   type Product,
   updateProduct,
 } from '../../api/counter';
-import { ApiError } from '../../api/errors';
 import { percentToRate, rateToPercent } from '../../counter/rules';
 import { Button } from '../../design/Button';
 import { Field } from '../../design/Field';
 import { Notice } from '../../design/Notice';
 import { Select } from '../../design/Select';
 import { CounterLayout } from '../counter/CounterLayout';
+import { describeError } from './describe-error';
+import { PriceForm } from './PriceForm';
 import { ProductPicker } from '../counter/ProductPicker';
 import styles from './ProductScreen.module.css';
 
@@ -30,13 +31,6 @@ const CODE_LABELS: Record<CodeType, string> = {
   EAN: 'EAN (código de barras)',
   OTHER: 'Otro',
 };
-
-/** El mensaje de la API con sus observaciones, sin textos internos de otros errores. */
-export function describeError(error: unknown, fallback: string): string {
-  if (!(error instanceof ApiError)) return fallback;
-  if (error.issues.length === 0) return error.message;
-  return `${error.message}: ${error.issues.map((i) => i.message).join('; ')}`;
-}
 
 function Products({ me }: { me: Me }) {
   const { id }: { id?: string } = useSearch({ strict: false });
@@ -57,7 +51,12 @@ function Products({ me }: { me: Me }) {
       )}
       <Notice tone="success">{id ? created : ''}</Notice>
       {id ? (
-        <ProductForm key={id} me={me} id={id} />
+        <>
+          <ProductForm key={id} me={me} id={id} />
+          {me.permissions.includes('precio.editar') && (
+            <PriceForm key={`precio-${id}`} productId={id} />
+          )}
+        </>
       ) : canCreate ? (
         <ProductForm
           key="nuevo"
