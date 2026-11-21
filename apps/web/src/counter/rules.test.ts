@@ -1,0 +1,187 @@
+import { describe, expect, it } from 'vitest';
+import { ApiError } from '../api/errors';
+import {
+  canSeeCost,
+  needsEquivalents,
+  percentToRate,
+  previewRealCosts,
+  rateToPercent,
+  saleOutcome,
+  screensFor,
+  splitMatches,
+  totalStock,
+} from './rules';
+
+const SELLER = ['producto.ver', 'stock.ver', 'stock.ver_otras_sucursales', 'venta.crear'];
+const ADMIN = [
+  ...SELLER,
+  'producto.ver_costo',
+  'producto.crear',
+  'producto.editar',
+  'compra.crear',
+  'compra.registrar_costo',
+  'compra.confirmar',
+  'venta.bajo_margen',
+];
+
+const error = (status: number, code: string) =>
+  new ApiError({ status, code, message: `mensaje de ${code}` });
+
+describe('pantallas del mostrador según permisos', () => {
+  it('el vendedor ve buscar, venta, cotización y stock; no compra ni productos', () => {
+    expect(screensFor(SELLER).map((s) => s.path)).toEqual([
+      '/buscar',
+      '/venta',
+      '/cotizacion',
+      '/stock',
+    ]);
+  });
+
+  it('el admin ve todas', () => {
+    expect(screensFor(ADMIN).map((s) => s.path)).toEqual([
+      '/buscar',
+      '/venta',
+      '/cotizacion',
+      '/compra',
+      '/productos',
+      '/stock',
+    ]);
+  });
+
+  it('compra pide compra.crear, compra.registrar_costo y compra.confirmar juntos', () => {
+    const almost = ADMIN.filter((p) => p !== 'compra.confirmar');
+    expect(screensFor(almost).map((s) => s.path)).not.toContain('/compra');
+  });
+
+  it('productos con producto.crear o con producto.editar', () => {
+    expect(screensFor(['producto.ver', 'producto.editar']).map((s) => s.path)).toContain(
+      '/productos',
+    );
+    expect(screensFor(['producto.ver', 'producto.crear']).map((s) => s.path)).toContain(
+      '/productos',
+    );
+    expect(screensFor(['producto.ver']).map((s) => s.path)).not.toContain('/productos');
+  });
+
+  it('sin producto.ver no hay búsqueda, venta ni cotización', () => {
+    expect(screensFor(['stock.ver', 'venta.crear']).map((s) => s.path)).toEqual(['/stock']);
+  });
+
+  it('el costo solo con producto.ver_costo', () => {
+    expect(canSeeCost(SELLER)).toBe(false);
+    expect(canSeeCost([...SELLER, 'compra.registrar_costo', 'margen.ver'])).toBe(false);
+    expect(canSeeCost(ADMIN)).toBe(true);
+  });
+});
+
+describe('resultado de una venta y alerta de margen', () => {
+  it('completada sobre el mínimo: lista', () => {
+    expect(saleOutcome({ sale: { belowMinimum: false } })).toEqual({ kind: 'DONE' });
+  });
+
+  it('completada bajo el mínimo con el interruptor apagado: alerta, pero queda registrada', () => {
+    expect(saleOutcome({ sale: { belowMinimum: true } })).toEqual({ kind: 'DONE_BELOW_MARGIN' });
+  });
+
+  it('interruptor encendido sin permiso: hace falta un administrador', () => {
+    expect(saleOutcome({ error: error(403, 'BELOW_MARGIN_AUTHORIZATION_REQUIRED') })).toEqual({
+      kind: 'NEEDS_ADMIN',
+    });
+  });
+
+  it('interruptor encendido con permiso: pide el motivo', () => {
+    expect(saleOutcome({ error: error(422, 'BELOW_MARGIN_REASON_REQUIRED') })).toEqual({
+      kind: 'NEEDS_REASON',
+    });
+  });
+
+  it('cualquier otro error se muestra con el mensaje de la API', () => {
+    expect(saleOutcome({ error: error(409, 'INSUFFICIENT_STOCK') })).toEqual({
+      kind: 'ERROR',
+      message: 'mensaje de INSUFFICIENT_STOCK',
+    });
+    expect(saleOutcome({ error: error(403, 'FORBIDDEN') })).toEqual({
+      kind: 'ERROR',
+      message: 'mensaje de FORBIDDEN',
+    });
+  });
+
+  it('un error que no es de la API no muestra su texto', () => {
+    expect(saleOutcome({ error: new Error('detalle interno') })).toEqual({
+      kind: 'ERROR',
+      message: 'No se pudo registrar la venta. Vuelve a intentarlo.',
+    });
+  });
+});
+
+describe('resultados de búsqueda', () => {
+  const item = (match: 'EXACT' | 'PARTIAL', id: string) => ({ match, id });
+
+  it('separa exactas y parciales, en el orden recibido', () => {
+    const { exact, partial } = splitMatches([
+      item('EXACT', 'a'),
+      item('EXACT', 'b'),
+      item('PARTIAL', 'c'),
+    ]);
+    expect(exact.map((i) => i.id)).toEqual(['a', 'b']);
+    expect(partial.map((i) => i.id)).toEqual(['c']);
+  });
+
+  it('el stock total suma las sucursales visibles', () => {
+    expect(totalStock({ stock: [{ quantity: '2.000' }, { quantity: '3.000' }] })).toBe(5);
+    expect(totalStock({ stock: [] })).toBe(0);
+  });
+
+  it('equivalentes solo si no hay stock en ninguna sucursal y el producto los tiene', () => {
+    expect(needsEquivalents({ stock: [{ quantity: '0.000' }], hasEquivalents: true })).toBe(true);
+    expect(needsEquivalents({ stock: [{ quantity: '1.000' }], hasEquivalents: true })).toBe(false);
+    expect(needsEquivalents({ stock: [{ quantity: '0.000' }], hasEquivalents: false })).toBe(false);
+  });
+});
+
+describe('vista previa del costo real de la compra', () => {
+  it('prorratea con la misma regla que la API (mayor resto) y divide por la cantidad', () => {
+    expect(
+      previewRealCosts(
+        [
+          { quantity: '10', unitCost: '1' },
+          { quantity: '20', unitCost: '1' },
+          { quantity: '10', unitCost: '1' },
+        ],
+        [{ amount: '0.10', allocation: 'BY_VALUE' }],
+      ),
+    ).toEqual(['1.0030', '1.0025', '1.0020']);
+  });
+
+  it('sin costos adicionales, el costo real es el de compra', () => {
+    expect(previewRealCosts([{ quantity: '4', unitCost: '12.5' }], [])).toEqual(['12.5000']);
+  });
+
+  it('con un dato inválido o incompleto no hay vista previa', () => {
+    expect(previewRealCosts([{ quantity: '', unitCost: '1' }], [])).toBeNull();
+    expect(previewRealCosts([{ quantity: '2', unitCost: 'x' }], [])).toBeNull();
+    expect(
+      previewRealCosts([{ quantity: '2', unitCost: '1' }], [{ amount: '', allocation: 'BY_UNIT' }]),
+    ).toBeNull();
+  });
+});
+
+describe('margen mínimo en porcentaje', () => {
+  it('el porcentaje se envía como tasa con 4 decimales, como pide la API', () => {
+    expect(percentToRate('25')).toBe('0.2500');
+    expect(percentToRate('12.5')).toBe('0.1250');
+    expect(percentToRate('0')).toBe('0.0000');
+    expect(percentToRate('99.99')).toBe('0.9999');
+  });
+
+  it('fuera de 0 a 99,99 % o con más de 2 decimales no hay tasa', () => {
+    for (const bad of ['100', '120', '-1', '12.345', 'abc', '']) {
+      expect(percentToRate(bad), bad).toBeNull();
+    }
+  });
+
+  it('la tasa guardada se muestra como porcentaje sin ceros de más', () => {
+    expect(rateToPercent('0.2500')).toBe('25');
+    expect(rateToPercent('0.1250')).toBe('12.5');
+  });
+});

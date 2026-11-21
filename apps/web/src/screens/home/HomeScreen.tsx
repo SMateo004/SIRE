@@ -1,5 +1,7 @@
+import { Link } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
+import { type CounterScreen, screensFor } from '../../counter/rules';
 import { Button } from '../../design/Button';
 import { Card } from '../../design/Card';
 import { Notice } from '../../design/Notice';
@@ -8,11 +10,15 @@ import { signOut } from '../../session/sign-out';
 import styles from './HomeScreen.module.css';
 import { useStayOnBack } from './useStayOnBack';
 
-// Solo lo que esta pantalla muestra; el resto de la respuesta de /auth/me no se usa todavía.
-const meResponse = z.object({ user: z.object({ username: z.string() }) });
+// Solo lo que esta pantalla muestra. Los permisos ordenan el menú; quien los hace cumplir es la API.
+const meResponse = z.object({
+  user: z.object({ username: z.string() }),
+  permissions: z.array(z.string()).default([]),
+});
 
 export function HomeScreen() {
   const [username, setUsername] = useState<string | null>(null);
+  const [screens, setScreens] = useState<CounterScreen[]>([]);
   const [notice, setNotice] = useState('');
   const [signingOut, setSigningOut] = useState(false);
   useStayOnBack();
@@ -20,7 +26,11 @@ export function HomeScreen() {
   useEffect(() => {
     let mounted = true;
     authedRequest('/auth/me', { schema: meResponse }).then(
-      ({ user }) => mounted && setUsername(user.username),
+      ({ user, permissions }) => {
+        if (!mounted) return;
+        setUsername(user.username);
+        setScreens(screensFor(permissions));
+      },
       () => mounted && setNotice('No se pudieron cargar los datos de la sesión.'),
     );
     return () => {
@@ -49,6 +59,19 @@ export function HomeScreen() {
           <p>
             Sesión iniciada como <strong>{username}</strong>.
           </p>
+        )}
+        {screens.length > 0 && (
+          <nav aria-label="Mostrador">
+            <ul className={styles.links}>
+              {screens.map((s) => (
+                <li key={s.path}>
+                  <Link to={s.path} className={styles.link}>
+                    {s.title}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </nav>
         )}
         <Button variant="secondary" loading={signingOut} onClick={() => void leave()}>
           Salir

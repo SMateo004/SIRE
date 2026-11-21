@@ -1,0 +1,140 @@
+import { allocateExtraCosts, money, realUnitCosts } from '@sisrep/shared';
+import { ApiError } from '../api/errors';
+
+// Reglas de la interfaz del mostrador. Solo ordenan lo que se muestra: quien hace cumplir permisos,
+// márgenes y costos es la API (ADR-005, ADR-006). La fórmula del margen no se recalcula aquí
+// (CLAUDE.md §3): la alerta sale de la respuesta de la venta.
+
+export type CounterPath =
+  '/buscar' | '/venta' | '/cotizacion' | '/compra' | '/productos' | '/stock';
+
+export interface CounterScreen {
+  path: CounterPath;
+  title: string;
+}
+
+type Need = { all: readonly string[] } | { any: readonly string[] };
+
+const SCREENS: readonly (CounterScreen & { need: Need })[] = [
+  { path: '/buscar', title: 'Buscar repuestos', need: { all: ['producto.ver'] } },
+  { path: '/venta', title: 'Venta rápida', need: { all: ['producto.ver', 'venta.crear'] } },
+  { path: '/cotizacion', title: 'Cotización', need: { all: ['producto.ver', 'venta.crear'] } },
+  // La API pide los tres permisos para registrar una compra (A-M18).
+  {
+    path: '/compra',
+    title: 'Compra',
+    need: { all: ['producto.ver', 'compra.crear', 'compra.registrar_costo', 'compra.confirmar'] },
+  },
+  { path: '/productos', title: 'Productos', need: { any: ['producto.crear', 'producto.editar'] } },
+  { path: '/stock', title: 'Stock por sucursal', need: { all: ['stock.ver'] } },
+];
+
+export const COUNTER_TITLES = Object.fromEntries(SCREENS.map((s) => [s.path, s.title])) as Record<
+  CounterPath,
+  string
+>;
+
+const meets = (permissions: readonly string[], need: Need) =>
+  'all' in need
+    ? need.all.every((p) => permissions.includes(p))
+    : need.any.some((p) => permissions.includes(p));
+
+/** Las pantallas que el usuario puede usar, en el orden del menú. */
+export function screensFor(permissions: readonly string[]): CounterScreen[] {
+  return SCREENS.filter((s) => meets(permissions, s.need)).map(({ path, title }) => ({
+    path,
+    title,
+  }));
+}
+
+/** Costos y costo real solo con producto.ver_costo (CLAUDE.md §4). */
+export function canSeeCost(permissions: readonly string[]): boolean {
+  return permissions.includes('producto.ver_costo');
+}
+
+export type SaleOutcome =
+  | { kind: 'DONE' }
+  | { kind: 'DONE_BELOW_MARGIN' }
+  | { kind: 'NEEDS_ADMIN' }
+  | { kind: 'NEEDS_REASON' }
+  | { kind: 'ERROR'; message: string };
+
+/**
+ * Qué hacer con la respuesta de POST /ventas (o de convertir una cotización):
+ * - interruptor apagado: la venta queda y se alerta si quedó bajo el mínimo;
+ * - interruptor encendido sin venta.bajo_margen: hace falta un administrador (403);
+ * - interruptor encendido con el permiso: hace falta el motivo (422).
+ */
+export function saleOutcome(
+  result: { sale: { belowMinimum: boolean } } | { error: unknown },
+): SaleOutcome {
+  if ('sale' in result) return { kind: result.sale.belowMinimum ? 'DONE_BELOW_MARGIN' : 'DONE' };
+  const { error } = result;
+  if (!(error instanceof ApiError)) {
+    return { kind: 'ERROR', message: 'No se pudo registrar la venta. Vuelve a intentarlo.' };
+  }
+  if (error.code === 'BELOW_MARGIN_AUTHORIZATION_REQUIRED') return { kind: 'NEEDS_ADMIN' };
+  if (error.code === 'BELOW_MARGIN_REASON_REQUIRED') return { kind: 'NEEDS_REASON' };
+  return { kind: 'ERROR', message: error.message };
+}
+
+/** Exactas y parciales, cada grupo en el orden en que llegó (ADR-027 §8). */
+export function splitMatches<T extends { match: 'EXACT' | 'PARTIAL' }>(items: readonly T[]) {
+  return {
+    exact: items.filter((i) => i.match === 'EXACT'),
+    partial: items.filter((i) => i.match === 'PARTIAL'),
+  };
+}
+
+export function totalStock(item: { stock: readonly { quantity: string }[] }): number {
+  return item.stock.reduce((sum, s) => sum + Number(s.quantity), 0);
+}
+
+/** Sin stock en ninguna sucursal visible y con equivalentes registrados (CLAUDE.md §7). */
+export function needsEquivalents(item: {
+  stock: readonly { quantity: string }[];
+  hasEquivalents: boolean;
+}): boolean {
+  return item.hasEquivalents && totalStock(item) === 0;
+}
+
+const QUANTITY = /^\d{1,11}$/;
+const UNIT_COST = /^\d{1,12}(\.\d{1,4})?$/;
+const AMOUNT = /^\d{1,12}(\.\d{1,2})?$/;
+
+/**
+ * Costo real unitario de cada línea con las funciones de la API (@sisrep/shared): mayor resto al
+ * centavo y 4 decimales. Null mientras falte un dato o alguno no sea válido.
+ */
+export function previewRealCosts(
+  lines: readonly { quantity: string; unitCost: string }[],
+  extras: readonly { amount: string; allocation: 'BY_VALUE' | 'BY_UNIT' }[],
+): string[] | null {
+  if (lines.length === 0) return null;
+  if (lines.some((l) => !QUANTITY.test(l.quantity) || Number(l.quantity) === 0)) return null;
+  if (lines.some((l) => !UNIT_COST.test(l.unitCost))) return null;
+  if (extras.some((e) => !AMOUNT.test(e.amount) || Number(e.amount) === 0)) return null;
+  try {
+    const allocated = allocateExtraCosts(
+      lines,
+      extras.map((e) => ({ amount: e.amount, method: e.allocation })),
+    );
+    return realUnitCosts(lines, allocated);
+  } catch {
+    return null;
+  }
+}
+
+const PERCENT = /^\d{1,2}(\.\d{1,2})?$/;
+
+/** "25" → "0.2500": la API guarda el margen como tasa, 0 ≤ m < 1 y hasta 4 decimales. */
+export function percentToRate(percent: string): string | null {
+  const text = percent.trim();
+  if (!PERCENT.test(text)) return null;
+  return money(text).div(100).toFixed(4);
+}
+
+/** "0.2500" → "25". */
+export function rateToPercent(rate: string): string {
+  return money(rate).times(100).toFixed();
+}

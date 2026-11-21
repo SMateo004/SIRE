@@ -45,8 +45,9 @@ function stubApi(
   return fetchMock;
 }
 
-function meOf(username: string) {
+function meOf(username: string, permissions?: string[]) {
   return json({
+    ...(permissions && { permissions, branches: [] }),
     user: { id: crypto.randomUUID(), username, status: 'ACTIVE' },
     organizationId: crypto.randomUUID(),
     sessionId: crypto.randomUUID(),
@@ -70,6 +71,20 @@ describe('inicio', () => {
     await openHome();
 
     expect(await screen.findByText(username)).toBeTruthy();
+  });
+
+  it('lleva a las pantallas del mostrador que el usuario puede usar', async () => {
+    stubApi(() => meOf('vendedor.ficticio', ['producto.ver', 'venta.crear']));
+    await openHome();
+
+    const nav = await screen.findByRole('navigation', { name: 'Mostrador' });
+    expect(
+      Array.from(nav.querySelectorAll('a')).map((a) => [a.textContent, a.getAttribute('href')]),
+    ).toEqual([
+      ['Buscar repuestos', '/buscar'],
+      ['Venta rápida', '/venta'],
+      ['Cotización', '/cotizacion'],
+    ]);
   });
 
   it('si /auth/me falla lo dice y deja salir', async () => {

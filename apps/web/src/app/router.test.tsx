@@ -4,8 +4,8 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
 import { afterEach, describe, expect, it } from 'vitest';
 import { clearAccessToken, setAccessToken } from '../session/access-token';
-import { LOGIN_PATH, type ScreenPath, screenForScope } from '../session/scope-screen';
-import { createAppRouter, SCREEN_TITLES } from './router';
+import { isAllowedPath, LOGIN_PATH, screenForScope } from '../session/scope-screen';
+import { type AppPath, COUNTER_PATHS, createAppRouter, SCREEN_TITLES } from './router';
 
 afterEach(() => {
   cleanup();
@@ -13,7 +13,7 @@ afterEach(() => {
 });
 
 const SCOPES: (TokenScope | null)[] = ['full', 'password_change', 'mfa_enroll', 'mfa_verify', null];
-const PATHS = [...(Object.keys(SCREEN_TITLES) as ScreenPath[]), '/ruta/que/no-existe'];
+const PATHS = [...(Object.keys(SCREEN_TITLES) as AppPath[]), '/ruta/que/no-existe'];
 
 const cases = SCOPES.flatMap((scope) => PATHS.map((path) => [scope, path] as const));
 
@@ -29,7 +29,7 @@ async function open(path: string) {
   return { history, router };
 }
 
-function expectOnlyScreen(path: ScreenPath) {
+function expectOnlyScreen(path: AppPath) {
   expect(screen.getAllByRole('heading', { level: 1 }).map((title) => title.textContent)).toEqual([
     SCREEN_TITLES[path],
   ]);
@@ -41,7 +41,10 @@ describe('guardias de ruta', () => {
 
     const { router } = await open(path);
 
-    const allowed = screenForScope(scope);
+    // Con la sesión completa también se puede estar en las pantallas del mostrador.
+    const allowed = isAllowedPath(scope, path, COUNTER_PATHS)
+      ? (path as AppPath)
+      : screenForScope(scope);
     expect(router.state.location.pathname).toBe(allowed);
     expectOnlyScreen(allowed);
   });
