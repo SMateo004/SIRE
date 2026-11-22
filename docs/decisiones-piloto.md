@@ -501,6 +501,9 @@ Decisiones de la rama `feat/mostrador-web` (informe en `docs/informes/mostrador-
 | MW-8 | Precio de venta | Se aprueba desde la edición del producto con `precio.editar` (F13). El margen mínimo propio se escribe en porcentaje y viaja como tasa con 4 decimales |
 | MW-9 | Cotización imprimible | La vista imprimible la arma la web con los datos de `GET /cotizaciones/:id` y CSS de impresión. No usa el HTML de `/cotizaciones/:id/imprimir` |
 | MW-10 | Total en pantalla | La venta muestra un total estimado (precio × cantidad) mientras se arma. El total que vale, con descuentos e impuestos, es el de la respuesta de la API |
+| MW-11 | Historial de impuestos y tipo de cambio | Se guardan en `organization_setting` (`sales.taxes` y `purchases.exchange_rate`). El historial es el de la auditoría (`setting.changed` con antes, después y motivo obligatorio), no una tabla versionada con vigencias como pide `CLAUDE.md` §6 (`regla_tributaria`). Cada venta congela las tasas que usó, así que cambiarlas no altera ventas pasadas |
+| MW-12 | Tipo de cambio | Solo de referencia: bolivianos por 1 USD, 4 decimales, con `tipo_cambio.gestionar`. Ningún cálculo lo usa todavía (las compras son en BOB, decisión 25) |
+| MW-13 | Caja del día | Es un reporte de solo lectura: no se registra un cierre, no hay arqueo ni diferencia contada. El día es el de Bolivia por la fecha de la venta. Una venta anulada se lista, pero no suma. Las devoluciones del día en la sucursal se restan del efectivo esperado, porque la devolución no guarda la forma de pago. Pide `reporte.ver`, que es de organización: permite ver cualquier sucursal activa de la organización |
 
 ### Contradicciones abiertas de este trabajo
 
