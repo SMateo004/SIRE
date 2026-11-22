@@ -72,3 +72,8 @@ export function addStockRows(branchCode: string, prefix: string, count: number) 
     [branchCode, prefix, count],
   );
 }
+
+/** Una categoría de primer nivel (la web todavía no tiene pantalla de categorías). */
+export function addCategory(name: string) {
+  sql(`insert into category (organization_id, name) select id, $1 from organization`, [name]);
+}
