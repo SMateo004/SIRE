@@ -105,24 +105,23 @@ describe('compra con costos adicionales', () => {
     });
   });
 
-  it('sin producto.ver_costo no hay costo real: ni vista previa ni resultado', async () => {
-    setUp(BUYER_WITHOUT_COST, () => json(purchase(false), 201));
+  it('con compra.registrar_costo y sin producto.ver_costo ve el costo real de su compra (C-7)', async () => {
+    setUp(BUYER_WITHOUT_COST, () => json(purchase(true), 201));
     await openScreen('/compra', 'Compra');
     await add('bujia');
-    set('Cantidad de Bujía iridio Kalmar', '2');
-    set('Costo unitario de Bujía iridio Kalmar (Bs)', '5');
+    set('Cantidad de Bujía iridio Kalmar', '10');
+    set('Costo unitario de Bujía iridio Kalmar (Bs)', '1');
     const table = screen.getByRole('table', { name: 'Líneas de la compra' });
     expect(
       within(table)
         .getAllByRole('columnheader')
         .map((c) => c.textContent),
-    ).not.toContain('Costo real (vista previa)');
-    expect(screen.queryByText(/Costo real/)).toBeNull();
+    ).toContain('Costo real (vista previa)');
+    expect(within(table).getByText('Bs 1,0000')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Registrar compra' }));
 
-    expect(await screen.findByText('Compra registrada.')).toBeTruthy();
-    expect(screen.queryByRole('list', { name: 'Costo real por unidad' })).toBeNull();
+    expect(await screen.findByRole('list', { name: 'Costo real por unidad' })).toBeTruthy();
   });
 
   it('con un dato incompleto la vista previa espera, y la API explica el rechazo', async () => {

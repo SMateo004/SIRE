@@ -52,6 +52,14 @@ export function canSeeCost(permissions: readonly string[]): boolean {
   return permissions.includes('producto.ver_costo');
 }
 
+/**
+ * Costo real de la compra que se registra: también con compra.registrar_costo, que no abre costos
+ * fuera de la compra (CLAUDE.md §4, C-7). La API aplica la misma regla en /compras.
+ */
+export function canSeePurchaseCost(permissions: readonly string[]): boolean {
+  return canSeeCost(permissions) || permissions.includes('compra.registrar_costo');
+}
+
 export type SaleOutcome =
   | { kind: 'DONE' }
   | { kind: 'DONE_BELOW_MARGIN' }

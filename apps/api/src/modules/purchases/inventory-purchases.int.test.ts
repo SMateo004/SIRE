@@ -494,6 +494,41 @@ describe('inventario y compras', () => {
     expect(audits).toEqual([{ action: 'stock.adjusted', reason: 'Conteo inicial' }]);
   });
 
+  it('con compra.registrar_costo ve el costo real de su compra, y ningún costo fuera de ella (CLAUDE.md §4, C-7)', async () => {
+    const buyer = await userWith([
+      'stock.ver',
+      'compra.crear',
+      'compra.registrar_costo',
+      'compra.confirmar',
+      'compra.recepcionar',
+    ]);
+    const p = await newProduct();
+    const created = await purchase(buyer, {
+      branchId: CENTRAL.id,
+      items: [{ productId: p, quantity: '4', unitCost: '10', location: 'Z-61' }],
+      extraCosts: [{ kind: 'FREIGHT', amount: '2.00', allocation: 'BY_VALUE' }],
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    expect(created.json<{ items: { realUnitCost?: string }[] }>().items[0]!.realUnitCost).toBe(
+      '10.5000',
+    );
+    const again = await f.get(`/api/v1/compras/${created.json<{ id: string }>().id}`, buyer);
+    expect(costKeysIn(again.json()).sort()).toEqual([
+      'allocatedExtra',
+      'extraCosts',
+      'realUnitCost',
+      'unitCost',
+    ]);
+    // Fuera de la compra, el costo sigue pidiendo producto.ver_costo.
+    for (const res of [
+      await f.get(`/api/v1/stock?productId=${p}`, buyer),
+      await f.get(`/api/v1/productos/${p}/kardex?branchId=${CENTRAL.id}`, buyer),
+    ]) {
+      expect(res.statusCode, res.body).toBeLessThan(300);
+      expect(costKeysIn(res.json())).toEqual([]);
+    }
+  });
+
   it('sin producto.ver_costo no viaja ningún costo, en ninguna respuesta', async () => {
     const employee = await userWith([
       'stock.ver',

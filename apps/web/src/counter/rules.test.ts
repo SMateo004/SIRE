@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ApiError } from '../api/errors';
 import {
   canSeeCost,
+  canSeePurchaseCost,
   needsEquivalents,
   percentToRate,
   previewRealCosts,
@@ -65,6 +66,14 @@ describe('pantallas del mostrador según permisos', () => {
 
   it('sin producto.ver no hay búsqueda, venta ni cotización', () => {
     expect(screensFor(['stock.ver', 'venta.crear']).map((s) => s.path)).toEqual(['/stock']);
+  });
+
+  it('el costo real de la compra también con compra.registrar_costo (CLAUDE.md §4, C-7)', () => {
+    expect(canSeePurchaseCost(['compra.registrar_costo'])).toBe(true);
+    expect(canSeePurchaseCost(['producto.ver_costo'])).toBe(true);
+    expect(canSeePurchaseCost(['compra.crear', 'compra.recepcionar', 'margen.ver'])).toBe(false);
+    // Fuera de la compra no abre nada.
+    expect(canSeeCost(['compra.registrar_costo'])).toBe(false);
   });
 
   it('el costo solo con producto.ver_costo', () => {

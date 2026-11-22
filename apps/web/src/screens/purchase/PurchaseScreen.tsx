@@ -9,7 +9,7 @@ import {
 } from '../../api/counter';
 import { ApiError } from '../../api/errors';
 import { formatBs } from '../../counter/format';
-import { canSeeCost, previewRealCosts } from '../../counter/rules';
+import { canSeePurchaseCost, previewRealCosts } from '../../counter/rules';
 import { Button } from '../../design/Button';
 import { Field } from '../../design/Field';
 import { Notice } from '../../design/Notice';
@@ -54,11 +54,11 @@ type Result = { realCosts: { name: string; cost: string }[] | null } | null;
 
 /**
  * Ingreso de mercadería en la sucursal activa con flete, aduana u otros costos (CLAUDE.md §2.4).
- * El costo real solo se ve con producto.ver_costo: la vista previa usa las mismas funciones de
+ * El costo real se ve con producto.ver_costo o compra.registrar_costo (C-7): la vista previa usa las mismas funciones de
  * @sisrep/shared que la API, y el valor que vale es el que la API devuelve al registrar.
  */
 function Purchase({ me }: { me: Me }) {
-  const showCost = canSeeCost(me.permissions);
+  const showCost = canSeePurchaseCost(me.permissions);
   const branch = me.branches.find((b) => b.id === me.activeBranchId);
   const [supplier, setSupplier] = useState('');
   const [lines, setLines] = useState<Line[]>([]);

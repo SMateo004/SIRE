@@ -48,10 +48,16 @@ export const AllowScopes = (...scopes: TokenScope[]) => SetMetadata(ALLOWED_SCOP
 // ADR-006 §4: campos de la respuesta que solo viajan con el permiso. Se acumulan: una ruta puede
 // declarar una regla por permiso.
 export const SENSITIVE_FIELDS = 'sisrep:sensitive-fields';
-export type SensitivePermission = Extract<PermissionKey, 'producto.ver_costo' | 'margen.ver'>;
+// compra.registrar_costo solo abre los costos de la propia compra (CLAUDE.md §4): se declara junto a
+// producto.ver_costo en las rutas de compras y en ninguna otra.
+export type SensitivePermission = Extract<
+  PermissionKey,
+  'producto.ver_costo' | 'margen.ver' | 'compra.registrar_costo'
+>;
 
 export interface SensitiveFieldRule {
-  permission: SensitivePermission;
+  /** Con una lista, alcanza con cualquiera de esos permisos. */
+  permission: SensitivePermission | readonly SensitivePermission[];
   fields: readonly string[];
 }
 
@@ -60,7 +66,10 @@ export function readSensitiveFields(handler: object): readonly SensitiveFieldRul
 }
 
 export const SensitiveFields =
-  (permission: SensitivePermission, fields: readonly string[]): MethodDecorator =>
+  (
+    permission: SensitivePermission | readonly SensitivePermission[],
+    fields: readonly string[],
+  ): MethodDecorator =>
   (_target, _key, descriptor) => {
     const handler = descriptor.value as object;
     const rule: SensitiveFieldRule = { permission, fields };

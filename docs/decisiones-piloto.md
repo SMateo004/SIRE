@@ -497,7 +497,7 @@ Decisiones de la rama `feat/mostrador-web` (informe en `docs/informes/mostrador-
 | MW-4 | Exactas y parciales | El contrato suma `match` (`EXACT` o `PARTIAL`). Si el texto tiene un dígito se prueba primero como código: el código completo es exacto y el prefijo es parcial. Sin coincidencias de código se busca como texto (ADR-027 §8). No se detecta el vehículo dentro del texto |
 | MW-5 | Permisos en `/auth/me` | La respuesta suma `branches` y `permissions` (los de sucursal, en la sucursal activa). La web los usa solo para ordenar el menú y las pantallas; quien hace cumplir es la API |
 | MW-6 | Venta bajo el margen con el interruptor encendido | La API solo acepta autorización de la propia sesión. Si el vendedor no tiene `venta.bajo_margen`, la web bloquea y ofrece guardar la venta como cotización; un ADMIN la convierte en venta desde su sesión, con motivo. No hay PIN de admin en el mostrador (D-06 sigue pendiente) |
-| MW-7 | Pantalla de compra | Se ofrece con `compra.crear`, `compra.registrar_costo` y `compra.confirmar`, que son los permisos que exige la API (IC-4). La vista previa y el costo real guardado solo se muestran con `producto.ver_costo`, como pidió el responsable. Ver la contradicción C-7 |
+| MW-7 | Pantalla de compra | Se ofrece con `compra.crear`, `compra.registrar_costo` y `compra.confirmar`, que son los permisos que exige la API (IC-4). La vista previa y el costo real guardado se muestran con `producto.ver_costo` o `compra.registrar_costo` (C-7, resuelta el 2026-11-22) |
 | MW-8 | Precio de venta | Se aprueba desde la edición del producto con `precio.editar` (F13). El margen mínimo propio se escribe en porcentaje y viaja como tasa con 4 decimales |
 | MW-9 | Cotización imprimible | La vista imprimible la arma la web con los datos de `GET /cotizaciones/:id` y CSS de impresión. No usa el HTML de `/cotizaciones/:id/imprimir` |
 | MW-10 | Total en pantalla | La venta muestra un total estimado (precio × cantidad) mientras se arma. El total que vale, con descuentos e impuestos, es el de la respuesta de la API |
@@ -506,7 +506,7 @@ Decisiones de la rama `feat/mostrador-web` (informe en `docs/informes/mostrador-
 
 | # | Qué choca | Con qué | Qué falta |
 |---|---|---|---|
-| C-7 | Pedido del responsable (2026-11-21): costo real de la compra "solo con `producto.ver_costo`" | `CLAUDE.md` §4: `compra.registrar_costo` "ve la vista previa del costo real de esa compra" | Que el dueño elija. Hoy, quien tiene `compra.registrar_costo` sin `producto.ver_costo` registra la compra sin ver el costo real. Cambiarlo es una línea (`canSeeCost` en `PurchaseScreen.tsx`), pero la respuesta de `POST /compras` tampoco trae el costo sin `producto.ver_costo` |
+| ~~C-7~~ | **Resuelta el 2026-11-22 según `CLAUDE.md` §4.** El pedido del 2026-11-21 mostraba el costo real de la compra solo con `producto.ver_costo` | `CLAUDE.md` §4: `compra.registrar_costo` ve la vista previa del costo real de esa compra | Nada. `POST /compras` y `GET /compras/:id` muestran los costos con cualquiera de los dos permisos (`@SensitiveFields` acepta una lista); el stock y el kardex siguen pidiendo `producto.ver_costo`. La web usa `canSeePurchaseCost`. Mutaciones M-C7 y W-05 |
 
 ## Preguntas abiertas (2026-11-14)
 

@@ -944,6 +944,15 @@ const MUTATIONS = [
     "          case 'SALE':\n            if (Math.random() > 2) await stock.recordMovement(tx, {",
     ['int-sales'],
   ),
+  // --- C-7: costo real de la compra con compra.registrar_costo (CLAUDE.md §4) ---
+  M(
+    'M-C7',
+    'Las rutas de compras ocultan el costo real a compra.registrar_costo',
+    'apps/api/src/modules/purchases/internal/purchase.controller.ts',
+    "const PURCHASE_COST_VIEWERS = ['producto.ver_costo', 'compra.registrar_costo'] as const;",
+    "const PURCHASE_COST_VIEWERS = ['producto.ver_costo'] as const;",
+    ['int-purchases'],
+  ),
   // --- S: buscador del catálogo y permisos de /auth/me ---
   M(
     'S-01',
@@ -1044,10 +1053,10 @@ const MUTATIONS = [
   ),
   M(
     'W-05',
-    'La compra muestra el costo real guardado sin producto.ver_costo',
-    `${WEB}/screens/purchase/PurchaseScreen.tsx`,
-    'realCosts: showCost',
-    'realCosts: true',
+    'El costo real de la compra exige producto.ver_costo (antes de C-7)',
+    RULES,
+    "return canSeeCost(permissions) || permissions.includes('compra.registrar_costo');",
+    'return canSeeCost(permissions);',
     ['web'],
   ),
   M(

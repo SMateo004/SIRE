@@ -20,6 +20,10 @@ const authOf = (request: FastifyRequest) => {
   return request.auth;
 };
 
+// CLAUDE.md §4 (C-7): compra.registrar_costo ve el costo real de la compra, sin ver costos fuera de
+// ella; producto.ver_costo los ve en todas partes.
+const PURCHASE_COST_VIEWERS = ['producto.ver_costo', 'compra.registrar_costo'] as const;
+
 @Controller('compras')
 export class PurchaseController {
   constructor(private readonly purchases: PurchaseService) {}
@@ -27,7 +31,7 @@ export class PurchaseController {
   @Post()
   @RequirePermission('compra.crear')
   @HttpCode(201)
-  @SensitiveFields('producto.ver_costo', PURCHASE_COST_FIELDS)
+  @SensitiveFields(PURCHASE_COST_VIEWERS, PURCHASE_COST_FIELDS)
   @ApiDoc({
     summary:
       'Ingreso de mercadería: compra confirmada con ítems y costos adicionales, prorrateados al centavo',
@@ -57,7 +61,7 @@ export class PurchaseController {
 
   @Get(':id')
   @RequirePermission('compra.crear')
-  @SensitiveFields('producto.ver_costo', PURCHASE_COST_FIELDS)
+  @SensitiveFields(PURCHASE_COST_VIEWERS, PURCHASE_COST_FIELDS)
   @ApiDoc({
     summary: 'Una compra con sus ítems; los costos solo con producto.ver_costo',
     tags: ['compras'],
