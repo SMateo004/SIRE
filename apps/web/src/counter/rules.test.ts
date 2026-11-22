@@ -3,6 +3,7 @@ import { ApiError } from '../api/errors';
 import {
   canSeeCost,
   canSeePurchaseCost,
+  configSections,
   needsEquivalents,
   percentToRate,
   previewRealCosts,
@@ -80,6 +81,37 @@ describe('pantallas del mostrador según permisos', () => {
     expect(canSeeCost(SELLER)).toBe(false);
     expect(canSeeCost([...SELLER, 'compra.registrar_costo', 'margen.ver'])).toBe(false);
     expect(canSeeCost(ADMIN)).toBe(true);
+  });
+});
+
+describe('configuración y caja', () => {
+  it('configuración con configuracion.gestionar, tipo_cambio.gestionar o precio.editar', () => {
+    for (const p of ['configuracion.gestionar', 'tipo_cambio.gestionar', 'precio.editar']) {
+      expect(
+        screensFor([p]).map((s) => s.path),
+        p,
+      ).toEqual(['/configuracion']);
+    }
+    expect(screensFor(SELLER).map((s) => s.path)).not.toContain('/configuracion');
+  });
+
+  it('caja del día con reporte.ver', () => {
+    expect(screensFor(['reporte.ver']).map((s) => s.path)).toEqual(['/caja']);
+    expect(screensFor(SELLER).map((s) => s.path)).not.toContain('/caja');
+  });
+
+  it('cada sección de configuración pide su permiso; leer márgenes pide margen.ver', () => {
+    const none = { margins: false, alertSwitch: false, taxes: false, exchangeRate: false };
+    expect(configSections([])).toEqual(none);
+    expect(configSections(['precio.editar'])).toEqual(none);
+    expect(configSections(['precio.editar', 'margen.ver'])).toEqual({ ...none, margins: true });
+    expect(configSections(['configuracion.gestionar'])).toEqual({ ...none, taxes: true });
+    expect(configSections(['configuracion.gestionar', 'margen.ver'])).toEqual({
+      ...none,
+      alertSwitch: true,
+      taxes: true,
+    });
+    expect(configSections(['tipo_cambio.gestionar'])).toEqual({ ...none, exchangeRate: true });
   });
 });
 

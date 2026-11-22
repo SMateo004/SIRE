@@ -6,7 +6,9 @@ import {
   type RouterHistory,
 } from '@tanstack/react-router';
 import { COUNTER_TITLES, type CounterPath } from '../counter/rules';
+import { CashScreen } from '../screens/cash/CashScreen';
 import { ChangePasswordScreen } from '../screens/change-password/ChangePasswordScreen';
+import { ConfigScreen } from '../screens/config/ConfigScreen';
 import { ProductScreen } from '../screens/product/ProductScreen';
 import { PurchaseScreen } from '../screens/purchase/PurchaseScreen';
 import { QuoteScreen } from '../screens/quote/QuoteScreen';
@@ -48,6 +50,8 @@ const SCREENS: Record<AppPath, () => React.JSX.Element> = {
   '/compra': PurchaseScreen,
   '/productos': ProductScreen,
   '/stock': StockScreen,
+  '/caja': CashScreen,
+  '/configuracion': ConfigScreen,
 };
 
 export const COUNTER_PATHS = Object.keys(COUNTER_TITLES) as CounterPath[];

@@ -1,5 +1,6 @@
 // Mutaciones por regla de inventario y compras (A), de ventas (B), de catálogo (C), de roles (R), del
-// buscador (S) y de la web del mostrador (W). Cada mutación cambia una regla,
+// buscador (S), de la web del mostrador (W), de C-7 (M-C7), de configuración (CF) y del reporte del
+// día (RP). Cada mutación cambia una regla,
 // corre los tests que la juzgan y anota cuáles fallan. El archivo se restaura siempre, también si el
 // proceso se corta con un error. Una mutación de costeo recompila packages/shared antes y después.
 //
@@ -142,6 +143,22 @@ const SUITES = {
       '--config',
       'vitest.int.config.ts',
       'src/modules/catalog/catalog-search.int.test.ts',
+    ],
+    integration: true,
+  },
+  'int-settings': {
+    cwd: API,
+    args: ['vitest', 'run', '--config', 'vitest.int.config.ts', 'src/modules/settings'],
+    integration: true,
+  },
+  'int-report': {
+    cwd: API,
+    args: [
+      'vitest',
+      'run',
+      '--config',
+      'vitest.int.config.ts',
+      'src/modules/sales/daily-report.int.test.ts',
     ],
     integration: true,
   },
@@ -318,7 +335,7 @@ const MUTATIONS = [
     'A-M19',
     'GET /compras/:id sin ocultar costos',
     'apps/api/src/modules/purchases/internal/purchase.controller.ts',
-    "  @Get(':id')\n  @RequirePermission('compra.crear')\n  @SensitiveFields('producto.ver_costo', PURCHASE_COST_FIELDS)",
+    "  @Get(':id')\n  @RequirePermission('compra.crear')\n  @SensitiveFields(PURCHASE_COST_VIEWERS, PURCHASE_COST_FIELDS)",
     "  @Get(':id')\n  @RequirePermission('compra.crear')",
     ['int-purchases'],
   ),
@@ -1169,6 +1186,97 @@ const MUTATIONS = [
     `${WEB}/screens/counter/ProductPicker.tsx`,
     'onlySellable = true,',
     'onlySellable = false,',
+    ['web'],
+  ),
+  // --- CF: configuración (impuestos y tipo de cambio) ---
+  M(
+    'CF-01',
+    'Cambiar impuestos con producto.ver en vez de configuracion.gestionar',
+    'apps/api/src/modules/settings/internal/settings.controller.ts',
+    "@Put('impuestos')\n  @HttpCode(200)\n  @RequirePermission('configuracion.gestionar')",
+    "@Put('impuestos')\n  @HttpCode(200)\n  @RequirePermission('producto.ver')",
+    ['int-settings'],
+  ),
+  M(
+    'CF-02',
+    'IVA más IT puede llegar a 100 %',
+    'apps/api/src/modules/settings/internal/settings.controller.ts',
+    'return iva === null || it === null || iva.plus(it).lt(1);',
+    'return true;',
+    ['int-settings'],
+  ),
+  M(
+    'CF-03',
+    'Un cambio de configuración no se audita',
+    'apps/api/src/modules/settings/internal/settings.service.ts',
+    'await this.audit.record(tx, {',
+    'void this.audit;\n      ({',
+    ['int-settings'],
+  ),
+  M(
+    'CF-04',
+    'Fijar el tipo de cambio con producto.ver en vez de tipo_cambio.gestionar',
+    'apps/api/src/modules/settings/internal/settings.controller.ts',
+    "@Put('tipo-cambio')\n  @HttpCode(200)\n  @RequirePermission('tipo_cambio.gestionar')",
+    "@Put('tipo-cambio')\n  @HttpCode(200)\n  @RequirePermission('producto.ver')",
+    ['int-settings'],
+  ),
+  // --- RP: reporte de ventas del día y cierre de caja ---
+  M(
+    'RP-01',
+    'Las ventas anuladas suman a la caja y al total',
+    `${SALES}/daily-report.service.ts`,
+    "const completed = sales.rows.filter((s) => s.status === 'COMPLETED');",
+    'const completed = sales.rows;',
+    ['int-report'],
+  ),
+  M(
+    'RP-02',
+    'Las devoluciones no se restan del efectivo esperado',
+    `${SALES}/daily-report.service.ts`,
+    'expectedCash: two(cashNet.minus(money(refunds.total))),',
+    'expectedCash: two(cashNet),',
+    ['int-report'],
+  ),
+  M(
+    'RP-03',
+    'El costo del reporte viaja sin producto.ver_costo',
+    `${SALES}/reports.controller.ts`,
+    "@SensitiveFields('producto.ver_costo', ['cost'])",
+    '',
+    ['int-report'],
+  ),
+  M(
+    'RP-04',
+    'El reporte con venta.crear en vez de reporte.ver',
+    `${SALES}/reports.controller.ts`,
+    "@RequirePermission('reporte.ver')",
+    "@RequirePermission('venta.crear')",
+    ['int-report'],
+  ),
+  // --- W: configuración y caja en la web ---
+  M(
+    'W-20',
+    'Los márgenes se ofrecen sin margen.ver',
+    RULES,
+    "margins: has('precio.editar') && has('margen.ver'),",
+    "margins: has('precio.editar'),",
+    ['web'],
+  ),
+  M(
+    'W-21',
+    'Impuestos sin configuracion.gestionar',
+    RULES,
+    "taxes: has('configuracion.gestionar'),",
+    'taxes: true,',
+    ['web'],
+  ),
+  M(
+    'W-22',
+    'La caja muestra el costo sin producto.ver_costo',
+    `${WEB}/screens/cash/CashScreen.tsx`,
+    'showCost && report.summary.cost !== undefined',
+    'report.summary.cost !== undefined',
     ['web'],
   ),
 ];

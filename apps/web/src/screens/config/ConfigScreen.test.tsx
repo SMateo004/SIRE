@@ -1,0 +1,206 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clearAccessToken } from '../../session/access-token';
+import {
+  ADMIN_PERMISSIONS,
+  apiError,
+  json,
+  meBody,
+  openScreen,
+  stubApi,
+  type Handler,
+} from '../../testing/api-stub';
+import { installFakeLocks, removeFakeLocks } from '../../testing/fake-locks';
+
+beforeEach(() => {
+  installFakeLocks();
+});
+
+afterEach(() => {
+  cleanup();
+  removeFakeLocks();
+  clearAccessToken();
+  vi.unstubAllGlobals();
+});
+
+const ALL = [
+  ...ADMIN_PERMISSIONS,
+  'configuracion.gestionar',
+  'tipo_cambio.gestionar',
+  'reporte.ver',
+];
+const FRENOS = { id: '018f0000-0000-7000-8000-0000000000c1', name: 'Frenos', parentId: null };
+const FILTROS = { id: '018f0000-0000-7000-8000-0000000000c2', name: 'Filtros', parentId: null };
+
+function setUp(permissions: string[], routes: Record<string, Handler> = {}) {
+  return stubApi({
+    'GET /auth/me': () => json(meBody(permissions)),
+    'GET /configuracion/margen': () =>
+      json({ globalMinMargin: '0.2000', belowMarginRequiresAuthorization: false }),
+    'GET /categorias': () =>
+      json([
+        { ...FRENOS, minMargin: '0.2500' },
+        { ...FILTROS, minMargin: null },
+      ]),
+    'GET /configuracion/impuestos': () =>
+      json({ iva: '0.1300', it: '0.0300', isDefault: true, updatedAt: null }),
+    'GET /configuracion/tipo-cambio': () => json({ currency: 'USD', rate: null, updatedAt: null }),
+    ...routes,
+  });
+}
+
+const section = (name: string) => screen.findByRole('form', { name });
+
+describe('configuración del ADMIN', () => {
+  it('margen global: muestra el vigente en % y guarda la tasa', async () => {
+    const api = setUp(ALL, {
+      'PUT /configuracion/margen-global': () =>
+        json({ globalMinMargin: '0.2250', belowMarginRequiresAuthorization: false }),
+    });
+    await openScreen('/configuracion', 'Configuración');
+    const form = await section('Margen mínimo global');
+    const field = within(form).getByLabelText<HTMLInputElement>('Margen mínimo global (%)');
+    expect(field.value).toBe('20');
+    fireEvent.change(field, { target: { value: '22.5' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Guardar margen global' }));
+    expect(await within(form).findByText('Guardado: 22,5 %.')).toBeTruthy();
+    expect(api.requests('PUT', '/configuracion/margen-global')[0]!.body).toEqual({
+      minMargin: '0.2250',
+    });
+  });
+
+  it('margen global fuera de rango no se envía', async () => {
+    const api = setUp(ALL);
+    await openScreen('/configuracion', 'Configuración');
+    const form = await section('Margen mínimo global');
+    fireEvent.change(within(form).getByLabelText('Margen mínimo global (%)'), {
+      target: { value: '150' },
+    });
+    fireEvent.click(within(form).getByRole('button', { name: 'Guardar margen global' }));
+    expect(
+      await within(form).findByText('Margen entre 0 y 99,99 %, con hasta 2 decimales.'),
+    ).toBeTruthy();
+    expect(api.requests('PUT', '/configuracion/margen-global')).toHaveLength(0);
+  });
+
+  it('margen por categoría: uno se fija y otro se quita (vacío)', async () => {
+    const api = setUp(ALL, {
+      'PUT /categorias/': ({ path, body }) =>
+        json({
+          categoryId: path.split('/')[2],
+          minMargin: (body as { minMargin: string | null }).minMargin,
+        }),
+    });
+    await openScreen('/configuracion', 'Configuración');
+    const form = await section('Margen mínimo por categoría');
+    const frenos = within(form).getByLabelText<HTMLInputElement>('Margen de Frenos (%)');
+    expect(frenos.value).toBe('25');
+    fireEvent.change(frenos, { target: { value: '' } });
+    fireEvent.change(within(form).getByLabelText('Margen de Filtros (%)'), {
+      target: { value: '30' },
+    });
+    fireEvent.click(within(form).getByRole('button', { name: 'Guardar márgenes por categoría' }));
+    expect(await within(form).findByText('Guardados 2 cambios.')).toBeTruthy();
+    expect(api.requests('PUT', '/categorias/').map((r) => [r.path, r.body])).toEqual([
+      [`/categorias/${FRENOS.id}/margen-minimo`, { minMargin: null }],
+      [`/categorias/${FILTROS.id}/margen-minimo`, { minMargin: '0.3000' }],
+    ]);
+  });
+
+  it('interruptor de la autorización bajo el margen', async () => {
+    const api = setUp(ALL, {
+      'PUT /configuracion/alerta-margen': () =>
+        json({ globalMinMargin: '0.2000', belowMarginRequiresAuthorization: true }),
+    });
+    await openScreen('/configuracion', 'Configuración');
+    const form = await section('Venta bajo el margen');
+    const box = within(form).getByRole('checkbox', {
+      name: 'Vender bajo el margen mínimo pide autorización',
+    });
+    expect((box as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(box);
+    fireEvent.click(within(form).getByRole('button', { name: 'Guardar interruptor' }));
+    expect(await within(form).findByText('Encendido: hace falta autorizar.')).toBeTruthy();
+    expect(api.requests('PUT', '/configuracion/alerta-margen')[0]!.body).toEqual({
+      belowMarginRequiresAuthorization: true,
+    });
+  });
+
+  it('impuestos: IVA e IT en %, con motivo; la API rechaza y se muestra el motivo', async () => {
+    let calls = 0;
+    const api = setUp(ALL, {
+      'PUT /configuracion/impuestos': () =>
+        ++calls === 1
+          ? apiError(422, 'VALIDATION_ERROR', 'IVA más IT tiene que ser menor que 100 %')
+          : json({
+              iva: '0.1300',
+              it: '0.0400',
+              isDefault: false,
+              updatedAt: '2026-11-22T12:00:00.000Z',
+            }),
+    });
+    await openScreen('/configuracion', 'Configuración');
+    const form = await section('Impuestos');
+    expect(
+      within(form).getByText('Valores por defecto (D-04): todavía no se guardaron.'),
+    ).toBeTruthy();
+    expect(within(form).getByLabelText<HTMLInputElement>('IVA (%)').value).toBe('13');
+    fireEvent.change(within(form).getByLabelText('IT (%)'), { target: { value: '4' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Guardar impuestos' }));
+    expect(await within(form).findByText('Escribe el motivo del cambio.')).toBeTruthy();
+    expect(api.requests('PUT', '/configuracion/impuestos')).toHaveLength(0);
+
+    fireEvent.change(within(form).getByLabelText('Motivo del cambio de impuestos'), {
+      target: { value: 'Nueva alícuota' },
+    });
+    fireEvent.click(within(form).getByRole('button', { name: 'Guardar impuestos' }));
+    expect(await within(form).findByText('IVA más IT tiene que ser menor que 100 %')).toBeTruthy();
+    fireEvent.click(within(form).getByRole('button', { name: 'Guardar impuestos' }));
+    expect(await within(form).findByText('Guardado: IVA 13 %, IT 4 %.')).toBeTruthy();
+    expect(api.requests('PUT', '/configuracion/impuestos')[1]!.body).toEqual({
+      iva: '0.1300',
+      it: '0.0400',
+      reason: 'Nueva alícuota',
+    });
+  });
+
+  it('tipo de cambio de referencia, con motivo', async () => {
+    const api = setUp(ALL, {
+      'PUT /configuracion/tipo-cambio': () =>
+        json({ currency: 'USD', rate: '6.9600', updatedAt: '2026-11-22T12:00:00.000Z' }),
+    });
+    await openScreen('/configuracion', 'Configuración');
+    const form = await section('Tipo de cambio de referencia');
+    expect(within(form).getByText('Sin tipo de cambio cargado.')).toBeTruthy();
+    fireEvent.change(within(form).getByLabelText('Bolivianos por 1 USD'), {
+      target: { value: '6.96' },
+    });
+    fireEvent.change(within(form).getByLabelText('Motivo del tipo de cambio'), {
+      target: { value: 'Oficial' },
+    });
+    fireEvent.click(within(form).getByRole('button', { name: 'Guardar tipo de cambio' }));
+    expect(await within(form).findByText('Vigente: Bs 6,9600 por dólar.')).toBeTruthy();
+    expect(api.requests('PUT', '/configuracion/tipo-cambio')[0]!.body).toEqual({
+      rate: '6.96',
+      reason: 'Oficial',
+    });
+  });
+
+  it('solo tipo_cambio.gestionar: solo esa sección, y no pide márgenes ni impuestos', async () => {
+    const api = setUp(['tipo_cambio.gestionar']);
+    await openScreen('/configuracion', 'Configuración');
+    await section('Tipo de cambio de referencia');
+    await waitFor(() => expect(api.requests('GET', '/configuracion/tipo-cambio')).toHaveLength(1));
+    for (const name of [
+      'Margen mínimo global',
+      'Margen mínimo por categoría',
+      'Venta bajo el margen',
+      'Impuestos',
+    ]) {
+      expect(screen.queryByRole('form', { name })).toBeNull();
+    }
+    expect(api.requests('GET', '/configuracion/margen')).toHaveLength(0);
+    expect(api.requests('GET', '/configuracion/impuestos')).toHaveLength(0);
+  });
+});

@@ -1,0 +1,40 @@
+.screen {
+  display: grid;
+  gap: var(--space-6);
+}
+
+.section {
+  padding: var(--space-6);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.subtitle {
+  font-size: var(--text-lg);
+  font-weight: var(--weight-strong);
+}
+
+.help {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  align-items: end;
+  gap: var(--space-3);
+}
+
+.check {
+  display: flex;
+  min-height: var(--size-target);
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.check input {
+  width: 1.25rem;
+  height: 1.25rem;
+}

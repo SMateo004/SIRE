@@ -1,0 +1,125 @@
+import { z } from 'zod';
+import { authedRequest } from '../session/authed-request';
+
+// Rutas de configuración y reportes que usa el ADMIN. Como en counter.ts, solo se valida lo que las
+// pantallas leen.
+
+const marginSettings = z.object({
+  globalMinMargin: z.string().nullable().optional(),
+  belowMarginRequiresAuthorization: z.boolean().optional(),
+});
+export type MarginSettings = z.infer<typeof marginSettings>;
+
+export const fetchMarginSettings = () =>
+  authedRequest('/configuracion/margen', { schema: marginSettings });
+
+/** null quita el margen global (precio.editar). */
+export const setGlobalMargin = (minMargin: string | null) =>
+  authedRequest('/configuracion/margen-global', {
+    method: 'PUT',
+    body: { minMargin },
+    schema: marginSettings,
+  });
+
+/** Interruptor de la autorización bajo el margen (configuracion.gestionar). */
+export const setMarginSwitch = (enabled: boolean) =>
+  authedRequest('/configuracion/alerta-margen', {
+    method: 'PUT',
+    body: { belowMarginRequiresAuthorization: enabled },
+    schema: marginSettings,
+  });
+
+const category = z.object({
+  id: z.string(),
+  name: z.string(),
+  parentId: z.string().nullable(),
+  minMargin: z.string().nullable().optional(),
+});
+export type CategoryWithMargin = z.infer<typeof category>;
+
+export const fetchCategoriesWithMargin = () =>
+  authedRequest('/categorias', { schema: z.array(category) });
+
+export const setCategoryMargin = (categoryId: string, minMargin: string | null) =>
+  authedRequest(`/categorias/${encodeURIComponent(categoryId)}/margen-minimo`, {
+    method: 'PUT',
+    body: { minMargin },
+    schema: z.object({ categoryId: z.string(), minMargin: z.string().nullable() }),
+  });
+
+const taxes = z.object({
+  iva: z.string(),
+  it: z.string(),
+  isDefault: z.boolean(),
+  updatedAt: z.string().nullable(),
+});
+export type Taxes = z.infer<typeof taxes>;
+
+export const fetchTaxes = () => authedRequest('/configuracion/impuestos', { schema: taxes });
+
+export const setTaxes = (body: { iva: string; it: string; reason: string }) =>
+  authedRequest('/configuracion/impuestos', { method: 'PUT', body, schema: taxes });
+
+const exchangeRate = z.object({
+  currency: z.literal('USD'),
+  rate: z.string().nullable(),
+  updatedAt: z.string().nullable(),
+});
+export type ExchangeRate = z.infer<typeof exchangeRate>;
+
+export const fetchExchangeRate = () =>
+  authedRequest('/configuracion/tipo-cambio', { schema: exchangeRate });
+
+export const setExchangeRate = (body: { rate: string; reason: string }) =>
+  authedRequest('/configuracion/tipo-cambio', { method: 'PUT', body, schema: exchangeRate });
+
+const amount = z.string();
+const dailyReport = z.object({
+  date: z.string(),
+  branch: z.object({ id: z.string(), name: z.string() }),
+  sales: z.array(
+    z.object({
+      id: z.string(),
+      number: z.number(),
+      status: z.enum(['COMPLETED', 'VOIDED']),
+      createdAt: z.string(),
+      seller: z.string(),
+      total: amount,
+      belowMinimum: z.boolean(),
+      physicalInvoiceNumber: z.string().nullable(),
+      payments: z.array(z.object({ method: z.string(), amount, change: amount })),
+    }),
+  ),
+  summary: z.object({
+    completedCount: z.number(),
+    completedTotal: amount,
+    voidedCount: z.number(),
+    voidedTotal: amount,
+    discount: amount,
+    iva: amount,
+    it: amount,
+    belowMinimumCount: z.number(),
+    cost: amount.optional(),
+  }),
+  cashClose: z.object({
+    byMethod: z.array(
+      z.object({
+        method: z.string(),
+        salesCount: z.number(),
+        received: amount,
+        change: amount,
+        net: amount,
+      }),
+    ),
+    refunds: z.object({ count: z.number(), total: amount }),
+    expectedCash: amount,
+  }),
+});
+export type DailyReport = z.infer<typeof dailyReport>;
+
+/** Solo lectura: ventas del día y cierre de caja (reporte.ver). */
+export function fetchDailyReport(date: string, branchId: string | null) {
+  const params = new URLSearchParams({ fecha: date });
+  if (branchId) params.set('branchId', branchId);
+  return authedRequest(`/reportes/ventas-del-dia?${params.toString()}`, { schema: dailyReport });
+}

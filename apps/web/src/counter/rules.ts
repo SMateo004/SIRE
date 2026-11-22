@@ -6,7 +6,14 @@ import { ApiError } from '../api/errors';
 // (CLAUDE.md §3): la alerta sale de la respuesta de la venta.
 
 export type CounterPath =
-  '/buscar' | '/venta' | '/cotizacion' | '/compra' | '/productos' | '/stock';
+  | '/buscar'
+  | '/venta'
+  | '/cotizacion'
+  | '/compra'
+  | '/productos'
+  | '/stock'
+  | '/caja'
+  | '/configuracion';
 
 export interface CounterScreen {
   path: CounterPath;
@@ -27,6 +34,13 @@ const SCREENS: readonly (CounterScreen & { need: Need })[] = [
   },
   { path: '/productos', title: 'Productos', need: { any: ['producto.crear', 'producto.editar'] } },
   { path: '/stock', title: 'Stock por sucursal', need: { all: ['stock.ver'] } },
+  // Solo lectura: ventas del día y cierre de caja.
+  { path: '/caja', title: 'Caja del día', need: { all: ['reporte.ver'] } },
+  {
+    path: '/configuracion',
+    title: 'Configuración',
+    need: { any: ['configuracion.gestionar', 'tipo_cambio.gestionar', 'precio.editar'] },
+  },
 ];
 
 export const COUNTER_TITLES = Object.fromEntries(SCREENS.map((s) => [s.path, s.title])) as Record<
@@ -58,6 +72,20 @@ export function canSeeCost(permissions: readonly string[]): boolean {
  */
 export function canSeePurchaseCost(permissions: readonly string[]): boolean {
   return canSeeCost(permissions) || permissions.includes('compra.registrar_costo');
+}
+
+/**
+ * Secciones de la configuración. Cada una pide el permiso de su ruta en la API; leer márgenes y el
+ * interruptor pide además margen.ver (GET /configuracion/margen).
+ */
+export function configSections(permissions: readonly string[]) {
+  const has = (key: string) => permissions.includes(key);
+  return {
+    margins: has('precio.editar') && has('margen.ver'),
+    alertSwitch: has('configuracion.gestionar') && has('margen.ver'),
+    taxes: has('configuracion.gestionar'),
+    exchangeRate: has('tipo_cambio.gestionar'),
+  };
 }
 
 export type SaleOutcome =
