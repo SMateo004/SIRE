@@ -6,6 +6,8 @@ import { pricedCatalog, SALES_CATALOG_FACTORY } from './postgres/inventory-catal
 import { PostgresSalesUnitOfWork } from './postgres/postgres-ports.js';
 import { QuotesController } from './quotes.controller.js';
 import { QuotesService } from './quotes.service.js';
+import { DailyReportService } from './daily-report.service.js';
+import { ReportsController } from './reports.controller.js';
 import { SalesController } from './sales.controller.js';
 import { SalesService } from './sales.service.js';
 
@@ -15,9 +17,10 @@ const systemClock: SalesClock = { now: () => new Date() };
 // el kardex, de InventoryModule.
 @Module({
   imports: [InventoryModule, PricingModule],
-  controllers: [SalesController, QuotesController],
+  controllers: [SalesController, QuotesController, ReportsController],
   providers: [
     SalesService,
+    DailyReportService,
     QuotesService,
     { provide: SALES_UNIT_OF_WORK, useClass: PostgresSalesUnitOfWork },
     { provide: SALES_CLOCK, useValue: systemClock },
