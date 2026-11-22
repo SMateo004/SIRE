@@ -113,7 +113,8 @@ export interface MarginPolicyPort {
 }
 
 export interface SalesSettingsPort {
-  read(organizationId: string): Promise<SaleSettings>;
+  /** Configuración vigente en el instante `at`: las tasas son las de esa vigencia (ADR-015). */
+  read(organizationId: string, at: Date): Promise<SaleSettings>;
 }
 
 export interface SaleRepository {

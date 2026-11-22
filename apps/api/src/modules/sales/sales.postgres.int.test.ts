@@ -11,6 +11,7 @@ import {
   marginPolicy,
   organization,
   organizationSetting,
+  taxRule,
   product,
 } from '@sisrep/db';
 import { startTestDatabase, type TestDatabase } from '@sisrep/db/testing';
@@ -247,11 +248,21 @@ describe('ventas contra PostgreSQL y el kardex real', () => {
     expect((await auditOf(sale.id)).map((a) => a.action)).toEqual(['sale.created']);
   });
 
-  it('IVA, IT e interruptor salen de organization_setting; la autorización queda auditada', async () => {
-    await owner.db.insert(organizationSetting).values([
-      { organizationId: ids.org, key: 'sales.taxes', value: { iva: '0.13', it: '0.03' } },
-      { organizationId: ids.org, key: 'sales.below_margin_requires_authorization', value: true },
-    ]);
+  it('IVA e IT salen de tax_rule y el interruptor de organization_setting; la autorización queda auditada', async () => {
+    await owner.db.insert(taxRule).values(
+      (['IVA', 'IT'] as const).map((name) => ({
+        organizationId: ids.org,
+        name,
+        rate: name === 'IVA' ? '0.13' : '0.03',
+        validFrom: new Date(0),
+        reason: 'test',
+      })),
+    );
+    await owner.db
+      .insert(organizationSetting)
+      .values([
+        { organizationId: ids.org, key: 'sales.below_margin_requires_authorization', value: true },
+      ]);
     await expect(
       sales.create(seller(), {
         lines: [{ productId: ids.pads, quantity: 1 }],

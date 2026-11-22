@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../api/errors';
 import {
+  boliviaLocalToIso,
   canSeeCost,
   canSeePurchaseCost,
   configSections,
@@ -85,6 +86,13 @@ describe('pantallas del mostrador según permisos', () => {
 });
 
 describe('configuración y caja', () => {
+  it('la fecha de vigencia se toma en hora de Bolivia (-04:00), sea cual sea la zona de la PC', () => {
+    expect(boliviaLocalToIso('2026-12-01T08:00')).toBe('2026-12-01T08:00:00-04:00');
+    expect(boliviaLocalToIso('')).toBeNull();
+    expect(boliviaLocalToIso('2026-12-01')).toBeNull();
+    expect(boliviaLocalToIso('mañana')).toBeNull();
+  });
+
   it('configuración con configuracion.gestionar, tipo_cambio.gestionar o precio.editar', () => {
     for (const p of ['configuracion.gestionar', 'tipo_cambio.gestionar', 'precio.editar']) {
       expect(

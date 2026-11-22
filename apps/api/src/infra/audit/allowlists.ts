@@ -65,6 +65,7 @@ export const AUDIT_ALLOWLISTS = defineAuditAllowlists({
   category: ['name', 'parentId'],
   brand: ['name'],
   margin_policy: ['level', 'productId', 'categoryId', 'minMargin'],
+  tax_rule: ['iva', 'it', 'validFrom'],
 });
 
 export type AuditEntityType = keyof typeof AUDIT_ALLOWLISTS;

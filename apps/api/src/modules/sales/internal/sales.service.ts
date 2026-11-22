@@ -83,6 +83,8 @@ export class SalesService {
   ): Promise<SaleDetail> {
     const org = actor.organizationId;
     const products = lines.map((l) => l.product);
+    // Un solo instante para la venta: su fecha y las tasas que congela son las de ese momento.
+    const now = this.clock.now();
     const [stock, policies, settings, canDiscount, canAuthorizeBelowMargin] = await Promise.all([
       ports.inventory.stockForSale(
         org,
@@ -90,7 +92,7 @@ export class SalesService {
         products.map((p) => p.id),
       ),
       ports.policies.forProducts(org, products),
-      ports.settings.read(org),
+      ports.settings.read(org, now),
       actor.can('venta.descuento'),
       actor.can('venta.bajo_margen'),
     ]);
@@ -114,7 +116,7 @@ export class SalesService {
       sessionUserId: actor.userId,
       workstationId: null,
       customerId: null,
-      createdAt: this.clock.now(),
+      createdAt: now,
       physicalInvoiceNumber: invoice ? invoice : null,
       quoteId: options.quoteId ?? null,
       totals: priced.totals,

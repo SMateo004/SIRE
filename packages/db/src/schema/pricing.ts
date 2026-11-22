@@ -1,5 +1,15 @@
 import { sql } from 'drizzle-orm';
-import { check, index, numeric, pgTable, text, uuid } from 'drizzle-orm/pg-core';
+import {
+  boolean,
+  check,
+  index,
+  numeric,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core';
 import { product } from './catalog.js';
 import { createdAt, id } from './columns.js';
 import { appUser } from './identity.js';
@@ -33,5 +43,50 @@ export const priceHistory = pgTable(
     index('price_history_product_idx').on(t.organizationId, t.productId, t.createdAt),
     check('price_history_price_ck', sql`${t.price} > 0`),
     check('price_history_currency_ck', sql`${t.currency} = 'BOB'`),
+  ],
+);
+
+// Conceptual: regla_tributaria (ADR-015, CLAUDE.md §6). Versionada: un cambio de tasa es una fila
+// nueva con su vigencia, nunca una edición. La tasa vigente en un instante es la fila activa con el
+// mayor valid_from que no lo supere; el fin de una vigencia es el comienzo de la siguiente, así que no
+// se guarda (ninguna fila se cierra a mano). Lo único que se puede cambiar es anular una vigencia que
+// todavía no empezó (trigger tax_rule_guard, migración 0019). IVA e IT se cambian juntos: las dos
+// filas de un cambio tienen el mismo valid_from.
+export const taxRule = pgTable(
+  'tax_rule',
+  {
+    id: id(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organization.id),
+    name: text().notNull(),
+    rate: numeric({ precision: 7, scale: 4 }).notNull(),
+    // Lectura A de D-04 [SUPUESTO]: las cargas son sobre la venta. COST queda para la lectura B.
+    base: text().notNull().default('SALE'),
+    validFrom: timestamp({ withTimezone: true }).notNull(),
+    active: boolean().notNull().default(true),
+    reason: text().notNull(),
+    // Nulo solo en las filas que creó la migración 0019 desde organization_setting.
+    createdByUserId: uuid().references(() => appUser.id),
+    createdAt: createdAt(),
+    cancelledByUserId: uuid().references(() => appUser.id),
+    cancelledAt: timestamp({ withTimezone: true }),
+    cancelReason: text(),
+  },
+  (t) => [
+    uniqueIndex('tax_rule_active_uq')
+      .on(t.organizationId, t.name, t.validFrom)
+      .where(sql`${t.active}`),
+    index('tax_rule_lookup_idx').on(t.organizationId, t.name, t.validFrom),
+    check('tax_rule_name_ck', sql`${t.name} IN ('IVA', 'IT')`),
+    check('tax_rule_base_ck', sql`${t.base} = 'SALE'`),
+    check('tax_rule_rate_ck', sql`${t.rate} >= 0 AND ${t.rate} < 1`),
+    check('tax_rule_reason_ck', sql`length(btrim(${t.reason})) > 0`),
+    check(
+      'tax_rule_cancel_ck',
+      sql`(${t.active}) = (${t.cancelledAt} IS NULL)
+        AND (${t.cancelledAt} IS NULL) = (${t.cancelledByUserId} IS NULL)
+        AND (${t.cancelledAt} IS NULL) = (${t.cancelReason} IS NULL)`,
+    ),
   ],
 );

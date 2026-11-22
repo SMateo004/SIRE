@@ -41,7 +41,7 @@ Estado: **creada** = existe en las migraciones 0000–0003; **planificada** = no
 | tipo de cambio | `exchange_rate` | planificada | 5 |
 | compra / compra_item / compra_costo_adicional | `purchase`, `purchase_item`, `purchase_extra_cost` | planificadas | 5 |
 | costo vigente / historial de costo | `product_cost`, `cost_history` | planificadas | 5 |
-| regla_tributaria | `tax_rule` | planificada | 6 |
+| regla_tributaria | `tax_rule` (sin `valid_to`: el fin de una vigencia es el comienzo de la siguiente) | creada (0019) | 6 |
 | politica_margen | `margin_policy` | creada (0015) | 6 |
 | precio_historial | `price_history` (sin margen, V-19) | creada (0016) | 6 |
 | lote_precio / lote_precio_item | `price_batch`, `price_batch_item` | planificadas | 6 |

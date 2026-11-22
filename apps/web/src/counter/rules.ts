@@ -78,6 +78,15 @@ export function canSeePurchaseCost(permissions: readonly string[]): boolean {
  * Secciones de la configuración. Cada una pide el permiso de su ruta en la API; leer márgenes y el
  * interruptor pide además margen.ver (GET /configuracion/margen).
  */
+/**
+ * "2026-12-01T08:00" (campo datetime-local, hora de Bolivia) → "2026-12-01T08:00:00-04:00". Bolivia
+ * no tiene horario de verano: el desfase es siempre -04:00, sea cual sea la zona de la PC. Vacío o
+ * mal formado: null.
+ */
+export function boliviaLocalToIso(value: string): string | null {
+  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value) ? `${value}:00-04:00` : null;
+}
+
 export function configSections(permissions: readonly string[]) {
   const has = (key: string) => permissions.includes(key);
   return {

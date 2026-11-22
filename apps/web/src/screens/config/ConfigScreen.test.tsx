@@ -33,6 +33,23 @@ const ALL = [
 const FRENOS = { id: '018f0000-0000-7000-8000-0000000000c1', name: 'Frenos', parentId: null };
 const FILTROS = { id: '018f0000-0000-7000-8000-0000000000c2', name: 'Filtros', parentId: null };
 
+const DEFAULT_TAXES = {
+  iva: '0.1300',
+  it: '0.0300',
+  isDefault: true,
+  validFrom: null,
+  scheduled: null,
+  history: [],
+};
+const SAVED_TAXES = {
+  iva: '0.1300',
+  it: '0.0400',
+  isDefault: false,
+  validFrom: '2026-11-22T12:00:00.000Z',
+  scheduled: null,
+  history: [],
+};
+
 function setUp(permissions: string[], routes: Record<string, Handler> = {}) {
   return stubApi({
     'GET /auth/me': () => json(meBody(permissions)),
@@ -43,8 +60,7 @@ function setUp(permissions: string[], routes: Record<string, Handler> = {}) {
         { ...FRENOS, minMargin: '0.2500' },
         { ...FILTROS, minMargin: null },
       ]),
-    'GET /configuracion/impuestos': () =>
-      json({ iva: '0.1300', it: '0.0300', isDefault: true, updatedAt: null }),
+    'GET /configuracion/impuestos': () => json(DEFAULT_TAXES),
     'GET /configuracion/tipo-cambio': () => json({ currency: 'USD', rate: null, updatedAt: null }),
     ...routes,
   });
@@ -133,12 +149,7 @@ describe('configuración del ADMIN', () => {
       'PUT /configuracion/impuestos': () =>
         ++calls === 1
           ? apiError(422, 'VALIDATION_ERROR', 'IVA más IT tiene que ser menor que 100 %')
-          : json({
-              iva: '0.1300',
-              it: '0.0400',
-              isDefault: false,
-              updatedAt: '2026-11-22T12:00:00.000Z',
-            }),
+          : json(SAVED_TAXES),
     });
     await openScreen('/configuracion', 'Configuración');
     const form = await section('Impuestos');
@@ -162,6 +173,53 @@ describe('configuración del ADMIN', () => {
       iva: '0.1300',
       it: '0.0400',
       reason: 'Nueva alícuota',
+    });
+    expect(
+      within(form).getByText('Vigentes desde 22/11/2026, 08:00: IVA 13 %, IT 4 %.'),
+    ).toBeTruthy();
+  });
+
+  it('impuestos: un cambio con fecha viaja en hora de Bolivia, queda programado y se anula con motivo', async () => {
+    const scheduled = { iva: '0.1300', it: '0.0500', validFrom: '2026-12-01T12:00:00.000Z' };
+    const api = setUp(ALL, {
+      'GET /configuracion/impuestos': () => json(SAVED_TAXES),
+      'PUT /configuracion/impuestos': () => json({ ...SAVED_TAXES, scheduled }),
+      'POST /configuracion/impuestos/programado/anular': () => json(SAVED_TAXES),
+    });
+    await openScreen('/configuracion', 'Configuración');
+    const form = await section('Impuestos');
+    await within(form).findByText('Vigentes desde 22/11/2026, 08:00: IVA 13 %, IT 4 %.');
+    fireEvent.change(within(form).getByLabelText('IT (%)'), { target: { value: '5' } });
+    fireEvent.change(within(form).getByLabelText('Rige desde (hora de Bolivia; vacío: desde ya)'), {
+      target: { value: '2026-12-01T08:00' },
+    });
+    fireEvent.change(within(form).getByLabelText('Motivo del cambio de impuestos'), {
+      target: { value: 'Ley nueva' },
+    });
+    fireEvent.click(within(form).getByRole('button', { name: 'Guardar impuestos' }));
+    expect(
+      await within(form).findByText('Programado: IVA 13 %, IT 5 % desde 01/12/2026, 08:00.'),
+    ).toBeTruthy();
+    expect(api.requests('PUT', '/configuracion/impuestos')[0]!.body).toEqual({
+      iva: '0.1300',
+      it: '0.0500',
+      reason: 'Ley nueva',
+      validFrom: '2026-12-01T08:00:00-04:00',
+    });
+
+    const pending = await screen.findByRole('region', { name: 'Cambio de impuestos programado' });
+    fireEvent.click(within(pending).getByRole('button', { name: 'Anular cambio programado' }));
+    expect(await within(pending).findByText('Escribe el motivo del cambio.')).toBeTruthy();
+    expect(api.requests('POST', '/configuracion/impuestos/programado/anular')).toHaveLength(0);
+    fireEvent.change(within(pending).getByLabelText('Motivo para anular el cambio programado'), {
+      target: { value: 'Se postergó' },
+    });
+    fireEvent.click(within(pending).getByRole('button', { name: 'Anular cambio programado' }));
+    await waitFor(() =>
+      expect(screen.queryByRole('region', { name: 'Cambio de impuestos programado' })).toBeNull(),
+    );
+    expect(api.requests('POST', '/configuracion/impuestos/programado/anular')[0]!.body).toEqual({
+      reason: 'Se postergó',
     });
   });
 

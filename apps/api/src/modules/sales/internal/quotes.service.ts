@@ -41,11 +41,12 @@ export class QuotesService {
         }
         return { product, quantity: line.quantity, discount: line.discount ?? '0' };
       });
+      // La cotización congela las tasas vigentes en su propio instante (ADR-015).
+      const now = this.clock.now();
       const [settings, canDiscount] = await Promise.all([
-        ports.settings.read(org),
+        ports.settings.read(org, now),
         actor.can('venta.descuento'),
       ]);
-      const now = this.clock.now();
       const priced = priceQuote({ lines, taxes: settings.taxes, canDiscount, now });
       const quote = await ports.quotes.insert({
         organizationId: org,

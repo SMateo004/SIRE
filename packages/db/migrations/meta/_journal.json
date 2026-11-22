@@ -134,6 +134,13 @@
       "when": 1795107196898,
       "tag": "0018_catalog_names_ci",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1795376146092,
+      "tag": "0019_tax_rule",
+      "breakpoints": true
     }
   ]
 }

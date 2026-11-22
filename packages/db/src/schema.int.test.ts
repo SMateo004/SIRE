@@ -50,6 +50,7 @@ const EXPECTED_TABLES = [
   'sale_return_item',
   'stock_balance',
   'stock_movement',
+  'tax_rule',
   'unit',
   'user_mfa',
   'user_mfa_recovery_code',

@@ -4,5 +4,5 @@ export { SalesModule } from './internal/sales.module.js';
 export {
   BELOW_MARGIN_SETTING,
   DEFAULT_SALE_SETTINGS,
-  SALES_TAX_SETTING,
+  taxesAt,
 } from './internal/postgres/postgres-ports.js';

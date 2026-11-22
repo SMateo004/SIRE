@@ -13,9 +13,10 @@ import {
   salePayment,
   saleReturn,
   saleReturnItem,
+  taxRule,
   type Transaction,
 } from '@sisrep/db';
-import { and, asc, desc, eq, inArray, lt, or } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, lt, lte, or } from 'drizzle-orm';
 import { z } from 'zod';
 import { recordAuditEvent } from '../../../../infra/audit/index.js';
 import { DATABASE } from '../../../../infra/database/index.js';
@@ -50,36 +51,59 @@ const quantityText = (value: number): string => String(value);
 
 // --- Configuración ----------------------------------------------------------------------------
 
-// Claves en organization_setting [SUPUESTO]. ADR-015 pedía una tabla tax_rule versionada; el
-// responsable pidió leer IVA e IT de organization_setting (2026-11-17).
-export const SALES_TAX_SETTING = 'sales.taxes';
+// IVA e IT salen de tax_rule, versionada con vigencia (ADR-015, migración 0019): la tasa de una
+// venta o cotización es la vigente en su instante. Sin ninguna vigencia, los valores de D-04. El
+// interruptor de venta bajo margen sigue en organization_setting.
 export const BELOW_MARGIN_SETTING = 'sales.below_margin_requires_authorization';
 export const DEFAULT_SALE_SETTINGS: SaleSettings = {
   taxes: { iva: '0.13', it: '0.03' },
   belowMarginRequiresAuthorization: false,
 };
 
-const rateText = z.string().regex(/^0(\.\d{1,4})?$/);
-const taxesValue = z.strictObject({ iva: rateText, it: rateText });
+/**
+ * Tasas vigentes en `at`: por impuesto, la vigencia activa con el mayor valid_from que no lo supere.
+ * Si falta alguna, se usan las dos de D-04: nunca se mezcla una tasa guardada con una por defecto.
+ */
+export async function taxesAt(
+  db: Database | Transaction,
+  organizationId: string,
+  at: Date,
+): Promise<{ iva: string; it: string } | null> {
+  const rows = await db
+    .selectDistinctOn([taxRule.name], { name: taxRule.name, rate: taxRule.rate })
+    .from(taxRule)
+    .where(
+      and(
+        eq(taxRule.organizationId, organizationId),
+        eq(taxRule.active, true),
+        lte(taxRule.validFrom, at),
+      ),
+    )
+    .orderBy(taxRule.name, desc(taxRule.validFrom));
+  const iva = rows.find((r) => r.name === 'IVA')?.rate;
+  const it = rows.find((r) => r.name === 'IT')?.rate;
+  return iva !== undefined && it !== undefined ? { iva, it } : null;
+}
 
 export function settingsPort(tx: Transaction): SalesSettingsPort {
   return {
-    async read(organizationId) {
-      const rows = await tx
-        .select({ key: organizationSetting.key, value: organizationSetting.value })
-        .from(organizationSetting)
-        .where(
-          and(
-            eq(organizationSetting.organizationId, organizationId),
-            inArray(organizationSetting.key, [SALES_TAX_SETTING, BELOW_MARGIN_SETTING]),
+    async read(organizationId, at) {
+      const [rows, taxes] = await Promise.all([
+        tx
+          .select({ key: organizationSetting.key, value: organizationSetting.value })
+          .from(organizationSetting)
+          .where(
+            and(
+              eq(organizationSetting.organizationId, organizationId),
+              eq(organizationSetting.key, BELOW_MARGIN_SETTING),
+            ),
           ),
-        );
-      const valueOf = (key: string) => rows.find((r) => r.key === key)?.value;
-      const taxes = taxesValue.safeParse(valueOf(SALES_TAX_SETTING));
-      const below = z.boolean().safeParse(valueOf(BELOW_MARGIN_SETTING));
-      // Un valor mal guardado no se adivina: vuelve al valor por defecto (IVA 13 %, IT 3 %, apagado).
+        taxesAt(tx, organizationId, at),
+      ]);
+      const below = z.boolean().safeParse(rows[0]?.value);
+      // Un valor mal guardado no se adivina: vuelve al valor por defecto (apagado).
       return {
-        taxes: taxes.success ? taxes.data : DEFAULT_SALE_SETTINGS.taxes,
+        taxes: taxes ?? DEFAULT_SALE_SETTINGS.taxes,
         belowMarginRequiresAuthorization: below.success
           ? below.data
           : DEFAULT_SALE_SETTINGS.belowMarginRequiresAuthorization,

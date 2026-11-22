@@ -47,18 +47,29 @@ export const setCategoryMargin = (categoryId: string, minMargin: string | null) 
     schema: z.object({ categoryId: z.string(), minMargin: z.string().nullable() }),
   });
 
+const taxVersion = z.object({ iva: z.string(), it: z.string(), validFrom: z.string() });
 const taxes = z.object({
   iva: z.string(),
   it: z.string(),
   isDefault: z.boolean(),
-  updatedAt: z.string().nullable(),
+  validFrom: z.string().nullable(),
+  scheduled: taxVersion.nullable(),
+  history: z.array(taxVersion.extend({ reason: z.string(), cancelled: z.boolean() })),
 });
 export type Taxes = z.infer<typeof taxes>;
 
 export const fetchTaxes = () => authedRequest('/configuracion/impuestos', { schema: taxes });
 
-export const setTaxes = (body: { iva: string; it: string; reason: string }) =>
+/** Sin validFrom, el cambio rige desde ya; con él, queda programado (ADR-015). */
+export const setTaxes = (body: { iva: string; it: string; reason: string; validFrom?: string }) =>
   authedRequest('/configuracion/impuestos', { method: 'PUT', body, schema: taxes });
+
+export const cancelScheduledTaxes = (reason: string) =>
+  authedRequest('/configuracion/impuestos/programado/anular', {
+    method: 'POST',
+    body: { reason },
+    schema: taxes,
+  });
 
 const exchangeRate = z.object({
   currency: z.literal('USD'),

@@ -1,5 +1,7 @@
+import { DEFAULT_LOCALE, DEFAULT_TIME_ZONE } from '@sisrep/shared';
 import { useEffect, useState } from 'react';
 import {
+  cancelScheduledTaxes,
   type CategoryWithMargin,
   fetchCategoriesWithMargin,
   fetchExchangeRate,
@@ -10,10 +12,17 @@ import {
   setGlobalMargin,
   setMarginSwitch,
   setTaxes,
+  type Taxes,
 } from '../../api/admin';
 import type { Me } from '../../api/counter';
 import { formatBs } from '../../counter/format';
-import { configSections, percentToRate, rateToPercent } from '../../counter/rules';
+import {
+  boliviaLocalToIso,
+  configSections,
+  percentToRate,
+  rateToPercent,
+} from '../../counter/rules';
+import { Button } from '../../design/Button';
 import { Field } from '../../design/Field';
 import { Form } from '../../design/Form';
 import { Notice } from '../../design/Notice';
@@ -240,19 +249,40 @@ function MarginSwitch() {
   );
 }
 
+const boliviaDateTime = new Intl.DateTimeFormat(DEFAULT_LOCALE, {
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+  timeZone: DEFAULT_TIME_ZONE,
+});
+const whenText = (iso: string) => boliviaDateTime.format(new Date(iso));
+
+/**
+ * IVA e IT versionados (ADR-015): cada cambio es una vigencia nueva, desde ya o programada en hora de
+ * Bolivia. Hay a lo sumo un cambio programado, que se anula con motivo antes de que empiece.
+ */
 function TaxesForm() {
   const [iva, setIva] = useState('');
   const [it, setIt] = useState('');
   const [reason, setReason] = useState('');
-  const [isDefault, setIsDefault] = useState(false);
-  const [errors, setErrors] = useState<{ iva?: string; it?: string; reason?: string }>({});
+  const [startsAt, setStartsAt] = useState('');
+  const [current, setCurrent] = useState<Taxes | null>(null);
+  const [errors, setErrors] = useState<{
+    iva?: string;
+    it?: string;
+    reason?: string;
+    startsAt?: string;
+  }>({});
   const [notice, setNotice] = useState('');
   const [done, setDone] = useState('');
   const [sending, setSending] = useState(false);
   const loadError = useLoad(fetchTaxes, (t) => {
     setIva(rateToPercent(t.iva));
     setIt(rateToPercent(t.it));
-    setIsDefault(t.isDefault);
+    setCurrent(t);
   });
 
   async function save() {
@@ -260,19 +290,31 @@ function TaxesForm() {
     setNotice('');
     const ivaRate = percentToRate(iva);
     const itRate = percentToRate(it);
+    const validFrom = startsAt === '' ? null : boliviaLocalToIso(startsAt);
     const found = {
       ...(ivaRate === null && { iva: PERCENT_ERROR.replace('Margen', 'Tasa') }),
       ...(itRate === null && { it: PERCENT_ERROR.replace('Margen', 'Tasa') }),
       ...(reason.trim() === '' && { reason: REASON_ERROR }),
+      ...(startsAt !== '' && validFrom === null && { startsAt: 'Fecha y hora inválidas.' }),
     };
     setErrors(found);
     if (Object.keys(found).length > 0) return;
     setSending(true);
     try {
-      const saved = await setTaxes({ iva: ivaRate!, it: itRate!, reason: reason.trim() });
-      setIsDefault(saved.isDefault);
+      const saved = await setTaxes({
+        iva: ivaRate!,
+        it: itRate!,
+        reason: reason.trim(),
+        ...(validFrom && { validFrom }),
+      });
+      setCurrent(saved);
       setReason('');
-      setDone(`Guardado: IVA ${percentText(saved.iva)}, IT ${percentText(saved.it)}.`);
+      setStartsAt('');
+      setDone(
+        validFrom && saved.scheduled
+          ? `Programado: IVA ${percentText(saved.scheduled.iva)}, IT ${percentText(saved.scheduled.it)} desde ${whenText(saved.scheduled.validFrom)}.`
+          : `Guardado: IVA ${percentText(saved.iva)}, IT ${percentText(saved.it)}.`,
+      );
     } catch (cause) {
       setNotice(describeError(cause, 'No se pudo guardar.'));
     } finally {
@@ -280,7 +322,7 @@ function TaxesForm() {
     }
   }
 
-  return (
+  const form = (
     <Form
       aria-label="Impuestos"
       className={styles.section}
@@ -290,9 +332,14 @@ function TaxesForm() {
     >
       <h2 className={styles.subtitle}>Impuestos</h2>
       <p className={styles.help}>
-        Cada venta congela las tasas vigentes. El cambio queda en la auditoría con su motivo.
+        Cada venta y cotización congela las tasas vigentes en su momento. Cada cambio es una
+        vigencia nueva: desde ya o desde la fecha que elijas, nunca hacia atrás. Queda en la
+        auditoría con su motivo.
       </p>
-      {isDefault && <p>Valores por defecto (D-04): todavía no se guardaron.</p>}
+      {current?.isDefault && <p>Valores por defecto (D-04): todavía no se guardaron.</p>}
+      {current && !current.isDefault && current.validFrom && (
+        <p>{`Vigentes desde ${whenText(current.validFrom)}: IVA ${percentText(current.iva)}, IT ${percentText(current.it)}.`}</p>
+      )}
       <Notice tone="danger">{loadError || notice}</Notice>
       <div className={styles.grid}>
         <Field
@@ -311,6 +358,13 @@ function TaxesForm() {
         />
       </div>
       <Field
+        label="Rige desde (hora de Bolivia; vacío: desde ya)"
+        type="datetime-local"
+        value={startsAt}
+        error={errors.startsAt}
+        onChange={(e) => setStartsAt(e.target.value)}
+      />
+      <Field
         label="Motivo del cambio de impuestos"
         value={reason}
         maxLength={500}
@@ -319,6 +373,61 @@ function TaxesForm() {
       />
       {done && <p role="status">{done}</p>}
     </Form>
+  );
+  return current?.scheduled ? (
+    <>
+      {form}
+      <ScheduledTaxes scheduled={current.scheduled} onCancelled={(t) => setCurrent(t)} />
+    </>
+  ) : (
+    form
+  );
+}
+
+function ScheduledTaxes({
+  scheduled,
+  onCancelled,
+}: {
+  scheduled: NonNullable<Taxes['scheduled']>;
+  onCancelled: (taxes: Taxes) => void;
+}) {
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [sending, setSending] = useState(false);
+
+  async function cancel() {
+    setNotice('');
+    if (reason.trim() === '') {
+      setError(REASON_ERROR);
+      return;
+    }
+    setError('');
+    setSending(true);
+    try {
+      onCancelled(await cancelScheduledTaxes(reason.trim()));
+    } catch (cause) {
+      setNotice(describeError(cause, 'No se pudo anular.'));
+    } finally {
+      setSending(false);
+    }
+  }
+
+  return (
+    <section aria-label="Cambio de impuestos programado" className={styles.section}>
+      <p>{`Programado: IVA ${percentText(scheduled.iva)}, IT ${percentText(scheduled.it)} desde ${whenText(scheduled.validFrom)}.`}</p>
+      <Notice tone="danger">{notice}</Notice>
+      <Field
+        label="Motivo para anular el cambio programado"
+        value={reason}
+        maxLength={500}
+        error={error}
+        onChange={(e) => setReason(e.target.value)}
+      />
+      <Button variant="secondary" disabled={sending} onClick={() => void cancel()}>
+        Anular cambio programado
+      </Button>
+    </section>
   );
 }
 

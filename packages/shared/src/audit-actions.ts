@@ -36,6 +36,8 @@ export const AUDIT_ACTIONS = {
   'role.assigned': 'domain',
   'role.unassigned': 'domain',
   'setting.changed': 'domain',
+  'tax_rule.created': 'domain',
+  'tax_rule.cancelled': 'domain',
   'stock.adjusted': 'domain',
   'purchase.created': 'domain',
   'sale.created': 'domain',

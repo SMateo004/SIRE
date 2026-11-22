@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Put, Req } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Post, Put, Req } from '@nestjs/common';
 import { parseMoney } from '@sisrep/shared';
 import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -13,7 +13,15 @@ const rateText = z
 const reason = z.string().trim().min(1, 'El motivo es obligatorio').max(500);
 
 export const taxesBody = z
-  .strictObject({ iva: rateText, it: rateText, reason })
+  .strictObject({
+    iva: rateText,
+    it: rateText,
+    reason,
+    // Fecha y hora con zona (ISO 8601). Sin ella, el cambio rige desde ya.
+    validFrom: z.iso
+      .datetime({ offset: true, message: 'Fecha y hora con zona (ISO 8601)' })
+      .optional(),
+  })
   // Zod corre el refine aunque una tasa ya haya fallado: con un texto inválido no hay suma.
   .refine(
     (body) => {
@@ -37,11 +45,16 @@ export const exchangeRateBody = z.strictObject({
   reason,
 });
 
+export const cancelScheduledBody = z.strictObject({ reason });
+
+const taxVersion = z.object({ iva: z.string(), it: z.string(), validFrom: z.string() });
 const taxesView = z.object({
   iva: z.string(),
   it: z.string(),
   isDefault: z.boolean(),
-  updatedAt: z.string().nullable(),
+  validFrom: z.string().nullable().describe('Desde cuándo rigen las tasas vigentes'),
+  scheduled: taxVersion.nullable().describe('Cambio programado, que todavía no empezó'),
+  history: z.array(taxVersion.extend({ reason: z.string(), cancelled: z.boolean() })),
 });
 const exchangeRateView = z.object({
   currency: z.literal('USD'),
@@ -53,6 +66,11 @@ function organizationOf(request: FastifyRequest): string {
   return request.auth!.account.organizationId;
 }
 
+function actorOf(request: FastifyRequest) {
+  const { account } = request.auth!;
+  return { organizationId: account.organizationId, userId: account.id };
+}
+
 // Las cargas tributarias son configuración versionada y auditada, nunca una constante (CLAUDE.md
 // §3, D-04). El tipo de cambio es solo de referencia: ningún cálculo lo usa todavía [SUPUESTO MW-12].
 @Controller('configuracion')
@@ -62,7 +80,7 @@ export class SettingsController {
   @Get('impuestos')
   @RequirePermission('configuracion.gestionar')
   @ApiDoc({
-    summary: 'Tasas de IVA e IT que usan las ventas',
+    summary: 'Tasas de IVA e IT vigentes, el cambio programado y el historial de vigencias',
     tags: ['configuración'],
     responses: { 200: { description: 'Tasas vigentes', schema: taxesView } },
   })
@@ -74,19 +92,41 @@ export class SettingsController {
   @HttpCode(200)
   @RequirePermission('configuracion.gestionar')
   @ApiDoc({
-    summary: 'Cambia las tasas de IVA e IT, con motivo; queda en la auditoría',
+    summary:
+      'Crea una vigencia nueva de IVA e IT, desde ya o programada, con motivo; queda en la auditoría',
     tags: ['configuración'],
     body: taxesBody,
     responses: {
       200: { description: 'Tasas vigentes', schema: taxesView },
-      422: { description: 'Tasas inválidas o sin motivo' },
+      409: { description: 'Ya hay un cambio programado (TAX_CHANGE_SCHEDULED)' },
+      422: { description: 'Tasas inválidas, sin motivo o con vigencia en el pasado' },
     },
   })
   setTaxes(
     @Req() request: FastifyRequest,
     @Body(new ZodPipe(taxesBody)) body: z.output<typeof taxesBody>,
   ) {
-    return this.settings.setTaxes(organizationOf(request), body);
+    return this.settings.setTaxes(actorOf(request), body);
+  }
+
+  @Post('impuestos/programado/anular')
+  @HttpCode(200)
+  @RequirePermission('configuracion.gestionar')
+  @ApiDoc({
+    summary: 'Anula el cambio de impuestos programado, antes de que empiece, con motivo',
+    tags: ['configuración'],
+    body: cancelScheduledBody,
+    responses: {
+      200: { description: 'Tasas vigentes', schema: taxesView },
+      404: { description: 'No hay un cambio programado' },
+      422: { description: 'Sin motivo' },
+    },
+  })
+  cancelScheduledTaxes(
+    @Req() request: FastifyRequest,
+    @Body(new ZodPipe(cancelScheduledBody)) body: z.output<typeof cancelScheduledBody>,
+  ) {
+    return this.settings.cancelScheduledTaxes(actorOf(request), body.reason);
   }
 
   @Get('tipo-cambio')
