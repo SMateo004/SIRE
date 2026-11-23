@@ -168,6 +168,7 @@ export function salesRepository(tx: Transaction): SaleRepository {
       userId: r.userId,
       createdAt: r.createdAt,
       refundTotal: r.refundTotal,
+      refundMethod: r.refundMethod,
       items: items
         .filter((i) => i.saleReturnId === r.id)
         .map((i) => ({
@@ -357,6 +358,7 @@ export function salesRepository(tx: Transaction): SaleRepository {
           userId: record.userId,
           createdAt: record.createdAt,
           refundTotal: record.refundTotal,
+          refundMethod: record.refundMethod,
         })
         .returning({ id: saleReturn.id });
       if (!row) throw new Error('La devolución no se insertó');

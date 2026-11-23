@@ -1,6 +1,6 @@
-// Reporte de ventas del día y cierre de caja (solo lectura) contra la API real y PostgreSQL. El día
-// es el de Bolivia (America/La_Paz). Las ventas anuladas no suman a la caja; las devoluciones del
-// día se descuentan del efectivo esperado [SUPUESTO MW-13].
+// Reporte de ventas del día y caja (solo lectura) contra la API real y PostgreSQL. El día es el de
+// Bolivia (America/La_Paz). Las ventas anuladas no suman a la caja; las devoluciones en efectivo del
+// día se descuentan del efectivo esperado. El cierre real está en cash-close.int.test.ts.
 import { describe, expect, it } from 'vitest';
 import { SC1, SC2, useIdorFixture } from '../../testing/idor-fixture.js';
 
@@ -32,6 +32,7 @@ interface Report {
       received: string;
       change: string;
       net: string;
+      refunds: string;
     }[];
     refunds: { count: number; total: string };
     expectedCash: string;
@@ -106,6 +107,7 @@ describe('reporte de ventas del día y cierre de caja', () => {
       reason: 'no era el modelo',
       branchId: SC1.id,
       locationId: place!.location_id,
+      refundMethod: 'CASH',
     });
     expect(r.statusCode, r.body).toBe(200);
     // En SC2: no entra en el reporte de SC1.
@@ -149,10 +151,38 @@ describe('reporte de ventas del día y cierre de caja', () => {
   it('cierre de caja: por forma de pago, devoluciones y efectivo esperado', async () => {
     const { cashClose } = (await report(sc1Admin)).json<Report>();
     expect(cashClose.byMethod).toEqual([
-      { method: 'CASH', salesCount: 1, received: '250.00', change: '50.00', net: '200.00' },
-      { method: 'QR', salesCount: 1, received: '100.00', change: '0.00', net: '100.00' },
-      { method: 'TRANSFER', salesCount: 0, received: '0.00', change: '0.00', net: '0.00' },
-      { method: 'CARD', salesCount: 0, received: '0.00', change: '0.00', net: '0.00' },
+      {
+        method: 'CASH',
+        salesCount: 1,
+        received: '250.00',
+        change: '50.00',
+        net: '200.00',
+        refunds: '100.00',
+      },
+      {
+        method: 'QR',
+        salesCount: 1,
+        received: '100.00',
+        change: '0.00',
+        net: '100.00',
+        refunds: '0.00',
+      },
+      {
+        method: 'TRANSFER',
+        salesCount: 0,
+        received: '0.00',
+        change: '0.00',
+        net: '0.00',
+        refunds: '0.00',
+      },
+      {
+        method: 'CARD',
+        salesCount: 0,
+        received: '0.00',
+        change: '0.00',
+        net: '0.00',
+        refunds: '0.00',
+      },
     ]);
     expect(cashClose.refunds).toEqual({ count: 1, total: '100.00' });
     // 200 en efectivo menos 100 devueltos.
@@ -182,7 +212,7 @@ describe('reporte de ventas del día y cierre de caja', () => {
     expect((await report(sc1Admin, `?branchId=${crypto.randomUUID()}`)).statusCode).toBe(404);
   });
 
-  it('es solo lectura: no hay ruta para escribir el cierre', async () => {
+  it('el reporte solo lee: el cierre se registra en otra ruta (POST /caja/cierres)', async () => {
     const res = await f.request('POST', '/api/v1/reportes/ventas-del-dia', sc1Admin, {});
     expect(res.statusCode).toBe(404);
   });

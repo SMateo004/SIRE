@@ -72,6 +72,7 @@ export const PERMISSIONS = [
   { key: 'venta.anular', module: 'ventas', scope: S, description: 'Anular ventas' },
   { key: 'venta.devolver', module: 'ventas', scope: S, description: 'Registrar devoluciones' },
   { key: 'venta.factura_fisica.editar', module: 'ventas', scope: S, description: 'Cambiar un número de factura física ya registrado' },
+  { key: 'caja.cerrar', module: 'ventas', scope: S, description: 'Registrar y corregir el cierre de caja del día' },
   // Clientes
   { key: 'cliente.gestionar', module: 'clientes', scope: O, description: 'Gestionar clientes' },
   // Auditoría y reportes

@@ -33,6 +33,10 @@ export const returnSaleBody = z.strictObject({
   reason,
   branchId: uuid,
   locationId: uuid,
+  // Obligatorio desde la migración 0020: las devoluciones anteriores quedaron como efectivo.
+  refundMethod: z.enum(PAYMENT_METHODS, {
+    message: 'Forma de reintegro: CASH, QR, TRANSFER o CARD',
+  }),
 });
 
 export const createQuoteBody = z.strictObject({ lines: z.array(saleLine).min(1).max(100) });
@@ -88,6 +92,7 @@ const returnView = z.object({
   userId: z.string(),
   createdAt: z.string(),
   refundTotal: z.string(),
+  refundMethod: z.enum(PAYMENT_METHODS),
   items: z.array(
     z.object({
       saleItemId: z.string(),

@@ -362,6 +362,7 @@ describe('ventas contra PostgreSQL y el kardex real', () => {
       reason: 'no le sirvió',
       branchId: ids.north,
       locationId: ids.northZone,
+      refundMethod: 'CASH',
     });
     // neto 294, una de tres: 98,0000
     expect(first.returns).toEqual([
@@ -388,6 +389,7 @@ describe('ventas contra PostgreSQL y el kardex real', () => {
         reason: 'x',
         branchId: ids.central,
         locationId: ids.northZone,
+        refundMethod: 'CASH',
       }),
     ).rejects.toMatchObject({ code: 'RETURN_LOCATION_MISMATCH' });
 
@@ -396,6 +398,7 @@ describe('ventas contra PostgreSQL y el kardex real', () => {
       reason: 'el resto',
       branchId: ids.central,
       locationId: sale.lines[0]!.locationId,
+      refundMethod: 'CASH',
     });
     expect(rest.returns.map((r) => r.refundTotal)).toEqual(['98.0000', '196.0000']);
     await expect(
@@ -404,6 +407,7 @@ describe('ventas contra PostgreSQL y el kardex real', () => {
         reason: 'de más',
         branchId: ids.central,
         locationId: sale.lines[0]!.locationId,
+        refundMethod: 'CASH',
       }),
     ).rejects.toMatchObject({ code: 'RETURN_EXCEEDS_SOLD' });
   });

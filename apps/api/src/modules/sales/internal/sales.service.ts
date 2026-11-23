@@ -45,6 +45,8 @@ export interface ReturnInput {
   reason: string;
   branchId: string;
   locationId: string;
+  /** Cómo se reintegró el dinero: el cierre de caja resta del efectivo solo lo devuelto en CASH. */
+  refundMethod: PaymentMethod;
 }
 
 const saleNotFound = () => new SaleRuleError('SALE_NOT_FOUND', 'La venta no existe.');
@@ -228,6 +230,7 @@ export class SalesService {
         userId: actor.userId,
         createdAt: this.clock.now(),
         refundTotal: plan.refundTotal,
+        refundMethod: input.refundMethod,
         items: plan.items,
       });
       await ports.inventory.record(org, input.branchId, plan.movements, {
@@ -242,7 +245,7 @@ export class SalesService {
         entityId: stored.id,
         branchId: input.branchId,
         reason: plan.reason,
-        after: { saleId: sale.id, refundTotal: plan.refundTotal },
+        after: { saleId: sale.id, refundTotal: plan.refundTotal, refundMethod: input.refundMethod },
       });
       return { sale, returns: [...returns, stored] };
     });

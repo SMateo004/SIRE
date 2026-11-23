@@ -3,12 +3,9 @@ import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { RequirePermission, SensitiveFields, ZodPipe } from '../../../infra/http/index.js';
 import { ApiDoc } from '../../../infra/openapi/index.js';
+import { cashCloseView } from './cash.controller.js';
 import { DailyReportService, todayInBolivia } from './daily-report.service.js';
-
-const isRealDate = (text: string) => {
-  const date = new Date(`${text}T00:00:00Z`);
-  return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(text);
-};
+import { isRealDate } from './dates.js';
 
 const dailyQuery = z.strictObject({
   fecha: z
@@ -55,14 +52,19 @@ const dailyReport = z.object({
         received: amount,
         change: amount,
         net: amount,
+        refunds: amount.describe('Devuelto con esta forma de reintegro'),
       }),
     ),
     refunds: z.object({ count: z.number(), total: amount }),
-    expectedCash: amount,
+    expectedCash: amount.describe('Efectivo neto de ventas menos devoluciones en efectivo'),
+    close: cashCloseView
+      .extend({ changedSinceClose: z.boolean() })
+      .nullable()
+      .describe('Cierre vigente del día, si se registró'),
   }),
 });
 
-// Reporte de ventas del día y cierre de caja: solo lectura (no hay ruta para registrar el cierre).
+// Reporte de ventas del día y caja: solo lectura. El cierre se registra en POST /caja/cierres.
 @Controller('reportes')
 export class ReportsController {
   constructor(private readonly reports: DailyReportService) {}

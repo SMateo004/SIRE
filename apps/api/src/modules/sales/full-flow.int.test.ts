@@ -148,6 +148,7 @@ describe('flujo completo por la API real', () => {
       reason: 'no era el modelo',
       branchId: SC1.id,
       locationId,
+      refundMethod: 'CASH',
     });
     expect(returned.statusCode, returned.body).toBe(200);
     expect(returned.json()).toMatchObject({ returns: [{ refundTotal: '100.0000' }] });

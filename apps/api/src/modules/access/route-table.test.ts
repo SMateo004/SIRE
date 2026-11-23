@@ -54,6 +54,7 @@ const EXPECTED = {
   'GET configuracion/impuestos': 'permission:configuracion.gestionar',
   'PUT configuracion/impuestos': 'permission:configuracion.gestionar',
   'POST configuracion/impuestos/programado/anular': 'permission:configuracion.gestionar',
+  'POST caja/cierres': 'permission:caja.cerrar',
   'GET configuracion/tipo-cambio': 'permission:tipo_cambio.gestionar',
   'PUT configuracion/tipo-cambio': 'permission:tipo_cambio.gestionar',
   'GET reportes/ventas-del-dia': 'permission:reporte.ver',

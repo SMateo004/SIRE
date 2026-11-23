@@ -1,9 +1,14 @@
 import { DEFAULT_LOCALE, DEFAULT_TIME_ZONE } from '@sisrep/shared';
 import { useCallback, useEffect, useState } from 'react';
-import { type DailyReport, fetchDailyReport } from '../../api/admin';
+import {
+  type CashCloseRecord,
+  closeCash,
+  type DailyReport,
+  fetchDailyReport,
+} from '../../api/admin';
 import type { Me, PaymentMethod } from '../../api/counter';
 import { formatBs } from '../../counter/format';
-import { canSeeCost } from '../../counter/rules';
+import { canCloseCash, canSeeCost, cashAmount } from '../../counter/rules';
 import { Button } from '../../design/Button';
 import { Field } from '../../design/Field';
 import { Form } from '../../design/Form';
@@ -33,8 +38,9 @@ const time = new Intl.DateTimeFormat(DEFAULT_LOCALE, {
 const methodLabel = (method: string) => PAYMENT_LABELS[method as PaymentMethod] ?? method;
 
 /**
- * Ventas del día y cierre de caja de una sucursal: solo lectura (GET /reportes/ventas-del-dia). No
- * registra el cierre [SUPUESTO MW-13]. El costo se muestra solo con producto.ver_costo.
+ * Ventas del día y caja de una sucursal (GET /reportes/ventas-del-dia). Con caja.cerrar se registra
+ * el cierre: lo contado, la diferencia con el esperado y el motivo (POST /caja/cierres, MW-14). El
+ * cierre no se edita: corregirlo es otro cierre. El costo se muestra solo con producto.ver_costo.
  */
 function Cash({ me }: { me: Me }) {
   const [date, setDate] = useState(todayInBolivia);
@@ -42,13 +48,16 @@ function Cash({ me }: { me: Me }) {
   const [report, setReport] = useState<DailyReport | null>(null);
   const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(false);
+  const [shown, setShown] = useState<{ date: string; branchId: string } | null>(null);
   const showCost = canSeeCost(me.permissions);
+  const mayClose = canCloseCash(me.permissions);
 
   const load = useCallback(async (day: string, branch: string) => {
     setLoading(true);
     setNotice('');
     try {
       setReport(await fetchDailyReport(day, branch || null));
+      setShown({ date: day, branchId: branch });
     } catch (cause) {
       setReport(null);
       setNotice(describeError(cause, 'No se pudo cargar el reporte.'));
@@ -97,7 +106,9 @@ function Cash({ me }: { me: Me }) {
           <h2 className={styles.subtitle}>
             {report.branch.name}, {report.date.split('-').reverse().join('/')}
           </h2>
-          <p className={styles.help}>Solo lectura: el reporte no registra ni cierra nada.</p>
+          <p className={styles.help}>
+            El reporte solo lee. El cierre de caja se registra aparte y no se puede editar.
+          </p>
           <section aria-labelledby="resumen" className={styles.block}>
             <h3 id="resumen" className={styles.blockTitle}>
               Resumen
@@ -133,6 +144,7 @@ function Cash({ me }: { me: Me }) {
                   <th scope="col">Recibido</th>
                   <th scope="col">Cambio</th>
                   <th scope="col">Neto</th>
+                  <th scope="col">Devuelto</th>
                 </tr>
               </thead>
               <tbody>
@@ -143,6 +155,7 @@ function Cash({ me }: { me: Me }) {
                     <td>{formatBs(m.received)}</td>
                     <td>{formatBs(m.change)}</td>
                     <td>{formatBs(m.net)}</td>
+                    <td>{formatBs(m.refunds)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -154,6 +167,20 @@ function Cash({ me }: { me: Me }) {
             <p className={styles.expected}>
               Efectivo esperado en caja: {formatBs(report.cashClose.expectedCash)}
             </p>
+            <p className={styles.help}>
+              Solo las devoluciones reintegradas en efectivo se restan del efectivo esperado.
+            </p>
+            {report.cashClose.close && <CloseSummary close={report.cashClose.close} />}
+            {mayClose && shown && (
+              <CloseForm
+                key={`${shown.branchId}:${shown.date}:${report.cashClose.close?.id ?? ''}`}
+                date={shown.date}
+                branchId={shown.branchId}
+                expectedCash={report.cashClose.expectedCash}
+                current={report.cashClose.close}
+                onClosed={() => void load(shown.date, shown.branchId)}
+              />
+            )}
           </section>
           <section aria-labelledby="ventas" className={styles.block}>
             <h3 id="ventas" className={styles.blockTitle}>
@@ -203,5 +230,119 @@ function Cash({ me }: { me: Me }) {
         </article>
       )}
     </div>
+  );
+}
+
+const toCents = (text: string) => Math.round(Number(text) * 100);
+
+function CloseSummary({ close }: { close: CashCloseRecord & { changedSinceClose: boolean } }) {
+  return (
+    <div className={styles.closed} aria-label="Cierre registrado" role="group">
+      <p>
+        {`Caja cerrada por ${close.closedBy} a las ${time.format(new Date(close.closedAt))}: contado ${formatBs(close.countedCash)}, esperado ${formatBs(close.expectedCash)}, diferencia ${formatBs(close.difference)}.`}
+      </p>
+      {close.reason && <p>{`Motivo: ${close.reason}`}</p>}
+      {close.supersedesId && <p className={styles.help}>Este cierre corrige uno anterior.</p>}
+      {close.changedSinceClose && (
+        <Notice tone="warning">
+          Después del cierre hubo ventas o devoluciones: el efectivo esperado de hoy ya no es el del
+          cierre.
+        </Notice>
+      )}
+    </div>
+  );
+}
+
+function CloseForm({
+  date,
+  branchId,
+  expectedCash,
+  current,
+  onClosed,
+}: {
+  date: string;
+  branchId: string;
+  expectedCash: string;
+  current: CashCloseRecord | null;
+  onClosed: () => void;
+}) {
+  const [open, setOpen] = useState(current === null);
+  const [counted, setCounted] = useState('');
+  const [reason, setReason] = useState('');
+  const [errors, setErrors] = useState<{ counted?: string; reason?: string }>({});
+  const [notice, setNotice] = useState('');
+  const [sending, setSending] = useState(false);
+  const amount = cashAmount(counted);
+  // Solo para mostrar: la diferencia que vale es la que calcula la API al cerrar.
+  const difference = amount === null ? null : (toCents(amount) - toCents(expectedCash)) / 100;
+  const correcting = current !== null;
+
+  if (!open) {
+    return (
+      <div className={styles.actions}>
+        <Button variant="secondary" onClick={() => setOpen(true)}>
+          Corregir cierre
+        </Button>
+      </div>
+    );
+  }
+
+  async function submit() {
+    setNotice('');
+    const found = {
+      ...(amount === null && { counted: 'Escribe el efectivo contado, con hasta 2 decimales.' }),
+      ...(reason.trim() === '' &&
+        (correcting || (difference !== null && difference !== 0)) && {
+          reason: correcting
+            ? 'Escribe por qué se corrige el cierre.'
+            : 'Hay diferencia: escribe el motivo.',
+        }),
+    };
+    setErrors(found);
+    if (Object.keys(found).length > 0) return;
+    setSending(true);
+    try {
+      await closeCash({
+        branchId,
+        fecha: date,
+        countedCash: amount!,
+        ...(reason.trim() && { reason: reason.trim() }),
+        ...(current && { supersedesId: current.id }),
+      });
+      onClosed();
+    } catch (cause) {
+      setNotice(describeError(cause, 'No se pudo cerrar la caja.'));
+    } finally {
+      setSending(false);
+    }
+  }
+
+  return (
+    <Form
+      aria-label={correcting ? 'Corregir el cierre de caja' : 'Cerrar caja'}
+      className={styles.closeForm}
+      submitLabel={correcting ? 'Registrar corrección' : 'Cerrar caja'}
+      submitting={sending}
+      onSubmit={() => void submit()}
+    >
+      <Notice tone="danger">{notice}</Notice>
+      <Field
+        label="Efectivo contado (Bs)"
+        inputMode="decimal"
+        value={counted}
+        error={errors.counted}
+        onChange={(e) => setCounted(e.target.value)}
+      />
+      {difference !== null && (
+        <p role="status">{`Diferencia con lo esperado: ${formatBs(difference.toFixed(2))}.`}</p>
+      )}
+      <Field
+        label="Motivo del cierre (obligatorio si hay diferencia)"
+        value={reason}
+        maxLength={500}
+        error={errors.reason}
+        onChange={(e) => setReason(e.target.value)}
+      />
+    </Form>
   );
 }

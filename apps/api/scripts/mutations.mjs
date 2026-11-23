@@ -162,6 +162,17 @@ const SUITES = {
     ],
     integration: true,
   },
+  'int-cash': {
+    cwd: API,
+    args: [
+      'vitest',
+      'run',
+      '--config',
+      'vitest.int.config.ts',
+      'src/modules/sales/cash-close.int.test.ts',
+    ],
+    integration: true,
+  },
 };
 
 // Las tres barreras de una salida en el kardex (cerrojo, comprobación previa y CHECK traducido).
@@ -1270,6 +1281,79 @@ const MUTATIONS = [
     '? `${value}:00` : null;',
     ['web'],
   ),
+  // --- CC: cierre de caja real y forma de reintegro (MW-14) ---
+  M(
+    'CC-01',
+    'Cerrar la caja con reporte.ver en vez de caja.cerrar',
+    `${SALES}/cash.controller.ts`,
+    "@RequirePermission('caja.cerrar')",
+    "@RequirePermission('reporte.ver')",
+    ['int-cash'],
+  ),
+  M(
+    'CC-02',
+    'Un cierre con diferencia no exige motivo',
+    `${SALES}/cash-close.service.ts`,
+    "if (reason === null && (difference !== '0.00' || input.supersedesId)) {",
+    'if (reason === null && input.supersedesId) {',
+    ['int-cash'],
+  ),
+  M(
+    'CC-03',
+    'Un día cerrado se vuelve a cerrar sin reemplazar el cierre',
+    `${SALES}/cash-close.service.ts`,
+    'if (!input.supersedesId && current) {',
+    'if (false) {',
+    ['int-cash'],
+  ),
+  M(
+    'CC-04',
+    'Se corrige un cierre que no es el vigente',
+    `${SALES}/cash-close.service.ts`,
+    'if (input.supersedesId && current?.id !== input.supersedesId) {',
+    'if (input.supersedesId && !current) {',
+    ['int-cash'],
+  ),
+  M(
+    'CC-05',
+    'Toda devolución baja el efectivo esperado, aunque se reintegre por QR',
+    `${SALES}/daily-report.service.ts`,
+    "const expectedCash = two(cashNet.minus(refundsOf('CASH')));",
+    'const expectedCash = two(cashNet.minus(sum(returns.rows.map((r) => r.total))));',
+    ['int-cash'],
+  ),
+  M(
+    'CC-06',
+    '0020 sin el trigger que hace inmutable el cierre',
+    'packages/db/migrations/0020_cash_close.sql',
+    'CREATE TRIGGER cash_close_immutable BEFORE UPDATE OR DELETE ON cash_close\n  FOR EACH ROW EXECUTE FUNCTION forbid_mutation();\n--> statement-breakpoint\n',
+    '',
+    ['int-cash'],
+  ),
+  M(
+    'CC-07',
+    'La devolución guarda siempre efectivo, sin importar el reintegro pedido',
+    `${SALES}/postgres/postgres-ports.ts`,
+    '          refundMethod: record.refundMethod,',
+    "          refundMethod: 'CASH',",
+    ['int-cash'],
+  ),
+  M(
+    'W-24',
+    'Cerrar la caja se ofrece con reporte.ver',
+    RULES,
+    "return permissions.includes('caja.cerrar');",
+    "return permissions.includes('caja.cerrar') || permissions.includes('reporte.ver');",
+    ['web'],
+  ),
+  M(
+    'W-25',
+    'La corrección no dice qué cierre reemplaza',
+    `${WEB}/screens/cash/CashScreen.tsx`,
+    '...(current && { supersedesId: current.id }),',
+    '',
+    ['web'],
+  ),
   // --- RP: reporte de ventas del día y cierre de caja ---
   M(
     'RP-01',
@@ -1283,8 +1367,8 @@ const MUTATIONS = [
     'RP-02',
     'Las devoluciones no se restan del efectivo esperado',
     `${SALES}/daily-report.service.ts`,
-    'expectedCash: two(cashNet.minus(money(refunds.total))),',
-    'expectedCash: two(cashNet),',
+    "const expectedCash = two(cashNet.minus(refundsOf('CASH')));",
+    'const expectedCash = two(cashNet);',
     ['int-report'],
   ),
   M(

@@ -85,6 +85,18 @@ export const setExchangeRate = (body: { rate: string; reason: string }) =>
   authedRequest('/configuracion/tipo-cambio', { method: 'PUT', body, schema: exchangeRate });
 
 const amount = z.string();
+const cashCloseRecord = z.object({
+  id: z.string(),
+  branchId: z.string(),
+  businessDate: z.string(),
+  expectedCash: amount,
+  countedCash: amount,
+  difference: amount,
+  reason: z.string().nullable(),
+  closedBy: z.string(),
+  closedAt: z.string(),
+  supersedesId: z.string().nullable(),
+});
 const dailyReport = z.object({
   date: z.string(),
   branch: z.object({ id: z.string(), name: z.string() }),
@@ -120,13 +132,32 @@ const dailyReport = z.object({
         received: amount,
         change: amount,
         net: amount,
+        refunds: amount,
       }),
     ),
     refunds: z.object({ count: z.number(), total: amount }),
     expectedCash: amount,
+    close: cashCloseRecord.extend({ changedSinceClose: z.boolean() }).nullable(),
   }),
 });
 export type DailyReport = z.infer<typeof dailyReport>;
+export type CashCloseRecord = z.infer<typeof cashCloseRecord>;
+
+/** Cierre de caja (caja.cerrar): la API calcula el esperado; aquí viaja lo contado. */
+export const closeCash = (body: {
+  branchId: string | null;
+  fecha: string;
+  countedCash: string;
+  reason?: string;
+  supersedesId?: string;
+}) => {
+  const { branchId, ...rest } = body;
+  return authedRequest('/caja/cierres', {
+    method: 'POST',
+    body: { ...rest, ...(branchId && { branchId }) },
+    schema: cashCloseRecord,
+  });
+};
 
 /** Solo lectura: ventas del día y cierre de caja (reporte.ver). */
 export function fetchDailyReport(date: string, branchId: string | null) {

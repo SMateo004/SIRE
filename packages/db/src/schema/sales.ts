@@ -3,7 +3,9 @@ import {
   bigint,
   boolean,
   check,
+  date,
   index,
+  jsonb,
   integer,
   numeric,
   pgEnum,
@@ -302,6 +304,9 @@ export const saleReturn = pgTable(
       .references(() => appUser.id),
     createdAt: createdAt(),
     refundTotal: amount().notNull(),
+    // Cómo se reintegró el dinero (migración 0020). Las devoluciones anteriores quedaron en CASH,
+    // que era el supuesto del cierre de caja (MW-13).
+    refundMethod: paymentMethod().notNull(),
   },
   (t) => [
     index('sale_return_sale_idx').on(t.saleId),
@@ -331,5 +336,50 @@ export const saleReturnItem = pgTable(
   (t) => [
     index('sale_return_item_sale_item_idx').on(t.saleItemId),
     check('sale_return_item_quantity_ck', sql`${t.quantity} > 0`),
+  ],
+);
+
+// Conceptual: cierre_caja (MW-14). Inmutable: corregir un cierre es otro cierre que apunta al que
+// reemplaza (supersedes_id). Por sucursal y día hay un solo cierre original, y cada cierre se
+// reemplaza a lo sumo una vez, así que el vigente es el único que nadie reemplazó.
+export const cashClose = pgTable(
+  'cash_close',
+  {
+    id: id(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organization.id),
+    branchId: uuid()
+      .notNull()
+      .references(() => branch.id),
+    // Día de Bolivia que se cierra (America/La_Paz).
+    businessDate: date({ mode: 'string' }).notNull(),
+    expectedCash: amount().notNull(),
+    countedCash: amount().notNull(),
+    difference: amount().notNull(),
+    reason: text(),
+    // La caja por forma de pago tal como la vio el cierre.
+    summary: jsonb().notNull().default({}),
+    closedByUserId: uuid()
+      .notNull()
+      .references(() => appUser.id),
+    createdAt: createdAt(),
+    // La FK a sí misma va en la migración, a mano.
+    supersedesId: uuid(),
+  },
+  (t) => [
+    uniqueIndex('cash_close_original_uq')
+      .on(t.organizationId, t.branchId, t.businessDate)
+      .where(sql`${t.supersedesId} IS NULL`),
+    uniqueIndex('cash_close_supersedes_uq').on(t.supersedesId),
+    index('cash_close_branch_date_idx').on(t.organizationId, t.branchId, t.businessDate),
+    check('cash_close_counted_ck', sql`${t.countedCash} >= 0`),
+    check('cash_close_difference_ck', sql`${t.difference} = ${t.countedCash} - ${t.expectedCash}`),
+    // Con diferencia o al corregir, el motivo es obligatorio.
+    check(
+      'cash_close_reason_ck',
+      sql`(${t.reason} IS NOT NULL AND length(btrim(${t.reason})) > 0)
+        OR (${t.difference} = 0 AND ${t.supersedesId} IS NULL AND ${t.reason} IS NULL)`,
+    ),
   ],
 );

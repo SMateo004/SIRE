@@ -87,6 +87,23 @@ export function boliviaLocalToIso(value: string): string | null {
   return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value) ? `${value}:00-04:00` : null;
 }
 
+/** Cerrar la caja pide caja.cerrar (de sucursal: la API lo vuelve a exigir en la sucursal del cierre). */
+export function canCloseCash(permissions: readonly string[]): boolean {
+  return permissions.includes('caja.cerrar');
+}
+
+/**
+ * Bolivianos escritos en la caja ("1.234,5", "1234.50", "90") → "1234.50"; null si no es un importe
+ * con hasta 2 decimales.
+ */
+export function cashAmount(text: string): string | null {
+  const clean = text.trim().replace(/\s/g, '');
+  const normalized = clean.includes(',') ? clean.replace(/\./g, '').replace(',', '.') : clean;
+  if (!/^\d{1,12}(\.\d{1,2})?$/.test(normalized)) return null;
+  const [whole, cents = ''] = normalized.split('.');
+  return `${String(Number(whole))}.${cents.padEnd(2, '0')}`;
+}
+
 export function configSections(permissions: readonly string[]) {
   const has = (key: string) => permissions.includes(key);
   return {

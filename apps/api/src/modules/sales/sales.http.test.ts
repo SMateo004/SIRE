@@ -276,10 +276,13 @@ describe('GET /ventas/:id, anular y devolver', () => {
       reason: 'no le sirvió',
       branchId: BR1,
       locationId: LOC_A,
+      refundMethod: 'TRANSFER',
     });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({
-      returns: [{ refundTotal: '100.0000', locationId: LOC_A, branchId: BR1 }],
+      returns: [
+        { refundTotal: '100.0000', locationId: LOC_A, branchId: BR1, refundMethod: 'TRANSFER' },
+      ],
     });
     expect(store.movements.at(-1)).toMatchObject({
       type: 'SALE_RETURN',

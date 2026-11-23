@@ -103,6 +103,7 @@ export function saleView(detail: SaleDetail) {
       userId: ret.userId,
       createdAt: ret.createdAt.toISOString(),
       refundTotal: ret.refundTotal,
+      refundMethod: ret.refundMethod,
       items: ret.items,
     })),
   };

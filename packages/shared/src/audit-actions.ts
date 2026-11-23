@@ -44,6 +44,7 @@ export const AUDIT_ACTIONS = {
   'sale.below_margin_authorized': 'domain',
   'sale.voided': 'domain',
   'sale.returned': 'domain',
+  'cash.closed': 'domain',
   'quote.created': 'domain',
   'quote.converted': 'domain',
   'price.changed': 'domain',

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { ApiError } from '../api/errors';
 import {
   boliviaLocalToIso,
+  canCloseCash,
+  cashAmount,
   canSeeCost,
   canSeePurchaseCost,
   configSections,
@@ -86,6 +88,19 @@ describe('pantallas del mostrador según permisos', () => {
 });
 
 describe('configuración y caja', () => {
+  it('cerrar la caja pide caja.cerrar; reporte.ver no alcanza', () => {
+    expect(canCloseCash(['caja.cerrar'])).toBe(true);
+    expect(canCloseCash(['reporte.ver', 'venta.crear'])).toBe(false);
+  });
+
+  it('el efectivo contado se escribe con coma o punto y viaja con 2 decimales', () => {
+    expect(cashAmount('90')).toBe('90.00');
+    expect(cashAmount('1.234,5')).toBe('1234.50');
+    expect(cashAmount('1234.50')).toBe('1234.50');
+    expect(cashAmount(' 007,1 ')).toBe('7.10');
+    for (const bad of ['', '-1', '12,345', 'abc', '1.2.3']) expect(cashAmount(bad), bad).toBeNull();
+  });
+
   it('la fecha de vigencia se toma en hora de Bolivia (-04:00), sea cual sea la zona de la PC', () => {
     expect(boliviaLocalToIso('2026-12-01T08:00')).toBe('2026-12-01T08:00:00-04:00');
     expect(boliviaLocalToIso('')).toBeNull();

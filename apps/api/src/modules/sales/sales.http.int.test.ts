@@ -97,6 +97,7 @@ describe('ventas por HTTP: el empleado no ve costos', () => {
       reason: 'no le sirvió',
       branchId: CENTRAL.id,
       locationId: place!.location_id,
+      refundMethod: 'CASH',
     });
     const other = await call('POST /ventas (otra)', 'POST', 'ventas', 201, {
       lines: [{ productId, quantity: 1 }],

@@ -46,7 +46,15 @@ export const AUDIT_ALLOWLISTS = defineAuditAllowlists({
     'supplierDocument',
   ],
   sale: ['number', 'total', 'belowMinimum', 'physicalInvoiceNumber', 'status'],
-  sale_return: ['saleId', 'refundTotal'],
+  sale_return: ['saleId', 'refundTotal', 'refundMethod'],
+  cash_close: [
+    'branchId',
+    'businessDate',
+    'expectedCash',
+    'countedCash',
+    'difference',
+    'supersedesId',
+  ],
   quote: ['number', 'total', 'saleId', 'saleNumber'],
   product_price: ['productId', 'price', 'priceStatus'],
   // Catálogo (2026-11-19). Los códigos van como "TIPO:valor" en una lista: "code" a secas es un

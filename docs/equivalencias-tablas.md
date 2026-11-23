@@ -50,7 +50,8 @@ Estado: **creada** = existe en las migraciones 0000–0003; **planificada** = no
 | pago de venta | `sale_payment` | creada (0015) | 6 |
 | autorización bajo margen | columnas `authorization_method`, `authorization_reason` y `authorized_by_user_id` de `sale` (no tabla `sale_authorization`) | creadas (0015) | 6 |
 | anulación | columnas `void_reason`, `voided_by_user_id` y `voided_at` de `sale` (no tabla `sale_void`): una venta se anula una sola vez | creadas (0015) | 6 |
-| devolucion / devolucion_item | `sale_return`, `sale_return_item` | creadas (0015) | 6 |
+| devolucion / devolucion_item | `sale_return` (con `refund_method` desde 0020), `sale_return_item` | creadas (0015) | 6 |
+| cierre_caja | `cash_close` (inmutable; una corrección apunta al cierre que reemplaza) | creada (0020) | 6 |
 | cotizacion / cotizacion_item | `quote`, `quote_item` | creadas (0015) | 6 |
 | cliente / cliente_vehiculo / cliente_interaccion | `customer`, `customer_vehicle`, `customer_interaction` | planificadas | v1.1 |
 

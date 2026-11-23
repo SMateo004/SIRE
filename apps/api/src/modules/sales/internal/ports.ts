@@ -54,6 +54,7 @@ export interface SaleReturnRecord {
   userId: string;
   createdAt: Date;
   refundTotal: string;
+  refundMethod: PaymentMethod;
   items: { saleItemId: string; productId: string; quantity: number; refund: string }[];
 }
 

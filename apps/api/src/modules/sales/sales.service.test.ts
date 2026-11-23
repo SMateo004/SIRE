@@ -293,6 +293,7 @@ describe('devolución', () => {
       reason: 'no le sirvió',
       branchId: BR2,
       locationId: 'br2-loc-a',
+      refundMethod: 'CASH',
     });
     // neto 294, 1 de 3: 98,0000
     expect(result.returns).toEqual([
@@ -324,6 +325,7 @@ describe('devolución', () => {
         reason: 'x',
         branchId: BR1,
         locationId: 'otra-ubicacion',
+        refundMethod: 'CASH',
       }),
     ).rejects.toMatchObject({ code: 'RETURN_LOCATION_MISMATCH' });
   });
@@ -339,6 +341,7 @@ describe('devolución', () => {
         reason: 'x',
         branchId: BR2,
         locationId: 'br2-loc-a',
+        refundMethod: 'CASH',
       }),
     ).rejects.toMatchObject({ code: 'SALE_NOT_FOUND' });
   });

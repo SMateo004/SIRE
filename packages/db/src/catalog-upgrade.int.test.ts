@@ -44,9 +44,13 @@ type Fingerprints = Record<string, { total: number; digest: string }>;
 // estaba. Antes de 0012 no existe la columna provisional, así que el filtro va por nombre.
 const COMPANION_ROLES = `select id from role where scope = 'ORGANIZATION' and system_key is null
   and lower(name) in ('consulta de catálogo', 'clientes')`;
+// Igual con los permisos que agregan migraciones posteriores (0020: caja.cerrar, y su fila en ADMIN).
+const LATER_PERMISSIONS = `('caja.cerrar')`;
 const ONLY_EXISTING: Partial<Record<(typeof EXISTING_TABLES)[number], string>> = {
   role: `where t.id not in (${COMPANION_ROLES})`,
-  role_permission: `where t.role_id not in (${COMPANION_ROLES})`,
+  role_permission: `where t.role_id not in (${COMPANION_ROLES})
+    and t.permission_key not in ${LATER_PERMISSIONS}`,
+  permission: `where t.key not in ${LATER_PERMISSIONS}`,
 };
 
 async function fingerprint(client: pg.Client): Promise<Fingerprints> {
