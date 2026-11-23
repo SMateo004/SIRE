@@ -125,55 +125,69 @@ export class ProductsService {
   ) {}
 
   async create(actor: Actor, input: CreateProductInput): Promise<ProductRecord> {
-    const minMargin = input.minMargin ?? null;
-    if (minMargin !== null && !actor.canEditMargins) throw marginPermissionRequired();
-    const organizationId = actor.organizationId;
     try {
-      return await this.db.transaction(async (tx) => {
-        const categoryId = input.categoryId ?? null;
-        await this.checkReferences(tx, organizationId, input);
-        const attributes = await this.checkAttributes(
-          tx,
-          organizationId,
-          input.attributes ?? {},
-          categoryId,
-        );
-        const [row] = await tx
-          .insert(product)
-          .values({
-            organizationId,
-            sku: input.sku?.trim() ?? '',
-            name: input.name.trim(),
-            brandId: input.brandId ?? null,
-            categoryId,
-            unitId: input.unitId ?? null,
-            attributes,
-          })
-          .returning({ id: product.id });
-        const productId = row!.id;
-        await this.insertCodes(tx, organizationId, productId, input.codes ?? []);
-        await this.assignLocations(tx, organizationId, productId, input.locations ?? []);
-        const created = await this.load(tx, organizationId, productId);
-        await this.audit.record(tx, {
-          action: 'product.created',
-          entityType: 'product',
-          entityId: productId,
-          after: snapshot(created),
-        });
-        if (minMargin !== null) {
-          await setMarginPolicy(
-            tx,
-            this.audit,
-            organizationId,
-            { level: 'PRODUCT', productId },
-            minMargin,
-          );
-        }
-        return { ...created, minMargin: await productMinMargin(tx, organizationId, productId) };
-      });
+      return await this.db.transaction((tx) => this.createIn(tx, actor, input));
     } catch (error) {
       throw translate(error);
     }
+  }
+
+  /**
+   * Alta dentro de la transacción de quien llama (el importador aplica un lote entero en una sola).
+   * Los errores de la base no se traducen aquí: los traduce quien abrió la transacción.
+   */
+  async createIn(
+    tx: Transaction,
+    actor: Actor,
+    input: CreateProductInput,
+    // El importador deja una sola auditoría por lote, con el conteo (docs/diseno-importador.md).
+    options: { audit: boolean } = { audit: true },
+  ): Promise<ProductRecord> {
+    const minMargin = input.minMargin ?? null;
+    if (minMargin !== null && !actor.canEditMargins) throw marginPermissionRequired();
+    const organizationId = actor.organizationId;
+    const categoryId = input.categoryId ?? null;
+    await this.checkReferences(tx, organizationId, input);
+    const attributes = await this.checkAttributes(
+      tx,
+      organizationId,
+      input.attributes ?? {},
+      categoryId,
+    );
+    const [row] = await tx
+      .insert(product)
+      .values({
+        organizationId,
+        sku: input.sku?.trim() ?? '',
+        name: input.name.trim(),
+        brandId: input.brandId ?? null,
+        categoryId,
+        unitId: input.unitId ?? null,
+        attributes,
+      })
+      .returning({ id: product.id });
+    const productId = row!.id;
+    await this.insertCodes(tx, organizationId, productId, input.codes ?? []);
+    await this.assignLocations(tx, organizationId, productId, input.locations ?? []);
+    const created = await this.load(tx, organizationId, productId);
+    if (options.audit) {
+      await this.audit.record(tx, {
+        action: 'product.created',
+        entityType: 'product',
+        entityId: productId,
+        after: snapshot(created),
+      });
+    }
+    if (minMargin !== null) {
+      await setMarginPolicy(
+        tx,
+        this.audit,
+        organizationId,
+        { level: 'PRODUCT', productId },
+        minMargin,
+      );
+    }
+    return { ...created, minMargin: await productMinMargin(tx, organizationId, productId) };
   }
 
   async update(actor: Actor, productId: string, input: UpdateProductInput): Promise<ProductRecord> {
@@ -480,7 +494,7 @@ export class ProductsService {
   }
 }
 
-function translate(error: unknown): unknown {
+export function translate(error: unknown): unknown {
   const constraint = uniqueViolation(error);
   if (constraint === null) return error;
   if (constraint === 'product_code_product_type_code_uq') {

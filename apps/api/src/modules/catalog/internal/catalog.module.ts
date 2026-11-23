@@ -24,6 +24,6 @@ import { SearchService } from './search.service.js';
     SearchController,
   ],
   providers: [ProductsService, CatalogSettingsService, SearchService],
-  exports: [ProductsService],
+  exports: [ProductsService, CatalogSettingsService],
 })
 export class CatalogModule {}

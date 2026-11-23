@@ -74,7 +74,14 @@ export const kardexQuery = z.strictObject({ branchId: z.uuid().optional() });
 
 export const kardexEntry = z.object({
   id: z.uuid(),
-  type: z.enum(['PURCHASE_ENTRY', 'SALE_EXIT', 'ADJUSTMENT', 'RETURN', 'CANCELLATION']),
+  type: z.enum([
+    'PURCHASE_ENTRY',
+    'SALE_EXIT',
+    'ADJUSTMENT',
+    'RETURN',
+    'CANCELLATION',
+    'INITIAL_STOCK',
+  ]),
   quantity: z.string(),
   unitCost: z.string().optional().describe('Solo con producto.ver_costo'),
   location: z.string(),

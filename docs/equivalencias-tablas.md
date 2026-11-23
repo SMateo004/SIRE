@@ -30,11 +30,11 @@ Estado: **creada** = existe en las migraciones 0000–0003; **planificada** = no
 | vehiculo | `vehicle` | creada (0013) | 4 |
 | producto_compatibilidad | `product_compatibility` | creada (0013) | 4 |
 | producto_equivalencia (y su vista en los dos sentidos) | `product_equivalence`, `product_equivalence_view` | creadas (0013) | 4 |
-| lote de importación / errores | `import_batch`, `import_error` | planificadas | 4 |
+| lote de importación / filas / incidencias | `import_batch`, `import_batch_row`, `import_row_issue` | creadas (0021) | 4 |
 | ubicacion | `location` | creada (0014) | 5 |
 | producto_sucursal | `product_branch` | creada (0014) | 5 |
 | stock_saldo | `stock_balance` | creada (0014) | 5 |
-| movimiento_inventario | `stock_movement` | creada (0014) | 5 |
+| movimiento_inventario | `stock_movement` (INVENTARIO_INICIAL = `INITIAL_STOCK`, desde 0021) | creada (0014) | 5 |
 | transferencia / transferencia_item / incidencia | `transfer`, `transfer_item`, `transfer_incident` | planificadas | 5 |
 | ajuste de stock | `stock_adjustment` | planificada | 5 |
 | proveedor | `supplier` | planificada | 5 |

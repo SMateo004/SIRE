@@ -319,6 +319,7 @@ export class StockService {
       );
     switch (input.type) {
       case 'PURCHASE_ENTRY':
+      case 'INITIAL_STOCK':
       case 'CANCELLATION':
         if (given === null) throw required();
         return given;

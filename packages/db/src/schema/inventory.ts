@@ -28,6 +28,8 @@ export const stockMovementType = pgEnum('stock_movement_type', [
   'ADJUSTMENT',
   'RETURN',
   'CANCELLATION',
+  // Stock inicial del importador (conceptual INVENTARIO_INICIAL, migración 0021): entrada con costo.
+  'INITIAL_STOCK',
 ]);
 
 // ADR-016: cada sucursal tendrá una ubicación virtual IN_TRANSIT cuando lleguen las transferencias.
@@ -147,9 +149,11 @@ export const stockMovement = pgTable(
     // El signo depende del tipo; la anulación invierte el movimiento al que apunta.
     check(
       'stock_movement_sign_by_type',
-      sql`case ${t.type}
+      // Como texto: 'INITIAL_STOCK' entra al enum en la misma migración (0021) que esta regla.
+      sql`case ${t.type}::text
         when 'PURCHASE_ENTRY' then ${t.quantity} > 0
         when 'RETURN' then ${t.quantity} > 0
+        when 'INITIAL_STOCK' then ${t.quantity} > 0
         when 'SALE_EXIT' then ${t.quantity} < 0
         else ${t.quantity} <> 0 end`,
     ),

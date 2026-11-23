@@ -1,0 +1,563 @@
+import {
+  ForbiddenException,
+  HttpStatus,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  type Database,
+  importBatch,
+  importBatchRow,
+  importRowIssue,
+  type Transaction,
+} from '@sisrep/db';
+import { money, MoneyDecimal, type PermissionKey } from '@sisrep/shared';
+import { and, asc, eq, sql } from 'drizzle-orm';
+import { AuditService } from '../../../infra/audit/index.js';
+import { DATABASE } from '../../../infra/database/index.js';
+import { PublicHttpError } from '../../../infra/http/index.js';
+import { PermissionService, type PermissionSubject } from '../../access/index.js';
+import {
+  CatalogSettingsService,
+  ProductsService,
+  translateCatalogError,
+} from '../../catalog/index.js';
+import { StockService } from '../../inventory/index.js';
+import { PRODUCTS_SHEET } from './columns.js';
+import { ImportFileError } from './import-file-error.js';
+import { normalizeProductRow, type NormalizedProductRow } from './normalize-row.js';
+import { readImportFile } from './read-import-file.js';
+import { normalizeImportCode, type RowIssue, validateProductRows } from './validate-rows.js';
+
+// Importador de productos: validación en seco (IMP-12, IMP-13, IMP-15, IMP-17), resumen (IMP-20) y
+// aplicación a stock inicial (IMP-21, IMP-23, IMP-24). Sin endpoints todavía: los llamará la API
+// cuando se pidan. Supuestos del responsable en docs/plan-importador.md §2 y MW-15:
+// - Q-1: la sucursal del lote la decide quien llama (la configuración), no una columna.
+// - Q-3: una fila sin código interno con un OEM o código de proveedor que ya existe crea un producto
+//   nuevo con SKU generado y queda marcada como posible duplicado.
+// - Q-7: la ubicación es texto plano; una ubicación nueva se crea (como en la compra).
+// - Q-8: el producto importado no lleva unidad.
+// - Un código interno que ya existe en la base: la fila no crea producto ni stock (se informa).
+// - Los vehículos compatibles no se importan (P-1).
+
+export interface ImportActor {
+  readonly account: PermissionSubject;
+}
+
+export interface NamedCount {
+  readonly name: string;
+  readonly rows: number;
+}
+
+export interface BatchView {
+  id: string;
+  branchId: string;
+  fileName: string;
+  status: 'VALIDATED' | 'WITH_ERRORS' | 'APPLIED' | 'REVERTED';
+  rowCount: number;
+  errorCount: number;
+  warningCount: number;
+  newBrands: NamedCount[];
+  newCategories: NamedCount[];
+  issues: RowIssue[];
+}
+
+export interface BatchSummary {
+  status: BatchView['status'];
+  newProducts: number;
+  existingProducts: number;
+  units: number;
+  /** Total valorizado (cantidad × costo); solo con producto.ver_costo. */
+  value?: string;
+  newBrands: NamedCount[];
+  newCategories: NamedCount[];
+  canApply: boolean;
+}
+
+export interface AppliedSummary {
+  createdProducts: number;
+  skippedRows: number;
+  units: number;
+  movements: number;
+}
+
+const ROW_CHUNK = 1000;
+const IMPORT_REASON = (fileName: string) => `Inventario inicial: importación de ${fileName}`;
+const lowerKey = (text: string) => text.trim().toLowerCase();
+// Lista para IN (...): un arreglo dentro de sql`` se expande en parámetros sueltos, no en text[].
+const textList = (values: readonly string[]) =>
+  sql.join(
+    values.map((v) => sql`${v}`),
+    sql`, `,
+  );
+
+const fail = (status: number, code: string, message: string) =>
+  new PublicHttpError(status, code, message);
+
+@Injectable()
+export class ImportBatchService {
+  constructor(
+    @Inject(DATABASE) private readonly db: Database,
+    private readonly permissions: PermissionService,
+    private readonly products: ProductsService,
+    private readonly catalogSettings: CatalogSettingsService,
+    private readonly stock: StockService,
+    private readonly audit: AuditService,
+  ) {}
+
+  /** Lee y valida el archivo, y guarda el lote VALIDATED o WITH_ERRORS. No crea productos ni stock. */
+  async dryRun(
+    actor: ImportActor,
+    input: { bytes: Uint8Array; fileName: string; branchId: string },
+  ): Promise<BatchView> {
+    const org = actor.account.organizationId;
+    await this.require(actor, 'importacion.ejecutar');
+    const [branchRow] = (
+      await this.db.execute<{ id: string }>(
+        sql`select id from branch where organization_id = ${org} and id = ${input.branchId} and active`,
+      )
+    ).rows;
+    if (!branchRow) throw new NotFoundException();
+
+    let file;
+    try {
+      file = readImportFile(input.bytes);
+    } catch (error) {
+      if (error instanceof ImportFileError) {
+        throw fail(HttpStatus.UNPROCESSABLE_ENTITY, error.code, error.message);
+      }
+      throw error;
+    }
+    const [dup] = (
+      await this.db.execute<{ id: string }>(
+        sql`select id from import_batch where organization_id = ${org} and file_hash = ${file.sha256}`,
+      )
+    ).rows;
+    if (dup) {
+      throw fail(
+        HttpStatus.CONFLICT,
+        'IMPORT_FILE_DUPLICATE',
+        'Ese archivo ya se subió: el mismo archivo no se importa dos veces.',
+      );
+    }
+
+    const rows = file.products.map(normalizeProductRow);
+    const issues = validateProductRows(rows);
+    const matches = await this.matchExisting(this.db, org, rows);
+    for (const row of rows) {
+      const match = matches.get(row.rowNumber);
+      if (match?.existingProductId) {
+        issues.push({
+          sheet: PRODUCTS_SHEET,
+          rowNumber: row.rowNumber,
+          field: 'internalCode',
+          severity: 'WARNING',
+          code: 'EXISTING_PRODUCT',
+          message:
+            'El producto ya existe con ese código interno: la fila no crea producto ni stock.',
+        });
+      } else if (match?.possibleDuplicate) {
+        issues.push({
+          sheet: PRODUCTS_SHEET,
+          rowNumber: row.rowNumber,
+          field: match.possibleDuplicate,
+          severity: 'WARNING',
+          code: 'POSSIBLE_DUPLICATE',
+          message:
+            'Ya hay un producto con ese código: se crea uno nuevo con SKU generado. Revisa si es el mismo.',
+        });
+      }
+    }
+    issues.sort((a, b) => a.rowNumber - b.rowNumber);
+    const toCreate = rows.filter((r) => !matches.get(r.rowNumber)?.existingProductId);
+    const [newBrands, newCategories] = await Promise.all([
+      this.newNames(
+        this.db,
+        org,
+        'brand',
+        toCreate.map((r) => r.brand),
+      ),
+      this.newNames(
+        this.db,
+        org,
+        'category',
+        toCreate.map((r) => r.category),
+      ),
+    ]);
+    const errorCount = issues.filter((i) => i.severity === 'ERROR').length;
+    const warningCount = issues.length - errorCount;
+    const status = errorCount > 0 ? 'WITH_ERRORS' : 'VALIDATED';
+
+    // Por partes y sin una transacción larga (IMP-17): primero el lote, después filas e incidencias.
+    const [batch] = await this.db
+      .insert(importBatch)
+      .values({
+        organizationId: org,
+        branchId: input.branchId,
+        fileName: input.fileName,
+        fileHash: file.sha256,
+        format: file.format,
+        status,
+        rowCount: rows.length,
+        errorCount,
+        warningCount,
+        newBrands,
+        newCategories,
+        createdByUserId: actor.account.id,
+      })
+      .returning({ id: importBatch.id });
+    const batchId = batch!.id;
+    for (let i = 0; i < rows.length; i += ROW_CHUNK) {
+      await this.db.insert(importBatchRow).values(
+        rows.slice(i, i + ROW_CHUNK).map((row) => ({
+          organizationId: org,
+          batchId,
+          rowNumber: row.rowNumber,
+          data: row,
+          existingProductId: matches.get(row.rowNumber)?.existingProductId ?? null,
+        })),
+      );
+    }
+    for (let i = 0; i < issues.length; i += ROW_CHUNK) {
+      await this.db
+        .insert(importRowIssue)
+        .values(
+          issues
+            .slice(i, i + ROW_CHUNK)
+            .map((issue) => ({ organizationId: org, batchId, ...issue })),
+        );
+    }
+    return {
+      id: batchId,
+      branchId: input.branchId,
+      fileName: input.fileName,
+      status,
+      rowCount: rows.length,
+      errorCount,
+      warningCount,
+      newBrands,
+      newCategories,
+      issues,
+    };
+  }
+
+  /** Resumen para confirmar (IMP-20): el total valorizado solo con producto.ver_costo. */
+  async summary(actor: ImportActor, batchId: string): Promise<BatchSummary> {
+    await this.require(actor, 'importacion.ejecutar');
+    const batch = await this.find(this.db, actor, batchId);
+    const rows = await this.rowsOf(this.db, batchId);
+    const toCreate = rows.filter((r) => r.existingProductId === null);
+    const units = toCreate.reduce((acc, r) => acc + Number(r.data.quantity ?? 0), 0);
+    const value = toCreate.reduce(
+      (acc, r) => acc.plus(money(r.data.unitCost ?? '0').mul(r.data.quantity ?? '0')),
+      new MoneyDecimal(0),
+    );
+    const withCost = await this.permissions.has(actor.account, 'producto.ver_costo');
+    return {
+      status: batch.status,
+      newProducts: toCreate.length,
+      existingProducts: rows.length - toCreate.length,
+      units,
+      ...(withCost && { value: value.toDecimalPlaces(2).toFixed(2) }),
+      newBrands: batch.newBrands as NamedCount[],
+      newCategories: batch.newCategories as NamedCount[],
+      canApply: batch.status === 'VALIDATED',
+    };
+  }
+
+  /**
+   * Aplica el lote en una sola transacción (IMP-21, IMP-23, IMP-24): crea marcas y categorías
+   * aceptadas, productos en PRICE_PENDING con sus códigos y ubicación, y un movimiento INITIAL_STOCK
+   * por fila con cantidad mayor que 0. Una falla a mitad no deja nada escrito. Dos aplicaciones del
+   * mismo lote: el cerrojo del lote las ordena y la segunda recibe IMPORT_BATCH_APPLIED.
+   */
+  async apply(
+    actor: ImportActor,
+    batchId: string,
+    input: { acceptBrands: readonly string[]; acceptCategories: readonly string[] },
+  ): Promise<AppliedSummary> {
+    await this.require(actor, 'importacion.ejecutar');
+    const org = actor.account.organizationId;
+    try {
+      return await this.db.transaction(async (tx) => {
+        const batch = await this.find(tx, actor, batchId, { lock: true });
+        if (batch.status === 'APPLIED' || batch.status === 'REVERTED') {
+          throw fail(HttpStatus.CONFLICT, 'IMPORT_BATCH_APPLIED', 'Ese lote ya se aplicó.');
+        }
+        if (batch.status === 'WITH_ERRORS') {
+          throw fail(
+            HttpStatus.CONFLICT,
+            'IMPORT_BATCH_HAS_ERRORS',
+            'El lote tiene errores: corrige el archivo y súbelo de nuevo.',
+          );
+        }
+        const rows = await this.rowsOf(tx, batchId);
+        if (rows.length !== batch.rowCount) {
+          throw fail(
+            HttpStatus.CONFLICT,
+            'IMPORT_BATCH_INCOMPLETE',
+            'El lote no terminó de guardarse: súbelo de nuevo.',
+          );
+        }
+
+        // Lo que pasó desde la validación: un código interno que ahora existe se omite, y una marca o
+        // categoría creada mientras tanto ya no hace falta aceptarla.
+        const matches = await this.matchExisting(
+          tx,
+          org,
+          rows.map((r) => r.data),
+        );
+        const toCreate = rows.filter((r) => !matches.get(r.rowNumber)?.existingProductId);
+        const brandIds = await this.resolveNames(
+          tx,
+          actor,
+          'brand',
+          toCreate.map((r) => r.data.brand),
+          input.acceptBrands,
+        );
+        const categoryIds = await this.resolveNames(
+          tx,
+          actor,
+          'category',
+          toCreate.map((r) => r.data.category),
+          input.acceptCategories,
+        );
+
+        const catalogActor = { organizationId: org, canEditMargins: false };
+        let units = 0;
+        let movements = 0;
+        for (const row of toCreate) {
+          const data = row.data;
+          const created = await this.products.createIn(
+            tx,
+            catalogActor,
+            {
+              ...(data.internalCode && { sku: data.internalCode }),
+              name: data.name!,
+              brandId: data.brand ? brandIds.get(lowerKey(data.brand))! : null,
+              categoryId: data.category ? categoryIds.get(lowerKey(data.category))! : null,
+              codes: [
+                ...(data.oem ? [{ type: 'OEM' as const, code: data.oem }] : []),
+                ...(data.supplierCode
+                  ? [{ type: 'SUPPLIER' as const, code: data.supplierCode }]
+                  : []),
+              ],
+              locations: [{ branchId: batch.branchId, location: data.location! }],
+            },
+            { audit: false },
+          );
+          await tx
+            .update(importBatchRow)
+            .set({ productId: created.id })
+            .where(eq(importBatchRow.id, row.id));
+          const quantity = Number(data.quantity);
+          if (quantity > 0) {
+            await this.stock.recordMovement(tx, {
+              organizationId: org,
+              branchId: batch.branchId,
+              productId: created.id,
+              type: 'INITIAL_STOCK',
+              quantity: String(quantity),
+              unitCost: data.unitCost,
+              location: data.location,
+              reason: IMPORT_REASON(batch.fileName),
+              referenceType: 'import_batch',
+              referenceId: batchId,
+              userId: actor.account.id,
+            });
+            units += quantity;
+            movements += 1;
+          }
+        }
+
+        const summary: AppliedSummary = {
+          createdProducts: toCreate.length,
+          skippedRows: rows.length - toCreate.length,
+          units,
+          movements,
+        };
+        await tx
+          .update(importBatch)
+          .set({
+            status: 'APPLIED',
+            appliedAt: sql`now()`,
+            appliedByUserId: actor.account.id,
+            appliedSummary: summary,
+          })
+          .where(eq(importBatch.id, batchId));
+        // Una sola auditoría por lote, con el conteo y sin costos (docs/diseno-importador.md).
+        await this.audit.record(tx, {
+          action: 'import.applied',
+          entityType: 'import_batch',
+          entityId: batchId,
+          branchId: batch.branchId,
+          after: { fileName: batch.fileName, status: 'APPLIED', rowCount: rows.length, ...summary },
+        });
+        return summary;
+      });
+    } catch (error) {
+      throw translateCatalogError(error);
+    }
+  }
+
+  private async require(actor: ImportActor, key: PermissionKey): Promise<void> {
+    if (!(await this.permissions.has(actor.account, key))) throw new ForbiddenException();
+  }
+
+  private async find(
+    db: Database | Transaction,
+    actor: ImportActor,
+    batchId: string,
+    options: { lock?: boolean } = {},
+  ) {
+    const query = db
+      .select()
+      .from(importBatch)
+      .where(
+        and(
+          eq(importBatch.id, batchId),
+          eq(importBatch.organizationId, actor.account.organizationId),
+        ),
+      );
+    const [batch] = options.lock ? await query.for('update') : await query;
+    if (!batch) throw new NotFoundException();
+    return batch;
+  }
+
+  private async rowsOf(db: Database | Transaction, batchId: string) {
+    const rows = await db
+      .select({
+        id: importBatchRow.id,
+        rowNumber: importBatchRow.rowNumber,
+        data: importBatchRow.data,
+        existingProductId: importBatchRow.existingProductId,
+      })
+      .from(importBatchRow)
+      .where(eq(importBatchRow.batchId, batchId))
+      .orderBy(asc(importBatchRow.rowNumber));
+    return rows.map((r) => ({ ...r, data: r.data as NormalizedProductRow }));
+  }
+
+  /**
+   * IMP-12: por fila, el producto que ya existe con su código interno, o el campo (OEM o proveedor)
+   * que coincide con un producto existente si la fila no trae código interno (Q-3).
+   */
+  private async matchExisting(
+    db: Database | Transaction,
+    organizationId: string,
+    rows: readonly NormalizedProductRow[],
+  ): Promise<
+    Map<number, { existingProductId?: string; possibleDuplicate?: 'oem' | 'supplierCode' }>
+  > {
+    const wanted = new Set<string>();
+    for (const r of rows) {
+      for (const code of [r.internalCode, r.oem, r.supplierCode]) {
+        if (code) wanted.add(normalizeImportCode(code));
+      }
+    }
+    const found = new Map<string, { type: string; productId: string }[]>();
+    if (wanted.size > 0) {
+      const result = await db.execute<{ code: string; type: string; product_id: string }>(sql`
+        select normalized_code as code, type::text as type, product_id
+        from product_code
+        where organization_id = ${organizationId}
+          and normalized_code in (${textList([...wanted])})`);
+      for (const r of result.rows) {
+        found.set(r.code, [
+          ...(found.get(r.code) ?? []),
+          { type: r.type, productId: r.product_id },
+        ]);
+      }
+    }
+    const matches = new Map<
+      number,
+      { existingProductId?: string; possibleDuplicate?: 'oem' | 'supplierCode' }
+    >();
+    for (const r of rows) {
+      if (r.internalCode) {
+        const internal = (found.get(normalizeImportCode(r.internalCode)) ?? []).find(
+          (f) => f.type === 'INTERNAL',
+        );
+        if (internal) matches.set(r.rowNumber, { existingProductId: internal.productId });
+        continue;
+      }
+      const field = (['oem', 'supplierCode'] as const).find(
+        (f) => r[f] && found.has(normalizeImportCode(r[f])),
+      );
+      if (field) matches.set(r.rowNumber, { possibleDuplicate: field });
+    }
+    return matches;
+  }
+
+  /** IMP-13: marcas o categorías (de primer nivel) que no existen, con cuántas filas las usan. */
+  private async newNames(
+    db: Database | Transaction,
+    organizationId: string,
+    kind: 'brand' | 'category',
+    names: readonly (string | null)[],
+  ): Promise<NamedCount[]> {
+    const counts = new Map<string, NamedCount>();
+    for (const name of names) {
+      if (!name) continue;
+      const key = lowerKey(name);
+      const current = counts.get(key);
+      counts.set(key, { name: current?.name ?? name.trim(), rows: (current?.rows ?? 0) + 1 });
+    }
+    if (counts.size === 0) return [];
+    const existing = await this.existingNames(db, organizationId, kind, [...counts.keys()]);
+    return [...counts.entries()]
+      .filter(([key]) => !existing.has(key))
+      .map(([, value]) => value)
+      .sort((a, b) => a.name.localeCompare(b.name, 'es'));
+  }
+
+  private async existingNames(
+    db: Database | Transaction,
+    organizationId: string,
+    kind: 'brand' | 'category',
+    keys: readonly string[],
+  ): Promise<Map<string, string>> {
+    const table = kind === 'brand' ? sql`brand` : sql`category`;
+    const rootOnly = kind === 'category' ? sql`and parent_id is null` : sql``;
+    const result = await db.execute<{ id: string; key: string }>(sql`
+      select id, lower(name) as key from ${table}
+      where organization_id = ${organizationId} ${rootOnly}
+        and lower(name) in (${textList(keys)})`);
+    return new Map(result.rows.map((r) => [r.key, r.id]));
+  }
+
+  /** Ids por nombre (en minúsculas); crea las nuevas solo si se aceptaron y hay permiso. */
+  private async resolveNames(
+    tx: Transaction,
+    actor: ImportActor,
+    kind: 'brand' | 'category',
+    names: readonly (string | null)[],
+    accepted: readonly string[],
+  ): Promise<Map<string, string>> {
+    const wanted = new Map<string, string>();
+    for (const name of names) if (name) wanted.set(lowerKey(name), name.trim());
+    if (wanted.size === 0) return new Map();
+    const ids = await this.existingNames(tx, actor.account.organizationId, kind, [
+      ...wanted.keys(),
+    ]);
+    const missing = [...wanted.entries()].filter(([key]) => !ids.has(key));
+    if (missing.length === 0) return ids;
+    const acceptedKeys = new Set(accepted.map(lowerKey));
+    const notAccepted = missing.filter(([key]) => !acceptedKeys.has(key)).map(([, name]) => name);
+    const label = kind === 'brand' ? 'marcas' : 'categorías';
+    if (notAccepted.length > 0) {
+      throw fail(
+        HttpStatus.CONFLICT,
+        kind === 'brand' ? 'IMPORT_NEW_BRANDS_NOT_ACCEPTED' : 'IMPORT_NEW_CATEGORIES_NOT_ACCEPTED',
+        `Hay ${label} nuevas sin aceptar: ${notAccepted.join(', ')}.`,
+      );
+    }
+    await this.require(actor, kind === 'brand' ? 'marca.gestionar' : 'categoria.gestionar');
+    const catalogActor = { organizationId: actor.account.organizationId, canEditMargins: false };
+    for (const [key, name] of missing) {
+      ids.set(key, await this.catalogSettings.createNamedIn(tx, catalogActor, kind, name));
+    }
+    return ids;
+  }
+}

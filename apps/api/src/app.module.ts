@@ -13,6 +13,7 @@ import { InventoryModule } from './modules/inventory/index.js';
 import { PurchasesModule } from './modules/purchases/index.js';
 import { PricingModule } from './modules/pricing/index.js';
 import { SalesModule } from './modules/sales/index.js';
+import { CatalogImportModule } from './modules/catalog-import/index.js';
 import { SettingsModule } from './modules/settings/index.js';
 
 @Module({})
@@ -35,6 +36,7 @@ export class AppModule {
         PricingModule,
         SalesModule,
         SettingsModule,
+        CatalogImportModule,
       ],
     };
   }

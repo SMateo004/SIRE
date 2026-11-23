@@ -10,6 +10,8 @@ export const MOVEMENT_TYPES = [
   'ADJUSTMENT',
   'RETURN',
   'CANCELLATION',
+  // Stock inicial del importador (IMP-23): entrada, siempre con costo.
+  'INITIAL_STOCK',
 ] as const;
 export type MovementType = (typeof MOVEMENT_TYPES)[number];
 
@@ -26,6 +28,7 @@ export function signedQuantity(type: MovementType, quantity: string): string {
   switch (type) {
     case 'PURCHASE_ENTRY':
     case 'RETURN':
+    case 'INITIAL_STOCK':
       if (negative) throw new Error(`${type} lleva una cantidad positiva`);
       return magnitude;
     case 'SALE_EXIT':

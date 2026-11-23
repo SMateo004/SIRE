@@ -22,6 +22,7 @@ const COSTING = 'packages/shared/src/costing.ts';
 const CATALOG = 'apps/api/src/modules/catalog/internal';
 const WEB = 'apps/web/src';
 const RULES = `${WEB}/counter/rules.ts`;
+const IMPORTER = 'apps/api/src/modules/catalog-import/internal';
 
 const SUITES = {
   sales: { cwd: API, args: ['vitest', 'run', 'src/modules/sales'] },
@@ -159,6 +160,21 @@ const SUITES = {
       '--config',
       'vitest.int.config.ts',
       'src/modules/sales/daily-report.int.test.ts',
+    ],
+    integration: true,
+  },
+  'importer-rows': {
+    cwd: API,
+    args: ['vitest', 'run', 'src/modules/catalog-import/validate-rows.test.ts'],
+  },
+  'int-import': {
+    cwd: API,
+    args: [
+      'vitest',
+      'run',
+      '--config',
+      'vitest.int.config.ts',
+      'src/modules/catalog-import/import-batch.int.test.ts',
     ],
     integration: true,
   },
@@ -1353,6 +1369,95 @@ const MUTATIONS = [
     '...(current && { supersedesId: current.id }),',
     '',
     ['web'],
+  ),
+  // --- IM: importador, lote y aplicación a stock inicial (IMP-12 a IMP-24) ---
+  M(
+    'IM-01',
+    'Aplicar sin el cerrojo del lote',
+    `${IMPORTER}/import-batch.service.ts`,
+    "const [batch] = options.lock ? await query.for('update') : await query;",
+    'const [batch] = await query;',
+    ['int-import'],
+  ),
+  M(
+    'IM-02',
+    'Un lote con errores se aplica',
+    `${IMPORTER}/import-batch.service.ts`,
+    "if (batch.status === 'WITH_ERRORS') {",
+    'if (false) {',
+    ['int-import'],
+  ),
+  M(
+    'IM-03',
+    'La aplicación crea productos sin movimiento de stock inicial',
+    `${IMPORTER}/import-batch.service.ts`,
+    '          if (quantity > 0) {\n            await this.stock.recordMovement(tx, {',
+    '          if (false) {\n            await this.stock.recordMovement(tx, {',
+    ['int-import'],
+  ),
+  M(
+    'IM-04',
+    'La cantidad 0 también genera movimiento',
+    `${IMPORTER}/import-batch.service.ts`,
+    '          if (quantity > 0) {\n            await this.stock.recordMovement(tx, {',
+    '          if (quantity >= 0) {\n            await this.stock.recordMovement(tx, {',
+    ['int-import'],
+  ),
+  M(
+    'IM-05',
+    'Cada producto importado se audita aparte (no una sola auditoría por lote)',
+    `${IMPORTER}/import-batch.service.ts`,
+    '            { audit: false },',
+    '            { audit: true },',
+    ['int-import'],
+  ),
+  M(
+    'IM-06',
+    'Una fila con un código interno que ya existe crea otro producto',
+    `${IMPORTER}/import-batch.service.ts`,
+    '        const toCreate = rows.filter((r) => !matches.get(r.rowNumber)?.existingProductId);',
+    '        const toCreate = rows;',
+    ['int-import'],
+  ),
+  M(
+    'IM-07',
+    'Las marcas y categorías nuevas se crean sin aceptarlas',
+    `${IMPORTER}/import-batch.service.ts`,
+    '    if (notAccepted.length > 0) {',
+    '    if (false) {',
+    ['int-import'],
+  ),
+  M(
+    'IM-08',
+    'El total valorizado viaja sin producto.ver_costo',
+    `${IMPORTER}/import-batch.service.ts`,
+    '      ...(withCost && { value: value.toDecimalPlaces(2).toFixed(2) }),',
+    '      value: value.toDecimalPlaces(2).toFixed(2),',
+    ['int-import'],
+  ),
+  M(
+    'IM-09',
+    'El mismo archivo entra dos veces',
+    `${IMPORTER}/import-batch.service.ts`,
+    '    if (dup) {',
+    '    if (false) {',
+    ['int-import'],
+  ),
+  M(
+    'IM-10',
+    'Costo 0 aceptado al importar',
+    `${IMPORTER}/validate-rows.ts`,
+    'if (cost === null || !cost.gt(0)) {',
+    'if (cost === null || cost.lt(0)) {',
+    ['importer-rows'],
+  ),
+  M(
+    'IM-11',
+    'Un código sin letras ni números pasa la validación',
+    `${IMPORTER}/validate-rows.ts`,
+    "if (row[field] && normalizeImportCode(row[field]) === '') {",
+    'if (false) {',
+    ['importer-rows'],
   ),
   // --- RP: reporte de ventas del día y cierre de caja ---
   M(

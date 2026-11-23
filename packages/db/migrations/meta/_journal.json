@@ -148,6 +148,13 @@
       "when": 1795381179938,
       "tag": "0020_cash_close",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1795388078044,
+      "tag": "0021_import_batch",
+      "breakpoints": true
     }
   ]
 }

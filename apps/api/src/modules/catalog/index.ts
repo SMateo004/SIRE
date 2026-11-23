@@ -1,3 +1,9 @@
 // API pública del módulo (ADR-001): otros módulos importan solo desde aquí.
 export { CatalogModule } from './internal/catalog.module.js';
-export { type ProductRecord, ProductsService } from './internal/products.service.js';
+export { CatalogSettingsService } from './internal/catalog-settings.service.js';
+export {
+  type Actor as CatalogActor,
+  type ProductRecord,
+  ProductsService,
+  translate as translateCatalogError,
+} from './internal/products.service.js';

@@ -45,6 +45,7 @@ export const AUDIT_ACTIONS = {
   'sale.voided': 'domain',
   'sale.returned': 'domain',
   'cash.closed': 'domain',
+  'import.applied': 'domain',
   'quote.created': 'domain',
   'quote.converted': 'domain',
   'price.changed': 'domain',

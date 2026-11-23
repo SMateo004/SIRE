@@ -161,6 +161,30 @@ export class CatalogSettingsService {
 
   // --- Marcas --------------------------------------------------------------------------------------
 
+  /**
+   * Marcas y categorías de primer nivel dentro de la transacción de quien llama (el importador las
+   * crea al aplicar un lote, si el usuario las aceptó). Se auditan una por una, como el alta normal.
+   */
+  async createNamedIn(
+    tx: Transaction,
+    actor: Actor,
+    kind: 'brand' | 'category',
+    name: string,
+  ): Promise<string> {
+    const table = kind === 'brand' ? brand : category;
+    const [row] = await tx
+      .insert(table)
+      .values({ organizationId: actor.organizationId, name: name.trim() })
+      .returning({ id: table.id, name: table.name });
+    await this.audit.record(tx, {
+      action: kind === 'brand' ? 'brand.created' : 'category.created',
+      entityType: kind,
+      entityId: row!.id,
+      after: kind === 'brand' ? { name: row!.name } : { name: row!.name, parentId: null },
+    });
+    return row!.id;
+  }
+
   async createBrand(actor: Actor, name: string): Promise<{ id: string; name: string }> {
     try {
       return await this.db.transaction(async (tx) => {
