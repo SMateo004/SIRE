@@ -7,6 +7,7 @@ import {
 } from '@tanstack/react-router';
 import { COUNTER_TITLES, type CounterPath } from '../counter/rules';
 import { CashScreen } from '../screens/cash/CashScreen';
+import { ImportScreen } from '../screens/import/ImportScreen';
 import { ChangePasswordScreen } from '../screens/change-password/ChangePasswordScreen';
 import { ConfigScreen } from '../screens/config/ConfigScreen';
 import { ProductScreen } from '../screens/product/ProductScreen';
@@ -51,6 +52,7 @@ const SCREENS: Record<AppPath, () => React.JSX.Element> = {
   '/productos': ProductScreen,
   '/stock': StockScreen,
   '/caja': CashScreen,
+  '/importacion': ImportScreen,
   '/configuracion': ConfigScreen,
 };
 

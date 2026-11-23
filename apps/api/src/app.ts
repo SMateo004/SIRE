@@ -16,9 +16,15 @@ import {
 } from './infra/http/index.js';
 import { createLogger, PinoNestLogger } from './infra/logging/index.js';
 import { GLOBAL_PREFIX, UNPREFIXED_ROUTES } from './infra/openapi/index.js';
+import { IMPORT_FILE_CONTENT_TYPES, IMPORT_LIMITS } from './modules/catalog-import/index.js';
 
 // Rutas que manejan contraseñas o tokens (ADR-024).
 const CREDENTIAL_BODY_LIMIT = 8 * 1024;
+// POST /importaciones: el único lugar que recibe un archivo crudo.
+function isImportUploadRoute(url: string): boolean {
+  return url.split('?')[0] === `/${GLOBAL_PREFIX}/importaciones`;
+}
+
 function isCredentialRoute(url: string): boolean {
   const path = url.split('?')[0] ?? '';
   return path.startsWith(`/${GLOBAL_PREFIX}/auth/`) || /\/(password|mfa)-reset$/.test(path);
@@ -96,6 +102,22 @@ export async function configureApp(
     if (isCredentialRoute(request.url)) void reply.header('cache-control', 'no-store');
     done(null, payload);
   });
+  // Archivos del importador (IMP-18): llegan como cuerpo crudo (xlsx o CSV), con su propio límite
+  // de 20 MB y solo en /importaciones. Fuera de esas rutas, estos tipos no se aceptan (415).
+  fastify.addContentTypeParser(
+    IMPORT_FILE_CONTENT_TYPES,
+    { parseAs: 'buffer', bodyLimit: IMPORT_LIMITS.maxFileBytes },
+    (request, body, done) => {
+      if (!isImportUploadRoute(request.url)) {
+        done(
+          Object.assign(new Error('tipo de contenido no admitido'), { statusCode: 415 }),
+          undefined,
+        );
+        return;
+      }
+      done(null, body);
+    },
+  );
   // Contexto de la petición para la auditoría (ADR-021 §3). Con callback, no async: el resto del
   // manejo corre dentro de run() y hereda el contexto.
   fastify.addHook('onRequest', (request, _reply, done) => {

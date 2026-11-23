@@ -162,6 +162,13 @@
       "when": 1795396931350,
       "tag": "0022_import_new_locations",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1795440178455,
+      "tag": "0023_import_endpoints_revert",
+      "breakpoints": true
     }
   ]
 }

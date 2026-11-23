@@ -13,7 +13,8 @@ export type CounterPath =
   | '/productos'
   | '/stock'
   | '/caja'
-  | '/configuracion';
+  | '/configuracion'
+  | '/importacion';
 
 export interface CounterScreen {
   path: CounterPath;
@@ -41,6 +42,7 @@ const SCREENS: readonly (CounterScreen & { need: Need })[] = [
     title: 'Configuración',
     need: { any: ['configuracion.gestionar', 'tipo_cambio.gestionar', 'precio.editar'] },
   },
+  { path: '/importacion', title: 'Importación', need: { all: ['importacion.ejecutar'] } },
 ];
 
 export const COUNTER_TITLES = Object.fromEntries(SCREENS.map((s) => [s.path, s.title])) as Record<
@@ -102,6 +104,20 @@ export function cashAmount(text: string): string | null {
   if (!/^\d{1,12}(\.\d{1,2})?$/.test(normalized)) return null;
   const [whole, cents = ''] = normalized.split('.');
   return `${String(Number(whole))}.${cents.padEnd(2, '0')}`;
+}
+
+/** Revertir un lote aplicado pide importacion.revertir (solo ADMIN); la API lo vuelve a exigir. */
+export function canRevertImport(permissions: readonly string[]): boolean {
+  return permissions.includes('importacion.revertir');
+}
+
+/** Tipo de contenido del archivo que se sube: por extensión, porque el navegador a veces no lo da. */
+export function importContentType(fileName: string): string {
+  return /\.csv$/i.test(fileName)
+    ? 'text/csv'
+    : /\.xlsx$/i.test(fileName)
+      ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      : 'application/octet-stream';
 }
 
 export function configSections(permissions: readonly string[]) {

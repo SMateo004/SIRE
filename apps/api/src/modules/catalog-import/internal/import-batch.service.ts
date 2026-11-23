@@ -10,10 +10,12 @@ import {
   importBatch,
   importBatchRow,
   importRowIssue,
+  product,
+  stockMovement,
   type Transaction,
 } from '@sisrep/db';
 import { money, MoneyDecimal, type PermissionKey } from '@sisrep/shared';
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import { AuditService } from '../../../infra/audit/index.js';
 import { DATABASE } from '../../../infra/database/index.js';
 import { PublicHttpError } from '../../../infra/http/index.js';
@@ -78,6 +80,59 @@ export interface BatchSummary {
   canApply: boolean;
 }
 
+export interface BatchHeader {
+  id: string;
+  branchId: string;
+  fileName: string;
+  format: string;
+  status: BatchView['status'];
+  rowCount: number;
+  errorCount: number;
+  warningCount: number;
+  newBrands: NamedCount[];
+  newCategories: NamedCount[];
+  newLocations: NamedCount[];
+  acceptedLocations: string[];
+  createdAt: string;
+  appliedAt: string | null;
+  appliedSummary: AppliedSummary | null;
+  revertedAt: string | null;
+  revertReason: string | null;
+}
+
+export interface BatchDetail extends BatchHeader {
+  summary: BatchSummary;
+}
+
+export interface RevertSummary {
+  cancelledMovements: number;
+  discontinuedProducts: number;
+}
+
+const BATCH_LIST_LIMIT = 50;
+
+function batchHeader(b: typeof importBatch.$inferSelect): BatchHeader {
+  return {
+    id: b.id,
+    branchId: b.branchId,
+    fileName: b.fileName,
+    format: b.format,
+    status: b.status,
+    rowCount: b.rowCount,
+    errorCount: b.errorCount,
+    warningCount: b.warningCount,
+    newBrands: b.newBrands as NamedCount[],
+    newCategories: b.newCategories as NamedCount[],
+    newLocations: b.newLocations as NamedCount[],
+    acceptedLocations: b.acceptedLocations as string[],
+    createdAt: b.createdAt.toISOString(),
+    appliedAt: b.appliedAt?.toISOString() ?? null,
+    appliedSummary: (b.appliedSummary as AppliedSummary | null) ?? null,
+    revertedAt: b.revertedAt?.toISOString() ?? null,
+    revertReason: b.revertReason,
+  };
+}
+
 export interface AppliedSummary {
   createdProducts: number;
   skippedRows: number;
@@ -89,6 +144,11 @@ const ROW_CHUNK = 1000;
 const IMPORT_REASON = (fileName: string) => `Inventario inicial: importación de ${fileName}`;
 const lowerKey = (text: string) => text.trim().toLowerCase();
 // Lista para IN (...): un arreglo dentro de sql`` se expande en parámetros sueltos, no en text[].
+const idList = (values: readonly string[]) =>
+  sql.join(
+    values.map((v) => sql`${v}::uuid`),
+    sql`, `,
+  );
 const textList = (values: readonly string[]) =>
   sql.join(
     values.map((v) => sql`${v}`),
@@ -198,26 +258,42 @@ export class ImportBatchService {
     const warningCount = issues.length - errorCount;
     const status = errorCount > 0 ? 'WITH_ERRORS' : 'VALIDATED';
 
-    // Por partes y sin una transacción larga (IMP-17): primero el lote, después filas e incidencias.
-    const [batch] = await this.db
-      .insert(importBatch)
-      .values({
-        organizationId: org,
+    // Por partes y sin una transacción larga (IMP-17): primero el lote (con su auditoría), después
+    // filas e incidencias.
+    const batchId = await this.db.transaction(async (tx) => {
+      const [created] = await tx
+        .insert(importBatch)
+        .values({
+          organizationId: org,
+          branchId: input.branchId,
+          fileName: input.fileName,
+          fileHash: file.sha256,
+          format: file.format,
+          status,
+          rowCount: rows.length,
+          errorCount,
+          warningCount,
+          newBrands,
+          newCategories,
+          newLocations,
+          createdByUserId: actor.account.id,
+        })
+        .returning({ id: importBatch.id });
+      await this.audit.record(tx, {
+        action: 'import.uploaded',
+        entityType: 'import_batch',
+        entityId: created!.id,
         branchId: input.branchId,
-        fileName: input.fileName,
-        fileHash: file.sha256,
-        format: file.format,
-        status,
-        rowCount: rows.length,
-        errorCount,
-        warningCount,
-        newBrands,
-        newCategories,
-        newLocations,
-        createdByUserId: actor.account.id,
-      })
-      .returning({ id: importBatch.id });
-    const batchId = batch!.id;
+        after: {
+          fileName: input.fileName,
+          status,
+          rowCount: rows.length,
+          errorCount,
+          warningCount,
+        },
+      });
+      return created!.id;
+    });
     for (let i = 0; i < rows.length; i += ROW_CHUNK) {
       await this.db.insert(importBatchRow).values(
         rows.slice(i, i + ROW_CHUNK).map((row) => ({
@@ -287,11 +363,7 @@ export class ImportBatchService {
   async apply(
     actor: ImportActor,
     batchId: string,
-    input: {
-      acceptBrands: readonly string[];
-      acceptCategories: readonly string[];
-      acceptLocations: readonly string[];
-    },
+    input: { acceptBrands: readonly string[]; acceptCategories: readonly string[] },
   ): Promise<AppliedSummary> {
     await this.require(actor, 'importacion.ejecutar');
     const org = actor.account.organizationId;
@@ -340,7 +412,8 @@ export class ImportBatchService {
           input.acceptCategories,
         );
 
-        // Ubicaciones nuevas: se crean solo si se aceptaron (las que ya existen no hace falta). No pide
+        // Ubicaciones nuevas: se crean solo si se aceptaron antes (acceptLocations), y las que ya
+        // existen no hace falta. No pide
         // ubicacion.gestionar: la compra también crea la ubicación al dar de alta stock [SUPUESTO MW-15].
         const missingLocations = await this.newLocations(
           tx,
@@ -348,7 +421,7 @@ export class ImportBatchService {
           batch.branchId,
           toCreate.map((r) => r.data.location),
         );
-        const acceptedLocations = new Set(input.acceptLocations.map(normalizeLocation));
+        const acceptedLocations = new Set(batch.acceptedLocations as string[]);
         const notAcceptedLocations = missingLocations
           .map((l) => l.name)
           .filter((name) => !acceptedLocations.has(name));
@@ -435,6 +508,216 @@ export class ImportBatchService {
     } catch (error) {
       throw translateCatalogError(error);
     }
+  }
+
+  /** Sucursal del lote cuando no se elige ninguna (Q-1): la central de la organización. */
+  async centralBranch(actor: ImportActor): Promise<string> {
+    const [row] = (
+      await this.db.execute<{ id: string }>(sql`
+        select id from branch
+        where organization_id = ${actor.account.organizationId} and is_central and active`)
+    ).rows;
+    if (!row) {
+      throw fail(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        'IMPORT_BRANCH_REQUIRED',
+        'No hay sucursal central activa: elige la sucursal del lote.',
+      );
+    }
+    return row.id;
+  }
+
+  /** Guarda las ubicaciones nuevas aceptadas (normalizadas) para aplicar el lote después. */
+  async acceptLocations(
+    actor: ImportActor,
+    batchId: string,
+    locations: readonly string[],
+  ): Promise<BatchDetail> {
+    await this.require(actor, 'importacion.ejecutar');
+    await this.db.transaction(async (tx) => {
+      const batch = await this.find(tx, actor, batchId, { lock: true });
+      if (batch.status !== 'VALIDATED') {
+        throw fail(
+          HttpStatus.CONFLICT,
+          'IMPORT_BATCH_NOT_PENDING',
+          'Solo se aceptan ubicaciones de un lote validado y sin aplicar.',
+        );
+      }
+      const accepted = [...new Set(locations.map(normalizeLocation).filter((l) => l !== ''))].sort(
+        (a, b) => a.localeCompare(b, 'es'),
+      );
+      await tx
+        .update(importBatch)
+        .set({ acceptedLocations: accepted })
+        .where(eq(importBatch.id, batchId));
+      await this.audit.record(tx, {
+        action: 'import.locations_accepted',
+        entityType: 'import_batch',
+        entityId: batchId,
+        branchId: batch.branchId,
+        after: { acceptedLocations: accepted },
+      });
+    });
+    return this.detail(actor, batchId);
+  }
+
+  /** El lote con su resumen (IMP-18 e IMP-20). */
+  async detail(actor: ImportActor, batchId: string): Promise<BatchDetail> {
+    await this.require(actor, 'importacion.ejecutar');
+    const batch = await this.find(this.db, actor, batchId);
+    return { ...batchHeader(batch), summary: await this.summary(actor, batchId) };
+  }
+
+  /** Lotes de la organización, los más recientes primero (historial, IMP-31). */
+  async list(actor: ImportActor): Promise<BatchHeader[]> {
+    await this.require(actor, 'importacion.ejecutar');
+    const rows = await this.db
+      .select()
+      .from(importBatch)
+      .where(eq(importBatch.organizationId, actor.account.organizationId))
+      .orderBy(desc(importBatch.createdAt))
+      .limit(BATCH_LIST_LIMIT);
+    return rows.map(batchHeader);
+  }
+
+  /** Incidencias del lote por página, con filtro de severidad (IMP-18, IMP-29). */
+  async issues(
+    actor: ImportActor,
+    batchId: string,
+    page: { severity?: 'ERROR' | 'WARNING' | undefined; offset: number; limit: number },
+  ): Promise<{ items: RowIssue[]; total: number }> {
+    await this.require(actor, 'importacion.ejecutar');
+    await this.find(this.db, actor, batchId);
+    const where = and(
+      eq(importRowIssue.batchId, batchId),
+      page.severity ? eq(importRowIssue.severity, page.severity) : undefined,
+    );
+    const [items, [count]] = await Promise.all([
+      this.db
+        .select({
+          sheet: importRowIssue.sheet,
+          rowNumber: importRowIssue.rowNumber,
+          field: importRowIssue.field,
+          severity: importRowIssue.severity,
+          code: importRowIssue.code,
+          message: importRowIssue.message,
+        })
+        .from(importRowIssue)
+        .where(where)
+        .orderBy(asc(importRowIssue.rowNumber), asc(importRowIssue.id))
+        .offset(page.offset)
+        .limit(page.limit),
+      this.db
+        .select({ n: sql<number>`count(*)::int` })
+        .from(importRowIssue)
+        .where(where),
+    ]);
+    return { items: items as RowIssue[], total: count!.n };
+  }
+
+  /**
+   * Revierte un lote aplicado (IMP-25 a IMP-27), con importacion.revertir (solo ADMIN, Q-6). No borra
+   * nada: cada INITIAL_STOCK del lote se anula con su inverso (CANCELLATION) en el kardex, los
+   * productos que creó el lote quedan DISCONTINUED y el lote, REVERTED. Si algún producto del lote
+   * tuvo otro movimiento después, se rechaza y nombra cuáles. Las marcas, categorías y ubicaciones
+   * creadas quedan: otros productos pueden usarlas.
+   */
+  async revert(actor: ImportActor, batchId: string, reason: string): Promise<RevertSummary> {
+    await this.require(actor, 'importacion.revertir');
+    const org = actor.account.organizationId;
+    return this.db.transaction(async (tx) => {
+      const batch = await this.find(tx, actor, batchId, { lock: true });
+      if (batch.status !== 'APPLIED') {
+        throw fail(
+          HttpStatus.CONFLICT,
+          'IMPORT_BATCH_NOT_APPLIED',
+          'Solo se revierte un lote aplicado, y una sola vez.',
+        );
+      }
+      const created = await tx
+        .select({ productId: importBatchRow.productId })
+        .from(importBatchRow)
+        .where(and(eq(importBatchRow.batchId, batchId), isNotNull(importBatchRow.productId)));
+      const productIds = created.map((r) => r.productId!);
+      if (productIds.length > 0) {
+        // Cerrojo de costo de cada producto en cada sucursal (el mismo que toma el kardex): una venta
+        // o un ajuste concurrente queda antes o después de la reversión, nunca en el medio (IMP-27).
+        await tx.execute(sql`
+          select 1 from product_cost
+          where organization_id = ${org} and product_id in (${idList(productIds)})
+          order by product_id, branch_id
+          for update`);
+      }
+      const later =
+        productIds.length === 0
+          ? []
+          : (
+              await tx.execute<{ sku: string }>(sql`
+                select distinct p.sku from stock_movement m join product p on p.id = m.product_id
+                where m.organization_id = ${org} and m.product_id in (${idList(productIds)})
+                  and not (m.type = 'INITIAL_STOCK' and m.reference_type = 'import_batch'
+                           and m.reference_id = ${batchId})
+                order by p.sku`)
+            ).rows;
+      if (later.length > 0) {
+        throw fail(
+          HttpStatus.CONFLICT,
+          'IMPORT_REVERT_BLOCKED',
+          `No se puede revertir: estos productos ya tuvieron otros movimientos: ${later
+            .map((r) => r.sku)
+            .join(', ')}. Corrige con ajustes.`,
+        );
+      }
+      const initial = await tx
+        .select({ id: stockMovement.id })
+        .from(stockMovement)
+        .where(
+          and(
+            eq(stockMovement.organizationId, org),
+            eq(stockMovement.type, 'INITIAL_STOCK'),
+            eq(stockMovement.referenceType, 'import_batch'),
+            eq(stockMovement.referenceId, batchId),
+          ),
+        )
+        .orderBy(asc(stockMovement.createdAt), asc(stockMovement.id));
+      for (const movement of initial) {
+        await this.stock.cancelMovement(
+          tx,
+          org,
+          movement.id,
+          `Reversión de la importación ${batch.fileName}: ${reason}`,
+          actor.account.id,
+        );
+      }
+      if (productIds.length > 0) {
+        await tx
+          .update(product)
+          .set({ status: 'DISCONTINUED' })
+          .where(and(eq(product.organizationId, org), inArray(product.id, productIds)));
+      }
+      const summary: RevertSummary = {
+        cancelledMovements: initial.length,
+        discontinuedProducts: productIds.length,
+      };
+      await tx
+        .update(importBatch)
+        .set({
+          status: 'REVERTED',
+          revertedAt: sql`now()`,
+          revertedByUserId: actor.account.id,
+          revertReason: reason,
+        })
+        .where(eq(importBatch.id, batchId));
+      await this.audit.record(tx, {
+        action: 'import.reverted',
+        entityType: 'import_batch',
+        entityId: batchId,
+        branchId: batch.branchId,
+        reason,
+        after: { status: 'REVERTED', ...summary },
+      });
+      return summary;
+    });
   }
 
   private async require(actor: ImportActor, key: PermissionKey): Promise<void> {

@@ -31,3 +31,4 @@ export {
   type RowIssue,
   validateProductRows,
 } from './internal/validate-rows.js';
+export { IMPORT_FILE_CONTENT_TYPES } from './internal/import.controller.js';

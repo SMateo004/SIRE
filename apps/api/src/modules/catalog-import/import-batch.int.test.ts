@@ -8,7 +8,11 @@ import { StockService } from '../inventory/index.js';
 import { SC1, useIdorFixture } from '../../testing/idor-fixture.js';
 import { csvLine, utf8 } from '../../testing/xlsx-builder.js';
 import { PRODUCT_COLUMNS } from './internal/columns.js';
-import { type ImportActor, ImportBatchService } from './internal/import-batch.service.js';
+import {
+  type AppliedSummary,
+  type ImportActor,
+  ImportBatchService,
+} from './internal/import-batch.service.js';
 
 type Row = Partial<Record<(typeof PRODUCT_COLUMNS)[number]['key'], string | undefined>>;
 
@@ -100,6 +104,19 @@ describe('importador: lote, validación en seco y aplicación a stock inicial', 
       [batchId],
     );
 
+  // Las ubicaciones nuevas se aceptan antes de aplicar (se guardan en el lote). Si el lote no lo
+  // admite (con errores o ya aplicado), aceptar falla y lo que se comprueba es la respuesta de aplicar.
+  const applyWith = async (
+    actor: ImportActor,
+    batchId: string,
+    options: typeof accept,
+  ): Promise<AppliedSummary> => {
+    await as(actor, () => service.acceptLocations(actor, batchId, options.acceptLocations)).catch(
+      () => undefined,
+    );
+    return as(actor, () => service.apply(actor, batchId, options));
+  };
+
   it('prepara: el servicio, un ADMIN, un usuario con importacion.ejecutar sin costos y un vendedor', async () => {
     service = f.app.get(ImportBatchService);
     const [adminRole] = await f.q<{ id: string }>("select id from role where system_key = 'ADMIN'");
@@ -134,7 +151,7 @@ describe('importador: lote, validación en seco y aplicación a stock inicial', 
     const batch = await dryRun(rows);
     expect(batch).toMatchObject({ status: 'WITH_ERRORS', rowCount: 2, errorCount: 1 });
     expect(batch.issues.map((i) => [i.code, i.rowNumber])).toEqual([['INVALID_COST', 3]]);
-    await expect(as(admin, () => service.apply(admin, batch.id, accept))).rejects.toMatchObject({
+    await expect(applyWith(admin, batch.id, accept)).rejects.toMatchObject({
       code: 'IMPORT_BATCH_HAS_ERRORS',
     });
     await expect(
@@ -169,9 +186,9 @@ describe('importador: lote, validación en seco y aplicación a stock inicial', 
 
   it('marcas o categorías nuevas sin aceptar: no se aplica nada', async () => {
     const batch = await dryRun([product('N-1')]);
-    await expect(
-      as(admin, () => service.apply(admin, batch.id, { ...accept, acceptBrands: [] })),
-    ).rejects.toMatchObject({ code: 'IMPORT_NEW_BRANDS_NOT_ACCEPTED' });
+    await expect(applyWith(admin, batch.id, { ...accept, acceptBrands: [] })).rejects.toMatchObject(
+      { code: 'IMPORT_NEW_BRANDS_NOT_ACCEPTED' },
+    );
     expect(await statusOf(batch.id)).toBe('VALIDATED');
     expect(await f.q("select 1 from brand where lower(name) = 'marca importada'")).toEqual([]);
   });
@@ -195,7 +212,7 @@ describe('importador: lote, validación en seco y aplicación a stock inicial', 
       newLocations: batch.newLocations,
     });
     const onlyOne = { ...accept, acceptLocations: ['l-nueva'] };
-    await expect(as(admin, () => service.apply(admin, batch.id, onlyOne))).rejects.toMatchObject({
+    await expect(applyWith(admin, batch.id, onlyOne)).rejects.toMatchObject({
       code: 'IMPORT_NEW_LOCATIONS_NOT_ACCEPTED',
       status: 409,
     });
@@ -209,7 +226,7 @@ describe('importador: lote, validación en seco y aplicación a stock inicial', 
     ).toEqual([]);
 
     const all = { ...accept, acceptLocations: ['L-NUEVA', 'l-otra'] };
-    expect(await as(admin, () => service.apply(admin, batch.id, all))).toMatchObject({
+    expect(await applyWith(admin, batch.id, all)).toMatchObject({
       createdProducts: 4,
     });
     expect(
@@ -233,7 +250,7 @@ describe('importador: lote, validación en seco y aplicación a stock inicial', 
       return real(tx, input);
     });
     try {
-      await expect(as(admin, () => service.apply(admin, batch.id, accept))).rejects.toThrow(
+      await expect(applyWith(admin, batch.id, accept)).rejects.toThrow(
         'falla provocada a mitad del lote',
       );
     } finally {
@@ -247,15 +264,15 @@ describe('importador: lote, validación en seco y aplicación a stock inicial', 
     expect(await f.q("select 1 from product where sku in ('F-1', 'F-2', 'F-3')")).toEqual([]);
     expect(await f.q("select 1 from brand where lower(name) = 'marca importada'")).toEqual([]);
 
-    const applied = await as(admin, () => service.apply(admin, batch.id, accept));
+    const applied = await applyWith(admin, batch.id, accept);
     expect(applied).toEqual({ createdProducts: 3, skippedRows: 0, units: 15, movements: 3 });
   });
 
   it('aplicar el mismo lote dos veces a la vez: una gana, la otra recibe IMPORT_BATCH_APPLIED', async () => {
     const batch = await dryRun([product('D-1'), product('D-2')]);
     const results = await Promise.allSettled([
-      as(admin, () => service.apply(admin, batch.id, accept)),
-      as(admin, () => service.apply(admin, batch.id, accept)),
+      applyWith(admin, batch.id, accept),
+      applyWith(admin, batch.id, accept),
     ]);
     const fulfilled = results.filter((r) => r.status === 'fulfilled');
     const rejected = results.filter((r) => r.status === 'rejected');
@@ -269,7 +286,7 @@ describe('importador: lote, validación en seco y aplicación a stock inicial', 
     expect(await kardex(batch.id)).toHaveLength(2);
     expect(await appliedAudits(batch.id)).toHaveLength(1);
     // Y otra vez, en serie.
-    await expect(as(admin, () => service.apply(admin, batch.id, accept))).rejects.toMatchObject({
+    await expect(applyWith(admin, batch.id, accept)).rejects.toMatchObject({
       code: 'IMPORT_BATCH_APPLIED',
     });
   });
@@ -285,7 +302,7 @@ describe('importador: lote, validación en seco y aplicación a stock inicial', 
       product('S-3', { quantity: '7', unitCost: '100', location: 'S-1' }),
     ]);
     expect(batch.status).toBe('VALIDATED');
-    expect(await as(admin, () => service.apply(admin, batch.id, accept))).toEqual({
+    expect(await applyWith(admin, batch.id, accept)).toEqual({
       createdProducts: 3,
       skippedRows: 0,
       units: 10,
@@ -357,7 +374,7 @@ describe('importador: lote, validación en seco y aplicación a stock inicial', 
       ['WARNING', 'POSSIBLE_DUPLICATE', 3],
     ]);
     expect(batch.status).toBe('VALIDATED');
-    expect(await as(admin, () => service.apply(admin, batch.id, accept))).toEqual({
+    expect(await applyWith(admin, batch.id, accept)).toEqual({
       createdProducts: 1,
       skippedRows: 1,
       units: 5,

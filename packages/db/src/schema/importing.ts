@@ -52,6 +52,8 @@ export const importBatch = pgTable(
     // Ubicaciones de la sucursal del lote que no existen y se crearían (normalizadas), con sus filas.
     // Aplicar exige aceptarlas (migración 0022).
     newLocations: jsonb().notNull().default([]),
+    // Ubicaciones aceptadas antes de aplicar (POST /importaciones/:id/ubicaciones), normalizadas.
+    acceptedLocations: jsonb().notNull().default([]),
     createdByUserId: uuid()
       .notNull()
       .references(() => appUser.id),
@@ -60,6 +62,10 @@ export const importBatch = pgTable(
     appliedAt: timestamp({ withTimezone: true }),
     // Conteo de la aplicación (productos creados, filas omitidas, unidades, movimientos).
     appliedSummary: jsonb(),
+    // Reversión (IMP-26): movimientos inversos en el kardex, nunca borrado.
+    revertedByUserId: uuid().references(() => appUser.id),
+    revertedAt: timestamp({ withTimezone: true }),
+    revertReason: text(),
   },
   (t) => [
     uniqueIndex('import_batch_file_uq').on(t.organizationId, t.fileHash),
@@ -70,6 +76,12 @@ export const importBatch = pgTable(
         AND (${t.appliedAt} IS NULL) = (${t.appliedByUserId} IS NULL)`,
     ),
     check('import_batch_errors_ck', sql`(${t.status} = 'WITH_ERRORS') = (${t.errorCount} > 0)`),
+    check(
+      'import_batch_reverted_ck',
+      sql`(${t.status} = 'REVERTED') = (${t.revertedAt} IS NOT NULL)
+        AND (${t.revertedAt} IS NULL) = (${t.revertedByUserId} IS NULL)
+        AND (${t.revertedAt} IS NULL) = (${t.revertReason} IS NULL)`,
+    ),
   ],
 );
 

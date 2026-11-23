@@ -13,6 +13,8 @@ import {
   rateToPercent,
   saleOutcome,
   screensFor,
+  canRevertImport,
+  importContentType,
   splitMatches,
   totalStock,
 } from './rules';
@@ -33,6 +35,20 @@ const error = (status: number, code: string) =>
   new ApiError({ status, code, message: `mensaje de ${code}` });
 
 describe('pantallas del mostrador según permisos', () => {
+  it('importación con importacion.ejecutar; revertir solo con importacion.revertir', () => {
+    expect(screensFor(['importacion.ejecutar']).map((s) => s.path)).toEqual(['/importacion']);
+    expect(canRevertImport(['importacion.ejecutar'])).toBe(false);
+    expect(canRevertImport(['importacion.revertir'])).toBe(true);
+  });
+
+  it('el archivo se sube con el tipo de su extensión', () => {
+    expect(importContentType('lote.CSV')).toBe('text/csv');
+    expect(importContentType('lote.xlsx')).toBe(
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    expect(importContentType('lote')).toBe('application/octet-stream');
+  });
+
   it('el vendedor ve buscar, venta, cotización y stock; no compra ni productos', () => {
     expect(screensFor(SELLER).map((s) => s.path)).toEqual([
       '/buscar',

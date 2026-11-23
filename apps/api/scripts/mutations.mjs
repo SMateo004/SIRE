@@ -182,6 +182,17 @@ const SUITES = {
     ],
     integration: true,
   },
+  'int-import-http': {
+    cwd: API,
+    args: [
+      'vitest',
+      'run',
+      '--config',
+      'vitest.int.config.ts',
+      'src/modules/catalog-import/import-http.int.test.ts',
+    ],
+    integration: true,
+  },
   'int-cash': {
     cwd: API,
     args: [
@@ -1483,6 +1494,85 @@ const MUTATIONS = [
     '.filter(([code]) => !existing.has(code))',
     '.filter(() => true)',
     ['int-import'],
+  ),
+  // --- IE: endpoints del importador y reversión del lote (IMP-18 a IMP-27) ---
+  M(
+    'IE-01',
+    'Revertir con importacion.ejecutar en vez de importacion.revertir',
+    `${IMPORTER}/import.controller.ts`,
+    "@RequirePermission('importacion.revertir')",
+    "@RequirePermission('importacion.ejecutar')",
+    // Por HTTP no se distingue: el servicio vuelve a pedir importacion.revertir.
+    ['int-import-http', 'route-table'],
+  ),
+  M(
+    'IE-02',
+    'Se revierte aunque un producto del lote ya se haya vendido',
+    `${IMPORTER}/import-batch.service.ts`,
+    '      if (later.length > 0) {',
+    '      if (false) {',
+    ['int-import-http'],
+  ),
+  M(
+    'IE-03',
+    'La reversión deja activos los productos del lote',
+    `${IMPORTER}/import-batch.service.ts`,
+    ".set({ status: 'DISCONTINUED' })",
+    ".set({ status: 'ACTIVE' })",
+    ['int-import-http'],
+  ),
+  M(
+    'IE-04',
+    'Un lote se revierte dos veces',
+    `${IMPORTER}/import-batch.service.ts`,
+    "      if (batch.status !== 'APPLIED') {",
+    "      if (batch.status !== 'APPLIED' && batch.status !== 'REVERTED') {",
+    ['int-import-http'],
+  ),
+  // Defensa en profundidad: sin el cerrojo previo, cancelMovement toma el mismo cerrojo de costo por
+  // producto, así que una venta concurrente igual queda antes o después. Lo único que cambia es el
+  // error si la venta gana: INSUFFICIENT_STOCK en vez de IMPORT_REVERT_BLOCKED (los dos 409, saldo
+  // coherente). El test de carrera no lo distingue.
+  M(
+    'IE-05',
+    'La reversión no toma el cerrojo de costo de los productos',
+    `${IMPORTER}/import-batch.service.ts`,
+    '          order by product_id, branch_id\n          for update`);',
+    '          order by product_id, branch_id`);',
+    ['int-import-http'],
+    'SOBREVIVE POR DISEÑO',
+  ),
+  M(
+    'IE-06',
+    'Se aceptan ubicaciones de un lote ya aplicado',
+    `${IMPORTER}/import-batch.service.ts`,
+    "      if (batch.status !== 'VALIDATED') {",
+    '      if (false) {',
+    ['int-import-http'],
+  ),
+  M(
+    'IE-07',
+    'El archivo del importador admite el doble del tope de 20 MB',
+    'apps/api/src/app.ts',
+    "{ parseAs: 'buffer', bodyLimit: IMPORT_LIMITS.maxFileBytes }",
+    "{ parseAs: 'buffer', bodyLimit: IMPORT_LIMITS.maxFileBytes * 2 }",
+    ['int-import-http'],
+  ),
+  M(
+    'W-26',
+    'Revertir un lote se ofrece con importacion.ejecutar',
+    RULES,
+    "return permissions.includes('importacion.revertir');",
+    "return permissions.includes('importacion.revertir') || permissions.includes('importacion.ejecutar');",
+    ['web'],
+  ),
+  M(
+    'W-27',
+    'La pantalla de importación muestra el total valorizado sin producto.ver_costo',
+    `${WEB}/screens/import/ImportScreen.tsx`,
+    '{showCost && batch.summary.value !== undefined && (',
+    '{batch.summary.value !== undefined && (',
+    ['web'],
   ),
   // --- RP: reporte de ventas del día y cierre de caja ---
   M(

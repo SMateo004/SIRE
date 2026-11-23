@@ -39,6 +39,7 @@ export const PERMISSIONS = [
   { key: 'compatibilidad.gestionar', module: 'catalogo', scope: O, description: 'Gestionar compatibilidades producto–vehículo' },
   { key: 'equivalencia.gestionar', module: 'catalogo', scope: O, description: 'Gestionar equivalencias entre productos' },
   { key: 'importacion.ejecutar', module: 'catalogo', scope: O, description: 'Ejecutar importaciones masivas' },
+  { key: 'importacion.revertir', module: 'catalogo', scope: O, description: 'Revertir un lote de importación aplicado' },
   // Costos y precios
   { key: 'producto.ver_costo', module: 'costos', scope: O, description: 'Ver costos de productos' },
   { key: 'margen.ver', module: 'costos', scope: O, description: 'Ver márgenes' },

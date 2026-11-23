@@ -10,7 +10,9 @@ import { createAppRouter } from '../app/router';
 export interface StubRequest {
   method: string;
   path: string;
+  /** JSON ya leído; un archivo (Blob) llega tal cual. */
   body: unknown;
+  contentType: string | undefined;
 }
 export type Handler = (request: StubRequest) => Response | Promise<Response>;
 
@@ -76,8 +78,9 @@ export function stubApi(routes: Record<string, Handler>) {
   const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
     const path = urlOf(input).replace(/^.*\/api\/v1/, '');
     const method = init?.method ?? 'GET';
-    const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
-    const request = { method, path, body };
+    const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body;
+    const contentType = (init?.headers as Record<string, string> | undefined)?.['content-type'];
+    const request = { method, path, body, contentType };
     seen.push(request);
     if (path === '/auth/refresh') return fullSession();
     const key = Object.keys(routes)

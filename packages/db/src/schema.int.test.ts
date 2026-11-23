@@ -340,7 +340,7 @@ describe('esquema base (migraciones 0000–0004)', () => {
       f = await withClient(db, 'app_rw', insertRbacFixture);
     });
 
-    it('siembra los permisos con su alcance (49 de 0003, más caja.cerrar de 0020)', async () => {
+    it('siembra los permisos con su alcance (49 de 0003, caja.cerrar de 0020 e importacion.revertir de 0023)', async () => {
       const rows = await withClient(db, 'app_rw', async (c) => {
         const r = await c.query<{ scope: string; n: string }>(
           'select scope, count(*) as n from permission group by scope order by scope',
@@ -348,7 +348,7 @@ describe('esquema base (migraciones 0000–0004)', () => {
         return r.rows;
       });
       expect(rows).toEqual([
-        { scope: 'ORGANIZATION', n: '30' },
+        { scope: 'ORGANIZATION', n: '31' },
         { scope: 'BRANCH', n: '20' },
       ]);
     });
@@ -484,7 +484,7 @@ describe('esquema base (migraciones 0000–0004)', () => {
     // runMigrations sigue hasta la última: desde 0017, producto.ver y cliente.gestionar llegan por los
     // roles de organización "Consulta de catálogo" y "Clientes", que no son de sistema.
     expect(roles).toEqual([
-      { name: 'Admin', scope: 'ORGANIZATION', system_key: 'ADMIN', permissions: 50 },
+      { name: 'Admin', scope: 'ORGANIZATION', system_key: 'ADMIN', permissions: 51 },
       { name: 'Almacenista', scope: 'BRANCH', system_key: null, permissions: 4 },
       { name: 'Clientes', scope: 'ORGANIZATION', system_key: null, permissions: 1 },
       { name: 'Consulta de catálogo', scope: 'ORGANIZATION', system_key: null, permissions: 1 },
