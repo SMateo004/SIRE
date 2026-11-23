@@ -163,6 +163,10 @@ const SUITES = {
     ],
     integration: true,
   },
+  'route-table': {
+    cwd: API,
+    args: ['vitest', 'run', 'src/modules/access/route-table.test.ts'],
+  },
   'importer-rows': {
     cwd: API,
     args: ['vitest', 'run', 'src/modules/catalog-import/validate-rows.test.ts'],
@@ -1304,7 +1308,9 @@ const MUTATIONS = [
     `${SALES}/cash.controller.ts`,
     "@RequirePermission('caja.cerrar')",
     "@RequirePermission('reporte.ver')",
-    ['int-cash'],
+    // Por HTTP no se distingue: el servicio vuelve a pedir caja.cerrar en la sucursal del cierre.
+    // La tabla de rutas sí lo ve.
+    ['int-cash', 'route-table'],
   ),
   M(
     'CC-02',
@@ -1338,6 +1344,8 @@ const MUTATIONS = [
     'const expectedCash = two(cashNet.minus(sum(returns.rows.map((r) => r.total))));',
     ['int-cash'],
   ),
+  // Defensa en profundidad: sin el trigger, el REVOKE sigue impidiendo a app_rw editar o borrar un
+  // cierre, así que el test (que corre como app_rw) no lo ve. El trigger protege del dueño de la tabla.
   M(
     'CC-06',
     '0020 sin el trigger que hace inmutable el cierre',
@@ -1345,6 +1353,7 @@ const MUTATIONS = [
     'CREATE TRIGGER cash_close_immutable BEFORE UPDATE OR DELETE ON cash_close\n  FOR EACH ROW EXECUTE FUNCTION forbid_mutation();\n--> statement-breakpoint\n',
     '',
     ['int-cash'],
+    'SOBREVIVE POR DISEÑO',
   ),
   M(
     'CC-07',
