@@ -23,7 +23,7 @@ import {
   ProductsService,
   translateCatalogError,
 } from '../../catalog/index.js';
-import { StockService } from '../../inventory/index.js';
+import { normalizeLocation, StockService } from '../../inventory/index.js';
 import { PRODUCTS_SHEET } from './columns.js';
 import { ImportFileError } from './import-file-error.js';
 import { normalizeProductRow, type NormalizedProductRow } from './normalize-row.js';
@@ -60,6 +60,8 @@ export interface BatchView {
   warningCount: number;
   newBrands: NamedCount[];
   newCategories: NamedCount[];
+  /** Ubicaciones que se crearían en la sucursal del lote: aplicar exige aceptarlas. */
+  newLocations: NamedCount[];
   issues: RowIssue[];
 }
 
@@ -72,6 +74,7 @@ export interface BatchSummary {
   value?: string;
   newBrands: NamedCount[];
   newCategories: NamedCount[];
+  newLocations: NamedCount[];
   canApply: boolean;
 }
 
@@ -171,7 +174,7 @@ export class ImportBatchService {
     }
     issues.sort((a, b) => a.rowNumber - b.rowNumber);
     const toCreate = rows.filter((r) => !matches.get(r.rowNumber)?.existingProductId);
-    const [newBrands, newCategories] = await Promise.all([
+    const [newBrands, newCategories, newLocations] = await Promise.all([
       this.newNames(
         this.db,
         org,
@@ -183,6 +186,12 @@ export class ImportBatchService {
         org,
         'category',
         toCreate.map((r) => r.category),
+      ),
+      this.newLocations(
+        this.db,
+        org,
+        input.branchId,
+        toCreate.map((r) => r.location),
       ),
     ]);
     const errorCount = issues.filter((i) => i.severity === 'ERROR').length;
@@ -204,6 +213,7 @@ export class ImportBatchService {
         warningCount,
         newBrands,
         newCategories,
+        newLocations,
         createdByUserId: actor.account.id,
       })
       .returning({ id: importBatch.id });
@@ -238,6 +248,7 @@ export class ImportBatchService {
       warningCount,
       newBrands,
       newCategories,
+      newLocations,
       issues,
     };
   }
@@ -262,6 +273,7 @@ export class ImportBatchService {
       ...(withCost && { value: value.toDecimalPlaces(2).toFixed(2) }),
       newBrands: batch.newBrands as NamedCount[],
       newCategories: batch.newCategories as NamedCount[],
+      newLocations: batch.newLocations as NamedCount[],
       canApply: batch.status === 'VALIDATED',
     };
   }
@@ -275,7 +287,11 @@ export class ImportBatchService {
   async apply(
     actor: ImportActor,
     batchId: string,
-    input: { acceptBrands: readonly string[]; acceptCategories: readonly string[] },
+    input: {
+      acceptBrands: readonly string[];
+      acceptCategories: readonly string[];
+      acceptLocations: readonly string[];
+    },
   ): Promise<AppliedSummary> {
     await this.require(actor, 'importacion.ejecutar');
     const org = actor.account.organizationId;
@@ -323,6 +339,26 @@ export class ImportBatchService {
           toCreate.map((r) => r.data.category),
           input.acceptCategories,
         );
+
+        // Ubicaciones nuevas: se crean solo si se aceptaron (las que ya existen no hace falta). No pide
+        // ubicacion.gestionar: la compra también crea la ubicación al dar de alta stock [SUPUESTO MW-15].
+        const missingLocations = await this.newLocations(
+          tx,
+          org,
+          batch.branchId,
+          toCreate.map((r) => r.data.location),
+        );
+        const acceptedLocations = new Set(input.acceptLocations.map(normalizeLocation));
+        const notAcceptedLocations = missingLocations
+          .map((l) => l.name)
+          .filter((name) => !acceptedLocations.has(name));
+        if (notAcceptedLocations.length > 0) {
+          throw fail(
+            HttpStatus.CONFLICT,
+            'IMPORT_NEW_LOCATIONS_NOT_ACCEPTED',
+            `Hay ubicaciones nuevas sin aceptar: ${notAcceptedLocations.join(', ')}.`,
+          );
+        }
 
         const catalogActor = { organizationId: org, canEditMargins: false };
         let units = 0;
@@ -488,6 +524,31 @@ export class ImportBatchService {
       if (field) matches.set(r.rowNumber, { possibleDuplicate: field });
     }
     return matches;
+  }
+
+  /** Ubicaciones (normalizadas como el kardex) que no existen en la sucursal, con sus filas. */
+  private async newLocations(
+    db: Database | Transaction,
+    organizationId: string,
+    branchId: string,
+    texts: readonly (string | null)[],
+  ): Promise<NamedCount[]> {
+    const counts = new Map<string, number>();
+    for (const text of texts) {
+      if (!text) continue;
+      const code = normalizeLocation(text);
+      counts.set(code, (counts.get(code) ?? 0) + 1);
+    }
+    if (counts.size === 0) return [];
+    const result = await db.execute<{ code: string }>(sql`
+      select code from location
+      where organization_id = ${organizationId} and branch_id = ${branchId}
+        and code in (${textList([...counts.keys()])})`);
+    const existing = new Set(result.rows.map((r) => r.code));
+    return [...counts.entries()]
+      .filter(([code]) => !existing.has(code))
+      .map(([name, rows]) => ({ name, rows }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'es'));
   }
 
   /** IMP-13: marcas o categorías (de primer nivel) que no existen, con cuántas filas las usan. */

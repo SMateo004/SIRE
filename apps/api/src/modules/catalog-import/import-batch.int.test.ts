@@ -30,7 +30,14 @@ const product = (code: string, extra: Row = {}): Row => ({
   currency: 'BOB',
   ...extra,
 });
-const accept = { acceptBrands: ['marca importada'], acceptCategories: ['Categoría Importada'] };
+// Sin marca ni categoría: así el test de las ubicaciones no crea la marca que otros tests esperan nueva.
+const NO_CATALOG: Row = { brand: undefined, category: undefined };
+const accept = {
+  acceptBrands: ['marca importada'],
+  acceptCategories: ['Categoría Importada'],
+  // Las ubicaciones se aceptan como las lista el lote (normalizadas) o como se escribieron.
+  acceptLocations: ['imp-1', 'S-1', 'S-2'],
+};
 
 // Sin endpoints todavía: el contexto de auditoría que pondría la petición lo pone el test.
 const as = <T>(actor: ImportActor, fn: () => Promise<T>) =>
@@ -154,6 +161,7 @@ describe('importador: lote, validación en seco y aplicación a stock inicial', 
       value: '82.50',
       newBrands: [{ name: 'Marca Importada', rows: 2 }],
       newCategories: [{ name: 'Categoría Importada', rows: 2 }],
+      newLocations: [{ name: 'IMP-1', rows: 2 }],
       canApply: true,
     });
     expect(await as(noCost, () => service.summary(noCost, batch.id))).not.toHaveProperty('value');
@@ -162,15 +170,56 @@ describe('importador: lote, validación en seco y aplicación a stock inicial', 
   it('marcas o categorías nuevas sin aceptar: no se aplica nada', async () => {
     const batch = await dryRun([product('N-1')]);
     await expect(
-      as(admin, () =>
-        service.apply(admin, batch.id, {
-          acceptBrands: [],
-          acceptCategories: ['Categoría Importada'],
-        }),
-      ),
+      as(admin, () => service.apply(admin, batch.id, { ...accept, acceptBrands: [] })),
     ).rejects.toMatchObject({ code: 'IMPORT_NEW_BRANDS_NOT_ACCEPTED' });
     expect(await statusOf(batch.id)).toBe('VALIDATED');
     expect(await f.q("select 1 from brand where lower(name) = 'marca importada'")).toEqual([]);
+  });
+
+  it('en seco se listan las ubicaciones que se crearían; sin aceptarlas no se aplica nada', async () => {
+    const [existing] = await f.q<{ code: string }>(
+      "insert into location (organization_id, branch_id, code) select organization_id, id, 'L-EXISTE' from branch where id = $1 returning code",
+      [SC1.id],
+    );
+    const batch = await dryRun([
+      product('L-1', { ...NO_CATALOG, location: ' l-nueva ' }),
+      product('L-2', { ...NO_CATALOG, location: 'L-NUEVA' }),
+      product('L-3', { ...NO_CATALOG, location: 'l-otra' }),
+      product('L-4', { ...NO_CATALOG, location: existing!.code.toLowerCase() }),
+    ]);
+    expect(batch.newLocations).toEqual([
+      { name: 'L-NUEVA', rows: 2 },
+      { name: 'L-OTRA', rows: 1 },
+    ]);
+    expect(await as(admin, () => service.summary(admin, batch.id))).toMatchObject({
+      newLocations: batch.newLocations,
+    });
+    const onlyOne = { ...accept, acceptLocations: ['l-nueva'] };
+    await expect(as(admin, () => service.apply(admin, batch.id, onlyOne))).rejects.toMatchObject({
+      code: 'IMPORT_NEW_LOCATIONS_NOT_ACCEPTED',
+      status: 409,
+    });
+    expect(await statusOf(batch.id)).toBe('VALIDATED');
+    expect(await batchProducts(batch.id)).toEqual([]);
+    expect(
+      await f.q(
+        "select code from location where branch_id = $1 and code in ('L-NUEVA', 'L-OTRA')",
+        [SC1.id],
+      ),
+    ).toEqual([]);
+
+    const all = { ...accept, acceptLocations: ['L-NUEVA', 'l-otra'] };
+    expect(await as(admin, () => service.apply(admin, batch.id, all))).toMatchObject({
+      createdProducts: 4,
+    });
+    expect(
+      (
+        await f.q<{ code: string }>(
+          "select code from location where branch_id = $1 and code like 'L-%' order by code",
+          [SC1.id],
+        )
+      ).map((r) => r.code),
+    ).toEqual(['L-EXISTE', 'L-NUEVA', 'L-OTRA']);
   });
 
   it('una falla a mitad de la aplicación no deja nada escrito, y el lote se puede aplicar después', async () => {

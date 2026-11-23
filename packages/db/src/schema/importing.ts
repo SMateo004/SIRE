@@ -49,6 +49,9 @@ export const importBatch = pgTable(
     // Marcas y categorías que no existen, con cuántas filas las usan (IMP-13).
     newBrands: jsonb().notNull().default([]),
     newCategories: jsonb().notNull().default([]),
+    // Ubicaciones de la sucursal del lote que no existen y se crearían (normalizadas), con sus filas.
+    // Aplicar exige aceptarlas (migración 0022).
+    newLocations: jsonb().notNull().default([]),
     createdByUserId: uuid()
       .notNull()
       .references(() => appUser.id),

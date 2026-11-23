@@ -1459,6 +1459,22 @@ const MUTATIONS = [
     'if (false) {',
     ['importer-rows'],
   ),
+  M(
+    'IM-12',
+    'Las ubicaciones nuevas se crean sin aceptarlas',
+    `${IMPORTER}/import-batch.service.ts`,
+    '        if (notAcceptedLocations.length > 0) {',
+    '        if (false) {',
+    ['int-import'],
+  ),
+  M(
+    'IM-13',
+    'En seco se listan como nuevas ubicaciones que ya existen',
+    `${IMPORTER}/import-batch.service.ts`,
+    '.filter(([code]) => !existing.has(code))',
+    '.filter(() => true)',
+    ['int-import'],
+  ),
   // --- RP: reporte de ventas del día y cierre de caja ---
   M(
     'RP-01',
