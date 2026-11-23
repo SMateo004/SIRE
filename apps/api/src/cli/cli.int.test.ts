@@ -56,7 +56,7 @@ describe('seed de desarrollo y create-admin', () => {
   it('la base tiene exactamente el catálogo de permisos de @sisrep/shared', async () => {
     const { rows } = await conn.pool.query<{ key: string }>('select key from permission');
     expect(sorted(rows.map((r) => r.key))).toEqual(sorted(PERMISSION_KEYS));
-    expect(PERMISSION_KEYS).toHaveLength(49);
+    expect(PERMISSION_KEYS).toHaveLength(50);
   });
 
   describe('seedDev', () => {
@@ -93,8 +93,9 @@ describe('seed de desarrollo y create-admin', () => {
         // roles de organización (vendedor1: catálogo y clientes; almacen1: catálogo).
         assignments: 6,
         settings: 3,
+        // ADMIN tiene una fila por permiso del catálogo.
         rolePermissions:
-          49 +
+          PERMISSION_KEYS.length +
           Object.values(DEFAULT_ROLE_PERMISSIONS).reduce((total, keys) => total + keys.length, 0),
       });
       const { rows } = await conn.pool.query<{ password_hash: string }>(
