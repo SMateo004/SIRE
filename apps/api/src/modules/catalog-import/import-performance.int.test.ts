@@ -1,6 +1,7 @@
 // Medición del importador con 50.000 filas (IMP-17): borrador (lectura, validación en seco y guardado
 // por partes) y aplicación (una transacción con productos, ubicaciones y stock inicial). Solo corre con
-// SISREP_PERF=1; deja los tiempos en la salida. No es un umbral: es lo que hoy cuesta.
+// SISREP_PERF=1 y --silent=false (si no, Vitest no muestra los tiempos). No es un umbral: es lo que
+// hoy cuesta.
 import { describe, expect, it } from 'vitest';
 import { requestContext } from '../../infra/http/index.js';
 import { SC1, useIdorFixture } from '../../testing/idor-fixture.js';

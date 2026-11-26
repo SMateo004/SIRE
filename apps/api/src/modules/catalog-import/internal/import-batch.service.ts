@@ -15,7 +15,7 @@ import {
   type Transaction,
 } from '@sisrep/db';
 import { money, MoneyDecimal, type PermissionKey } from '@sisrep/shared';
-import { and, asc, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull, sql } from 'drizzle-orm';
 import { AuditService } from '../../../infra/audit/index.js';
 import { DATABASE } from '../../../infra/database/index.js';
 import { PublicHttpError } from '../../../infra/http/index.js';
@@ -29,6 +29,7 @@ import { normalizeLocation, StockService } from '../../inventory/index.js';
 import { PRODUCTS_SHEET } from './columns.js';
 import { ImportFileError } from './import-file-error.js';
 import { normalizeProductRow, type NormalizedProductRow } from './normalize-row.js';
+import { pgArrayLiteral } from './pg-array.js';
 import { readImportFile } from './read-import-file.js';
 import { normalizeImportCode, type RowIssue, validateProductRows } from './validate-rows.js';
 
@@ -143,17 +144,6 @@ export interface AppliedSummary {
 const ROW_CHUNK = 1000;
 const IMPORT_REASON = (fileName: string) => `Inventario inicial: importación de ${fileName}`;
 const lowerKey = (text: string) => text.trim().toLowerCase();
-// Lista para IN (...): un arreglo dentro de sql`` se expande en parámetros sueltos, no en text[].
-const idList = (values: readonly string[]) =>
-  sql.join(
-    values.map((v) => sql`${v}::uuid`),
-    sql`, `,
-  );
-const textList = (values: readonly string[]) =>
-  sql.join(
-    values.map((v) => sql`${v}`),
-    sql`, `,
-  );
 
 const fail = (status: number, code: string, message: string) =>
   new PublicHttpError(status, code, message);
@@ -644,7 +634,7 @@ export class ImportBatchService {
         // o un ajuste concurrente queda antes o después de la reversión, nunca en el medio (IMP-27).
         await tx.execute(sql`
           select 1 from product_cost
-          where organization_id = ${org} and product_id in (${idList(productIds)})
+          where organization_id = ${org} and product_id = any(${pgArrayLiteral(productIds)}::uuid[])
           order by product_id, branch_id
           for update`);
       }
@@ -654,7 +644,7 @@ export class ImportBatchService {
           : (
               await tx.execute<{ sku: string }>(sql`
                 select distinct p.sku from stock_movement m join product p on p.id = m.product_id
-                where m.organization_id = ${org} and m.product_id in (${idList(productIds)})
+                where m.organization_id = ${org} and m.product_id = any(${pgArrayLiteral(productIds)}::uuid[])
                   and not (m.type = 'INITIAL_STOCK' and m.reference_type = 'import_batch'
                            and m.reference_id = ${batchId})
                 order by p.sku`)
@@ -693,7 +683,12 @@ export class ImportBatchService {
         await tx
           .update(product)
           .set({ status: 'DISCONTINUED' })
-          .where(and(eq(product.organizationId, org), inArray(product.id, productIds)));
+          .where(
+            and(
+              eq(product.organizationId, org),
+              sql`${product.id} = any(${pgArrayLiteral(productIds)}::uuid[])`,
+            ),
+          );
       }
       const summary: RevertSummary = {
         cancelledMovements: initial.length,
@@ -781,7 +776,7 @@ export class ImportBatchService {
         select normalized_code as code, type::text as type, product_id
         from product_code
         where organization_id = ${organizationId}
-          and normalized_code in (${textList([...wanted])})`);
+          and normalized_code = any(${pgArrayLiteral([...wanted])}::text[])`);
       for (const r of result.rows) {
         found.set(r.code, [
           ...(found.get(r.code) ?? []),
@@ -826,7 +821,7 @@ export class ImportBatchService {
     const result = await db.execute<{ code: string }>(sql`
       select code from location
       where organization_id = ${organizationId} and branch_id = ${branchId}
-        and code in (${textList([...counts.keys()])})`);
+        and code = any(${pgArrayLiteral([...counts.keys()])}::text[])`);
     const existing = new Set(result.rows.map((r) => r.code));
     return [...counts.entries()]
       .filter(([code]) => !existing.has(code))
@@ -867,7 +862,7 @@ export class ImportBatchService {
     const result = await db.execute<{ id: string; key: string }>(sql`
       select id, lower(name) as key from ${table}
       where organization_id = ${organizationId} ${rootOnly}
-        and lower(name) in (${textList(keys)})`);
+        and lower(name) = any(${pgArrayLiteral(keys)}::text[])`);
     return new Map(result.rows.map((r) => [r.key, r.id]));
   }
 
