@@ -153,7 +153,9 @@ docker compose up -d db
 cp .env.example .env
 ```
 
-En `.env`, reemplaza los `CAMBIAR` de `DATABASE_URL` y `MIGRATION_DATABASE_URL` por las contraseñas de la base. Sin `.env` al levantar el compose, son `dev_only_rw` y `dev_only_owner`; si definiste `APP_RW_PASSWORD` y `APP_OWNER_PASSWORD`, usa esas. Si cambiaste `DB_PORT`, cambia también el puerto de las dos URL.
+En `.env`, reemplaza los `CAMBIAR` de `DATABASE_URL` y `MIGRATION_DATABASE_URL` por las contraseñas de la base. Sin `.env` al levantar el compose, son `dev_only_rw` y `dev_only_owner`; si definiste `APP_RW_PASSWORD` y `APP_OWNER_PASSWORD`, usa esas. Si cambiaste `DB_PORT`, cambia también el puerto de las dos URL y la línea `DB_PORT` del ejemplo, que trae 5432: el compose la lee.
+
+**Si ya tienes un `.env`** del arranque rápido, con las llaves del paso 2, no lo pises con `cp`: agrega al final las líneas que le falten del ejemplo (`DATABASE_URL`, `MIGRATION_DATABASE_URL`, `NODE_ENV`). Si pierdes las llaves del 2FA, el admin tiene que enrolarse de nuevo (ver «Si algo se traba»).
 
 **3. Migraciones y datos:**
 
