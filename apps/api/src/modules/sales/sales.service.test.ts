@@ -382,6 +382,39 @@ describe('cotización', () => {
     expect(sale.lines[0]?.unitPrice).toBe('100.0000');
   });
 
+  it('bajo el margen: el ADMIN convierte la cotización del vendedor; la venta queda a nombre del vendedor y el ADMIN como autorizador', async () => {
+    store.setSettings(ORG, {
+      taxes: { iva: '0.13', it: '0.03' },
+      belowMarginRequiresAuthorization: true,
+    });
+    const quote = await quotes.create(actor(SELLER, SELLER_PERMS), {
+      lines: [{ productId: 'b', quantity: 1 }],
+    });
+    const { sale } = await quotes.convert(actor(ADMIN, ADMIN_PERMS), quote.id, {
+      payment: cash('50'),
+      belowMarginAuthorization: { reason: 'cliente frecuente' },
+    });
+    expect(sale).toMatchObject({
+      sellerUserId: SELLER,
+      sessionUserId: ADMIN,
+      belowMinimum: true,
+      authorization: { method: 'SESSION', reason: 'cliente frecuente', authorizedByUserId: ADMIN },
+    });
+    expect(
+      store.auditEvents.find((e) => e.action === 'sale.below_margin_authorized'),
+    ).toMatchObject({ approverUserId: ADMIN, actorUserId: ADMIN });
+  });
+
+  it('quien convierte la cotización de otro no pasa a ser el vendedor', async () => {
+    const quote = await quotes.create(actor(SELLER, SELLER_PERMS), {
+      lines: [{ productId: 'a', quantity: 1 }],
+    });
+    const { sale } = await quotes.convert(actor(ADMIN, ADMIN_PERMS), quote.id, {
+      payment: cash('100'),
+    });
+    expect(sale).toMatchObject({ sellerUserId: SELLER, sessionUserId: ADMIN, authorization: null });
+  });
+
   it('una cotización vencida no se convierte', async () => {
     const seller = actor(SELLER, SELLER_PERMS);
     const quote = await quotes.create(seller, { lines: [{ productId: 'a', quantity: 1 }] });

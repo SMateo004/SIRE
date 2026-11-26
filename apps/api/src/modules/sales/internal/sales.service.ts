@@ -38,6 +38,11 @@ export interface CompleteSaleOptions {
   physicalInvoiceNumber?: string | null | undefined;
   belowMarginAuthorization?: { reason: string } | undefined;
   quoteId?: string;
+  /**
+   * Autor de la venta cuando no es quien la registra: al convertir una cotización, quien la armó
+   * (D-06: la venta queda a nombre del vendedor). Solo lo fija el servicio, nunca el cliente HTTP.
+   */
+  sellerUserId?: string;
 }
 
 export interface ReturnInput {
@@ -114,7 +119,7 @@ export class SalesService {
     const sale = await ports.sales.insert({
       organizationId: org,
       branchId: actor.branchId,
-      sellerUserId: actor.userId,
+      sellerUserId: options.sellerUserId ?? actor.userId,
       sessionUserId: actor.userId,
       workstationId: null,
       customerId: null,

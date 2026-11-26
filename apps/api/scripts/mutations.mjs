@@ -2013,6 +2013,22 @@ const MUTATIONS = [
     "return quantity ?? '0';",
     ['int-import'],
   ),
+  M(
+    'B-M22',
+    'La venta convertida desde una cotización vuelve a quedar a nombre de quien la convierte',
+    `${SALES}/quotes.service.ts`,
+    '        sellerUserId: quote.sellerUserId,\n',
+    '',
+    ['sales'],
+  ),
+  M(
+    'B-M23',
+    'La venta ignora el autor que le pasa la conversión',
+    `${SALES}/sales.service.ts`,
+    'sellerUserId: options.sellerUserId ?? actor.userId,',
+    'sellerUserId: actor.userId,',
+    ['sales'],
+  ),
 ];
 
 const reportDir = mkdtempSync(join(tmpdir(), 'mutaciones-'));
