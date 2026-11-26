@@ -1,0 +1,136 @@
+# Informe: módulo de ventas (HITO Venta)
+
+Rama `feat/ventas`, desde `main` en `61ba5de`. Commits locales, sin push ni PR. Sesión del 2026-11-17, trabajada sin Docker porque la sesión A lo estaba usando.
+
+## 1. Qué se construyó
+
+| Pedido | Estado | Dónde |
+|---|---|---|
+| Venta rápida: agregar ítems, cobrar, descontar stock con kardex, factura física opcional, costo congelado y margen | Hecho, contra puertos | `apps/api/src/modules/sales/internal/domain/sale.ts`, `sales.service.ts` |
+| Margen mínimo producto > categoría > global, interruptor en `organization_setting` desactivado por defecto, autorización con `venta.bajo_margen` y motivo en auditoría | Hecho | `domain/margin.ts`, `domain/sale.ts` (`authorizationFor`) |
+| Anulación y devolución: nunca se borra, movimiento inverso, motivo, permisos, sin doble anulación, reposición en la sucursal y ubicación indicadas | Hecho | `domain/void-return.ts`, `sales.service.ts` |
+| Cotización: crear, listar, convertir en venta e imprimir en HTML, en BOB, con IVA e IT de `organization_setting` | Hecho | `domain/quote.ts`, `domain/print.ts`, `quotes.service.ts` |
+| Endpoints REST con validación y permisos | Hecho | `sales.controller.ts`, `quotes.controller.ts`, `schemas.ts` |
+| Dinero con `decimal.js` y 4 decimales; el empleado sin `producto.ver_costo` no ve costo ni margen | Hecho, con test | `packages/shared/src/money.ts`, `@SensitiveFields` en cada ruta que devuelve una venta |
+
+### Endpoints
+
+Todos bajo `/api/v1`, con `@RequirePermission` (deniega por defecto) y entrada validada con `z.strictObject`.
+
+| Ruta | Permiso | Respuesta |
+|---|---|---|
+| `POST /ventas` | `venta.crear` | 201, la venta |
+| `GET /ventas/:id` | `venta.crear` en la sucursal de la venta | 200 o 404 |
+| `POST /ventas/:id/anular` | `venta.anular` | 200; 409 si ya está anulada |
+| `POST /ventas/:id/devolver` | `venta.devolver` en la sucursal donde se repone | 200 |
+| `POST /cotizaciones` | `venta.crear` | 201 |
+| `GET /cotizaciones` | `venta.crear` | 200, paginada por número |
+| `GET /cotizaciones/:id` | `venta.crear` | 200 o 404 |
+| `POST /cotizaciones/:id/convertir` | `venta.crear` | 201, la venta |
+| `GET /cotizaciones/:id/imprimir` | `venta.crear` | 200, `text/html` con política de contenido sin scripts |
+
+Las reglas incumplidas responden con un código estable en `error.code` (por ejemplo `INSUFFICIENT_STOCK`, `BELOW_MARGIN_AUTHORIZATION_REQUIRED`, `SALE_ALREADY_VOIDED`) y un mensaje en español.
+
+### Diseño
+
+- **Dominio puro** (`internal/domain`): funciones sin base de datos ni NestJS. Toda la aritmética pasa por `decimal.js`.
+- **Puertos** (`internal/ports.ts`): catálogo con precio aprobado, inventario (saldo, ubicación única y movimientos), política de margen, configuración, repositorios, auditoría y nombres para la impresión. Cada caso de uso corre en una **unidad de trabajo**: venta, kardex y auditoría se escriben juntos o nada.
+- **En memoria** (`internal/memory/memory-store.ts`): implementa todos los puertos y restaura el estado si el trabajo falla.
+- **PostgreSQL** (`internal/postgres/postgres-ports.ts`): ventas, pagos, devoluciones, cotizaciones, política de margen, configuración, auditoría (`recordAuditEvent` en la misma transacción) y nombres. **Pendiente de ejecutar.**
+- **Sin duplicar inventario:** el módulo de inventario de la sesión A no estaba en `main`. La venta define el puerto y pide movimientos `SALE`, `SALE_VOID` y `SALE_RETURN`; nunca escribe saldos. En la aplicación real, catálogo con precio e inventario responden 503 `MODULE_PENDING` hasta que existan.
+- **Esquema** (`packages/db/src/schema/sales.ts`, migración `0015_sales` (era `0014_sales` antes de integrar inventario)): `margin_policy`, `sale`, `sale_item`, `sale_payment`, `sale_return`, `sale_return_item`, `quote` y `quote_item`. Nada se borra (REVOKE más trigger); líneas, pagos y devoluciones son de solo inserción; una venta solo cambia para anularse una vez o recibir su factura física. Cumple las reglas de crecimiento de `docs/decisiones-piloto.md`: `sale_payment`, `session_user_id`, `workstation_id` y `customer_id` nulos, moneda `BOB` por documento y método de autorización `SESSION`.
+- **Auditoría:** seis acciones nuevas en el catálogo (`sale.created`, `sale.below_margin_authorized`, `sale.voided`, `sale.returned`, `quote.created`, `quote.converted`), con su lista de campos permitidos y ADR-021 actualizado.
+
+## 2. Casos calculados a mano
+
+Fórmula de `docs/decisiones-piloto.md`: margen = (neto − neto × IVA − neto × IT − costo) ÷ neto, con IVA 13 % e IT 3 %. Los resultados se calcularon antes del código y están como comentarios en `domain.test.ts`.
+
+| Caso | Datos | Cálculo | Resultado |
+|---|---|---|---|
+| Obligatorio, compra con factura | Precio 100, costo neto 52,20 | (100 − 13 − 3 − 52,20) ÷ 100 | 31,80 % |
+| Obligatorio, compra sin factura | Precio 100, costo 60 | (100 − 16 − 60) ÷ 100 | 24,00 % |
+| Precedencia, producto | Global 20 %, categoría 25 %, producto 30 % | Gana el producto | 30 % (`PRODUCT`) |
+| Precedencia, categoría | Otro producto de la misma categoría | Gana la categoría | 25 % (`CATEGORY`) |
+| Precedencia, global | Producto de otra categoría o sin categoría | Gana el global | 20 % (`GLOBAL`) |
+| Justo en el mínimo | Precio 100, mínimo 20 %, costo 64,00 | 100 × 0,84 − 20 = 64 | 20,00 %, **no** está bajo el mínimo |
+| Un diezmilésimo debajo | Costo 64,0001 | (84 − 64,0001) ÷ 100 = 0,199999 | Se muestra 0,2000, pero **está** bajo el mínimo |
+| Descuento | 2 × 50 = 100, descuento 10, costo 2 × 30 | (90 × 0,84 − 60) ÷ 90 = 15,6 ÷ 90 | 17,33 %, bajo el 20 % |
+| IVA e IT del descuento | Neto 90 | 90 × 0,13 y 90 × 0,03 | 11,70 y 2,70 |
+| Devolución parcial | 3 × 40 = 120, descuento 6, neto 114; se devuelve 1 | 114 × 1 ÷ 3 | Reembolso 38,0000 |
+
+## 3. Tests
+
+| Archivo | Tests | Qué cubre |
+|---|---|---|
+| `domain.test.ts` | 33 | Fórmula, precedencia, frontera, descuento, interruptor, reglas de la venta, anulación, devolución |
+| `sales.service.test.ts` | 18 | Kardex con usuario, motivo y referencia; todo o nada; costo congelado; auditoría; tasas de la configuración; anulación; devolución en otra sucursal; cotización |
+| `sales.http.test.ts` | 13 | Controladores reales con el guard, el interceptor de campos sensibles y el chequeo de rutas al arrancar; sesión y permisos falsos; almacén en memoria |
+| `sales.postgres.int.test.ts` | 4 | **Pendiente de ejecutar** (ver §6) |
+
+**Suite completa de la API:** 34 archivos y 327 tests en verde, con tipos, lint y Prettier limpios. Se actualizaron dos tests globales que existen para que alguien revise cada ruta y acción nueva: la tabla de rutas declaradas y la cantidad de acciones de auditoría.
+
+**Tests vistos fallar antes del código:** las tres capas (dominio, servicios y HTTP) se corrieron antes de existir su implementación, y fallaron porque el módulo no existía. Es la evidencia más débil posible: un fallo de carga, no de aserción. La evidencia fuerte son las mutaciones de §4, donde cada regla rota hace fallar tests con nombre. **Excepción:** cotización e impresión se escribieron antes que sus tests.
+
+## 4. Mutaciones por regla
+
+`node apps/api/scripts/mutations-ventas.mjs` (desde `apps/api`) aplica cada mutación, corre los tests de ventas, exige que falle al menos uno y restaura el archivo. Un archivo de test que no carga no cuenta como test que falla. Corrida final, después del último cambio de esquema:
+
+| ID | Regla mutada | Tests que fallan | Primer test que falla |
+|---|---|---|---|
+| M1 | Invertir la comparación de margen | 12 | `domain` › venta justo en el mínimo › costo 64,0001 |
+| M2 | Frontera: justo en el mínimo cuenta como bajo | 1 | `domain` › costo 64,00: no está bajo el mínimo |
+| M3 | Ignorar el interruptor (siempre apagado) | 6 | `domain` › costo 64,0001 con el interruptor encendido |
+| M4 | Ignorar el interruptor (siempre encendido) | 5 | `domain` › descuento: totales, cargas y margen |
+| M5 | Permitir la doble anulación | 3 | `domain` › una venta anulada no se anula dos veces |
+| M6 | No congelar el costo | 1 | `service` › el costo congelado no cambia |
+| M7 | Devolver a la ubicación de la venta, no a la indicada | 2 | `domain` › repone en la sucursal y ubicación indicadas |
+| M8 | No comprobar que la ubicación sea la del producto | 1 | `service` › la ubicación tiene que ser la del producto (ADR-016) |
+| M9 | Precedencia: categoría antes que producto | 1 | `domain` › nivel producto: 30 % |
+| M10 | Olvidar el IT | 10 | `domain` › caso obligatorio: 31,80 % |
+| M11 | Descuento sin `venta.descuento` | 1 | `domain` › sin venta.descuento se rechaza |
+| M12 | Anular fuera de la jornada | 1 | `domain` › solo la misma jornada en La Paz |
+| M13 | Devolver más de lo pendiente | 1 | `domain` › no más de lo vendido menos lo devuelto |
+| M14 | El empleado ve el costo | 2 | `http` › el vendedor no ve costo ni margen |
+| M15 | Anular con `venta.crear` | 1 | `http` › sin venta.anular: 403 |
+| M16 | HTML sin escapar | 1 | `service` › el HTML escapa el texto del catálogo |
+| M17 | Movimiento de venta con signo positivo | 5 | `domain` › congela costo, tasas, margen y ubicación |
+
+**17 de 17 muertas.** Las cinco pedidas son M1, M3 y M4 (interruptor), M5, M6 y M7. **Ojo:** M2, M6, M8, M9, M11, M12, M13, M15 y M16 caen con un solo test cada una. Si ese test se borra o cambia, la regla queda sin protección.
+
+## 5. Supuestos
+
+Están en `docs/decisiones-piloto.md`, sección "Supuestos del HITO Venta", filas V-1 a V-18. Los que más pueden cambiar el comportamiento:
+
+- **V-3:** IVA e IT salen de `organization_setting`, sin la tabla `tax_rule` versionada de ADR-015. Cada línea congela sus tasas, pero un cambio de tasa no deja historial propio.
+- **V-6:** sin PIN, quien autoriza la venta bajo margen es quien la confirma. Con el interruptor encendido, un vendedor no puede vender bajo el mínimo si un ADMIN no inicia sesión.
+- **V-8:** la anulación vale solo el mismo día calendario de La Paz, no por jornada de caja.
+- **V-12:** no hay edición libre del precio; FLUJOS F7 la menciona "según permiso", pero ese permiso no existe.
+- **V-2 y V-1:** 4 decimales en lugar de los de ADR-004, y rutas en español en lugar de en inglés (`CLAUDE.md` §8), por pedido explícito.
+
+## 6. Qué no se pudo verificar
+
+- **Nada contra PostgreSQL.** La migración 0014, los adaptadores y `sales.postgres.int.test.ts` no se ejecutaron nunca. Quedan sin probar: los CHECK, los triggers de anulación única y solo inserción, la FK circular entre `sale` y `quote`, `FOR UPDATE`, la lectura de `numeric` y la auditoría real. `drizzle-kit check` y `generate` sí pasan.
+- **Concurrencia.** Dos ventas a la vez sobre el último ítem, o dos anulaciones simultáneas, dependen de los bloqueos del adaptador de inventario (que no existe) y de `FOR UPDATE` en la venta. El almacén en memoria no las simula.
+- **Inventario y precio reales.** Sin el módulo de inventario ni `price_history` (F13), la aplicación responde 503 en todo lo que vende. El puerto puede no coincidir con lo que la sesión A construya: revisar `InventoryPort` contra ese módulo.
+- **Fórmula de margen.** Sigue sin validar por el contador (P-5); los tests prueban la fórmula de `docs/decisiones-piloto.md`, no la ley.
+- **Sesión real.** Los tests HTTP reemplazan la autenticación por un guard de prueba y el `PermissionService` por uno falso. No se probó con JWT ni con roles de la base.
+- **Impresión en papel.** El HTML se probó como texto; nadie lo imprimió ni lo miró en un navegador.
+- **Aislamiento entre organizaciones en la base.** Las FK de las tablas nuevas son simples (por `id`), no compuestas con `organization_id` como en el catálogo; el aislamiento depende de los filtros de las consultas.
+- **Choque de numeración.** Si la sesión A también crea una migración 0014, la segunda en fusionarse renumera.
+- **CI.** No se subió nada, así que no corrió ningún job.
+
+## 7. Guía de lectura, de mayor a menor riesgo
+
+| # | Qué leer | Por qué | Tiempo |
+|---|---|---|---|
+| 1 | `packages/db/migrations/0014_sales.sql`, sobre todo la parte escrita a mano al final | Nunca se ejecutó: un error aquí rompe el despliegue y no es reversible sin una migración nueva | 30 min |
+| 2 | `internal/postgres/postgres-ports.ts` | Sin ejecutar; lee y escribe dinero y cantidades; usa `FOR UPDATE` | 30 min |
+| 3 | `internal/sales.service.ts` (`complete`, `void`, `return`) y `ports.ts` (`InventoryPort`) | Orden de escritura dentro de la transacción y contrato con el inventario de la sesión A | 25 min |
+| 4 | `internal/domain/sale.ts` y `margin.ts` | Regla de dinero: margen, frontera, interruptor, descuento | 20 min |
+| 5 | `internal/http.ts`, `schemas.ts` y los dos controladores | Permisos por ruta, campos ocultos y validación de entrada | 20 min |
+| 6 | `internal/domain/void-return.ts` | Jornada, devoluciones parciales y prorrateo del reembolso | 15 min |
+| 7 | `docs/decisiones-piloto.md`, V-1 a V-18 | Decisiones que el dueño o el contador pueden revertir | 15 min |
+| 8 | `internal/domain/print.ts` y `quotes.service.ts` | HTML escapado y sin costos; conversión de la cotización | 10 min |
+| 9 | Tests (`domain`, `service`, `http`) y `scripts/mutations-ventas.mjs` | Ver qué protege cada regla | 20 min |
+
+**Total estimado:** unas 3 horas.

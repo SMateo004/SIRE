@@ -32,6 +32,16 @@ const EXPECTED = {
   'GET productos/:id/kardex': 'permission:stock.ver',
   'POST compras': 'permission:compra.crear',
   'GET compras/:id': 'permission:compra.crear',
+  // Ventas (HITO 6). Ver una venta y todo lo de cotizaciones usa venta.crear [SUPUESTO].
+  'POST ventas': 'permission:venta.crear',
+  'GET ventas/:id': 'permission:venta.crear',
+  'POST ventas/:id/anular': 'permission:venta.anular',
+  'POST ventas/:id/devolver': 'permission:venta.devolver',
+  'POST cotizaciones': 'permission:venta.crear',
+  'GET cotizaciones': 'permission:venta.crear',
+  'GET cotizaciones/:id': 'permission:venta.crear',
+  'POST cotizaciones/:id/convertir': 'permission:venta.crear',
+  'GET cotizaciones/:id/imprimir': 'permission:venta.crear',
 };
 
 describe('declaración de las rutas de la API', () => {

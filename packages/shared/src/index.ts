@@ -38,7 +38,6 @@ export {
   type CatalogSearchResponse,
   type ProductEquivalentsResponse,
 } from './catalog-search.js';
-export { roundDecimalHalfEven } from './money.js';
 export {
   addDecimals,
   allocateExtraCosts,
@@ -52,3 +51,12 @@ export {
   type ExtraCost,
   type StockPosition,
 } from './costing.js';
+export {
+  MONEY_PLACES,
+  money,
+  MoneyDecimal,
+  type MoneyValue,
+  parseMoney,
+  roundDecimalHalfEven,
+  toMoneyText,
+} from './money.js';

@@ -10,6 +10,7 @@ import { AuthModule } from './modules/auth/index.js';
 import { HealthModule } from './modules/health/index.js';
 import { InventoryModule } from './modules/inventory/index.js';
 import { PurchasesModule } from './modules/purchases/index.js';
+import { SalesModule } from './modules/sales/index.js';
 
 @Module({})
 export class AppModule {
@@ -27,6 +28,7 @@ export class AppModule {
         HealthModule,
         InventoryModule,
         PurchasesModule,
+        SalesModule,
       ],
     };
   }

@@ -382,6 +382,31 @@ No se editó ningún documento ni la plantilla. **Estado al 2026-11-16:** C-1 y 
 | ~~C-2~~ | **Cerrada el 2026-11-16 (decisión 28).** Decisión 6 (2026-11-14): "los registros también se llevan en dólares" | Decisión 25: compras y reparto en BOB | Si la decisión 25 vale solo para el piloto mínimo, la etapa 2 no podrá reconstruir los importes en USD de las compras pasadas (es el riesgo que planteaba P-6) |
 | ~~C-3~~ | **Cerrada el 2026-11-16.** `PLAN_DE_TRABAJO.md` §1 registra D-05 [DUEÑO, 2026-10-25] como "margen global, por tipo de producto o más personalizado". El orden producto > categoría > global aparece después, en §3.4, sin marca [DUEÑO]: lo escribió quien redactó el plan. `CLAUDE.md` §3 lo marcaba como [DUEÑO, D-05]; desde #64 dice "niveles [DUEÑO, D-05]; orden [SUPUESTO]" | Decisión 9, registrada como [SUPUESTO] | Nada: la decisión 9 y `CLAUDE.md` dicen lo mismo. El orden sigue siendo [SUPUESTO] hasta que lo confirme el dueño |
 
+## Supuestos del HITO Venta (2026-11-17)
+
+Decisiones de la sesión de implementación del módulo de ventas (rama `feat/ventas`, integrada en `feat/inventario-ventas`; migración 0015). Cada fila es **[SUPUESTO del responsable, 2026-11-17]** hasta que el dueño, el contador o el responsable la confirmen. El detalle y los tests están en `docs/informes/ventas.md`.
+
+| # | Tema | Supuesto | Por qué / con qué choca |
+|---|---|---|---|
+| V-1 | Rutas | `/ventas` y `/cotizaciones`, en español | Pedido explícito del responsable. `CLAUDE.md` §8 pide nombres técnicos en inglés; el resto de la API usa inglés. Renombrar es mecánico |
+| V-2 | Dinero | `decimal.js`, 4 decimales, mitad hacia arriba al cerrar cada cálculo; `numeric(18,4)` en la base. La impresión redondea a 2 decimales | Pedido del responsable. ADR-004 pedía `numeric(14,2)` para importes y `(18,6)` para costos unitarios |
+| V-3 | IVA, IT e interruptor | Claves `sales.taxes` (`{"iva": "0.13", "it": "0.03"}`) y `sales.below_margin_requires_authorization` (booleano) en `organization_setting`. Si faltan o están mal guardadas: IVA 13 %, IT 3 % e interruptor apagado | Pedido del responsable. ADR-015 pedía una tabla `tax_rule` versionada: aquí no hay vigencias, pero cada línea de venta congela las tasas que usó. No hay endpoint para editarlas todavía |
+| V-4 | Comparación con el mínimo | Con el margen exacto, no con el redondeado: un costo de 64,0001 sobre un precio de 100 deja 0,199999, se muestra como 0,2000 y está bajo el 20 % | Sin esto, el redondeo escondería ventas bajo el mínimo |
+| V-5 | Sin margen global | La venta se rechaza (`MARGIN_POLICY_MISSING`) en lugar de suponer un mínimo | ADR-017 exige exactamente un global por organización |
+| V-6 | Autorización bajo margen | Con el interruptor encendido, quien confirma la venta necesita `venta.bajo_margen` y un motivo; queda en `sale.below_margin_authorized` con el aprobador. Método `SESSION` (sin PIN, piloto mínimo). Apagado: solo alerta | Decisiones 10 y 22. Con PIN (etapa 2) el aprobador puede ser otra persona |
+| V-7 | Qué ve el empleado | Sin `producto.ver_costo` no viajan costo ni margen; el margen pide además `margen.ver`. El semáforo `belowMinimum` lo ven todos | Pedido del responsable; FLUJOS F7 paso 3 |
+| V-8 | Anulación | Solo el mismo día en La Paz y sin devoluciones previas; si no, se registra una devolución | FLUJOS F8 dice "misma jornada"; falta definir la jornada (cierre de caja) |
+| V-9 | Devolución | Se pide `venta.devolver` en la sucursal donde se repone; la ubicación tiene que ser la del producto en esa sucursal (ADR-016). Reembolso prorrateado por unidad, con el redondeo acumulado para que la suma dé el neto exacto. No hay nota de crédito ni límite de antigüedad | FLUJOS F8 deja la política de reembolso y la antigüedad abiertas |
+| V-10 | Cantidades | Unidades enteras | D-14 (productos fraccionables) sin respuesta; la base guarda `numeric(14,3)` para no cerrar la puerta |
+| V-11 | Cobro | Un pago por venta, en BOB, con método efectivo, QR, transferencia o tarjeta; vuelto solo en efectivo; los demás, exacto | FLUJOS F7 paso 5 deja la lista a confirmar |
+| V-12 | Precio y descuento | Se vende al precio aprobado vigente, sin editarlo; el descuento es un importe por línea, con `venta.descuento`, menor que el bruto | FLUJOS F7 habla de "precio aprobado editable según permiso": no hay permiso para eso en el catálogo |
+| V-13 | Cotizaciones | Usan `venta.crear`; vencen a los 15 días; al convertir se respetan el precio y el descuento cotizados, y el stock, el costo y el margen se calculan en ese momento, en la sucursal activa | No hay clave de permiso propia ni vigencia definida |
+| V-14 | Ver una venta | Con `venta.crear` en la sucursal de la venta; si no, 404 | Sin permiso de consulta propio |
+| V-15 | Producto repetido | Un producto dos veces en la misma venta se rechaza: se suma en una línea | Simplifica el stock y el snapshot |
+| V-16 | Numeración | Número interno global (`identity`), no por sucursal | Sin pedido del dueño |
+| V-17 | Impresión | HTML autocontenido, sin scripts, con política de contenido estricta; muestra IVA incluido e IT | Decisión 5. No es factura |
+| V-18 | Dependencias | Sin precio aprobado (F13) ni inventario (HITO 5), los endpoints responden 503 `MODULE_PENDING`. La venta pide movimientos al puerto de inventario; no escribe saldos | El módulo de inventario de la sesión A no estaba en `main` |
+
 ## Preguntas del importador (Q-1 a Q-8, `docs/plan-importador.md` §2)
 
 **Al 2026-11-15 seguían sin respuesta las 8.** El 2026-11-16 el responsable decidió Q-1, Q-2, Q-4 y Q-7 como supuestos, y dejó Q-3, Q-5, Q-6 y Q-8 como propuestas pendientes. **Ninguna tiene todavía respuesta del dueño.**
