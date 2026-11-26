@@ -238,7 +238,8 @@ describe('autenticación (ADR-005)', () => {
 
     it('el tiempo de respuesta no revela si el usuario existe', async () => {
       const existing = await createSeller();
-      const N = 15;
+      // 31 pares: con otros archivos en paralelo (CI), 15 dejaban la mediana a merced de la carga.
+      const N = 31;
       const timed = async (username: string) => {
         const t0 = performance.now();
         const res = await login({ username, password: WRONG }, nextIp());

@@ -533,6 +533,7 @@ Decisiones de la rama `demo/preparacion` (informe en `docs/informes/preparacion-
 |---|---|---|---|
 | PD-1 | Plazo para abrir una conexión a la base | El pool de la API espera hasta 15 s por una conexión nueva; el chequeo de salud sigue respondiendo "down" a los 2 s con su propio temporizador. Antes los dos usaban 2 s | En el ensayo de la demo, un checkpoint de PostgreSQL en una PC con disco lento demoró la apertura de conexiones y el importador respondió 500 con el Excel de la plantilla. Test `database.module.test.ts` y mutación DB-01 |
 | PD-2 | Arranque de la base en Docker Compose | El chequeo de salud de `db` tiene `start_period: 300s` (con `start_interval: 5s`): durante el primer arranque los fallos no cuentan | En un clon limpio, el primer `docker compose up` dejÃ³ `db` como no sana: la inicializaciÃ³n del volumen tardÃ³ mÃ¡s de los 100 s que daban `interval` por `retries`, y `migrate` no arrancÃ³ |
+| PD-3 | Tests que dependen del tiempo | Los tests de trabajos del importador esperan hasta 60 s por un plazo con fecha lÃ­mite (`JOB_WAIT_MS`), no por un nÃºmero de vueltas; el plazo por test de integraciÃ³n sube de 30 s a 120 s; el test de tiempos del login compara 31 pares en vez de 15 | `import-revert-job` y `auth.int` fallaron de forma intermitente con la mÃ¡quina cargada: la espera por vueltas dependÃ­a de la velocidad de la PC, y con 15 pares la mediana quedaba a merced de la carga |
 
 ## Preguntas abiertas (2026-11-14)
 

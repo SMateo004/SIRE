@@ -8,7 +8,8 @@ export default defineConfig({
   },
   test: {
     include: ['src/**/*.int.test.ts'],
-    testTimeout: 30_000,
+    // 120 s: los tests de trabajos de importación esperan hasta 60 s a que terminen (JOB_WAIT_MS).
+    testTimeout: 120_000,
     hookTimeout: 180_000,
   },
 });

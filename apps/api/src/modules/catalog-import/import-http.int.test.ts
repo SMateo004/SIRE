@@ -6,6 +6,9 @@ import { SC1, useIdorFixture } from '../../testing/idor-fixture.js';
 import { csvLine, utf8 } from '../../testing/xlsx-builder.js';
 import { PRODUCT_COLUMNS } from './internal/columns.js';
 
+/** Lo que se espera a que un trabajo de importación llegue a un estado (testTimeout es 120 s). */
+const JOB_WAIT_MS = 60_000;
+
 type Row = Partial<Record<(typeof PRODUCT_COLUMNS)[number]['key'], string | undefined>>;
 
 const csv = (rows: Row[]) =>
@@ -86,7 +89,8 @@ describe('importador por HTTP: borrador, aplicación y reversión', () => {
       acceptCategories: [],
     });
     if (res.statusCode !== 202) return res;
-    for (let i = 0; i < 200; i++) {
+    // Con plazo y no con vueltas contadas: en CI, con otros archivos en paralelo, cada consulta tarda más.
+    for (const deadline = Date.now() + JOB_WAIT_MS; Date.now() < deadline;) {
       const job = await f.get(`/api/v1/importaciones/${id}/aplicacion`, token);
       if (['SUCCEEDED', 'FAILED'].includes(job.json<{ status: string }>().status)) return job;
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -97,7 +101,8 @@ describe('importador por HTTP: borrador, aplicación y reversión', () => {
   const revertAndWait = async (id: string, reason: string) => {
     const res = await f.request('POST', `/api/v1/importaciones/${id}/revertir`, admin, { reason });
     if (res.statusCode !== 202) return res;
-    for (let i = 0; i < 200; i++) {
+    // Con plazo y no con vueltas contadas: en CI, con otros archivos en paralelo, cada consulta tarda más.
+    for (const deadline = Date.now() + JOB_WAIT_MS; Date.now() < deadline;) {
       const job = await f.get(`/api/v1/importaciones/${id}/reversion`, admin);
       if (['SUCCEEDED', 'FAILED'].includes(job.json<{ status: string }>().status)) return job;
       await new Promise((resolve) => setTimeout(resolve, 50));
