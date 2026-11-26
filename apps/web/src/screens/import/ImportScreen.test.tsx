@@ -360,7 +360,10 @@ describe('pantalla de importación', () => {
     fireEvent.change(within(form).getByLabelText('Motivo de la reversión'), {
       target: { value: 'Sucursal equivocada' },
     });
-    const listReads = api.requests('GET', '/importaciones').length;
+    // Solo la lista: `requests` filtra por prefijo y contaría también las consultas de la reversión.
+    const historyReads = () =>
+      api.requests('GET', '/importaciones').filter((r) => r.path === '/importaciones').length;
+    const listReads = historyReads();
     const submit = within(form).getByRole('button', { name: 'Revertir lote' });
     fireEvent.click(submit);
     expect(await within(form).findByText('Revirtiendo el lote: 0 de 3 movimientos.')).toBeTruthy();
@@ -384,9 +387,7 @@ describe('pantalla de importación', () => {
     ).toBeTruthy();
     expect(within(form).queryByRole('progressbar')).toBeNull();
     // Al terminar se vuelve a leer el historial, y se deja de consultar.
-    await waitFor(() =>
-      expect(api.requests('GET', '/importaciones').length).toBeGreaterThan(listReads),
-    );
+    await waitFor(() => expect(historyReads()).toBeGreaterThan(listReads));
     expect(api.requests('POST', `/importaciones/${ID}/revertir`)[0]!.body).toEqual({
       reason: 'Sucursal equivocada',
     });
