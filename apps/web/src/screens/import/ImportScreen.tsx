@@ -267,8 +267,8 @@ function BatchPanel({
         <li>{`Filas: ${batch.rowCount}. Errores: ${batch.errorCount}. Advertencias: ${batch.warningCount}.`}</li>
         <li>{`Productos nuevos: ${batch.summary.newProducts}. Ya existentes (se omiten): ${batch.summary.existingProducts}.`}</li>
         <li>{`Unidades de stock inicial: ${batch.summary.units}.`}</li>
-        {showCost && batch.summary.value !== undefined && (
-          <li>{`Total valorizado: ${formatBs(batch.summary.value)}.`}</li>
+        {showCost && batch.summary.totalCost !== undefined && (
+          <li>{`Total valorizado: ${formatBs(batch.summary.totalCost)}.`}</li>
         )}
         {batch.appliedSummary && (
           <li>{`Aplicado: ${batch.appliedSummary.createdProducts} productos, ${batch.appliedSummary.movements} movimientos de stock inicial.`}</li>

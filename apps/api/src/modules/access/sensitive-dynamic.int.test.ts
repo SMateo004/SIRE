@@ -220,7 +220,36 @@ describe('barrido dinámico de cost* y margin* (B6-14)', () => {
       [DEV_SEED.organization.id, a, b],
     );
 
+    // Un lote del importador con costo, y el vendedor con importacion.ejecutar (solo en esta base):
+    // el resumen trae el total valorizado (totalCost) solo con producto.ver_costo.
+    // Es de organización: va en el rol de organización que acompaña al vendedor (ADR-006 §4).
+    await conn.pool.query(
+      `insert into role_permission (role_id, permission_key)
+       select r.id, 'importacion.ejecutar' from role r
+       where r.organization_id = $1 and lower(r.name) = 'consulta de catálogo'`,
+      [DEV_SEED.organization.id],
+    );
+    const [{ id: batchId }] = (
+      await conn.pool.query<{ id: string }>(
+        `insert into import_batch (organization_id, branch_id, file_name, file_hash, format, status,
+           row_count, error_count, warning_count, created_by_user_id)
+         values ($1, $2, 'barrido.csv', 'barrido', 'csv', 'VALIDATED', 1, 0, 0, $3) returning id`,
+        [DEV_SEED.organization.id, sc1!.id, DEV_SEED.users[0].id],
+      )
+    ).rows as [{ id: string }];
+    await conn.pool.query(
+      `insert into import_batch_row (organization_id, batch_id, row_number, data)
+       values ($1, $2, 2, $3)`,
+      [
+        DEV_SEED.organization.id,
+        batchId,
+        JSON.stringify({ rowNumber: 2, internalCode: 'IMP-B', quantity: '2', unitCost: '12.3456' }),
+      ],
+    );
+
     const withData: Record<string, string> = {
+      'importaciones/:id': `importaciones/${batchId}`,
+      'importaciones/:id/incidencias': `importaciones/${batchId}/incidencias`,
       'catalog/search': 'catalog/search?q=filtro%20barrido',
       'catalog/products/:id/equivalents': `catalog/products/${twinId}/equivalents`,
       'productos/:id/kardex': `productos/${productId}/kardex?branchId=${sc1!.id}`,
@@ -262,6 +291,8 @@ describe('barrido dinámico de cost* y margin* (B6-14)', () => {
       }
       // El vendedor tiene stock.ver en SC1: el kardex responde con el movimiento, sin su costo.
       if (route.path === 'productos/:id/kardex') expect(res.statusCode).toBe(200);
+      // Con importacion.ejecutar ve el lote, sin el total valorizado.
+      if (route.path === 'importaciones/:id') expect(res.statusCode, route.label).toBe(200);
       visited.push(route.label);
     }
     expect(visited).toContain('GET solo-test-barrido');
@@ -270,6 +301,7 @@ describe('barrido dinámico de cost* y margin* (B6-14)', () => {
     expect(visited).toContain('GET compras/:id');
     expect(visited).toContain('GET ventas/:id');
     expect(visited).toContain('GET cotizaciones/:id/imprimir');
+    expect(visited).toContain('GET importaciones/:id');
   });
 
   it('el campo no viaja: tampoco como nulo', async () => {

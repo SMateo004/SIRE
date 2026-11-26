@@ -1451,8 +1451,8 @@ const MUTATIONS = [
     'IM-08',
     'El total valorizado viaja sin producto.ver_costo',
     `${IMPORTER}/import-batch.service.ts`,
-    '      ...(withCost && { value: value.toDecimalPlaces(2).toFixed(2) }),',
-    '      value: value.toDecimalPlaces(2).toFixed(2),',
+    '      ...(withCost && { totalCost: value.toDecimalPlaces(2).toFixed(2) }),',
+    '      totalCost: value.toDecimalPlaces(2).toFixed(2),',
     ['int-import'],
   ),
   M(
@@ -1570,8 +1570,8 @@ const MUTATIONS = [
     'W-27',
     'La pantalla de importación muestra el total valorizado sin producto.ver_costo',
     `${WEB}/screens/import/ImportScreen.tsx`,
-    '{showCost && batch.summary.value !== undefined && (',
-    '{batch.summary.value !== undefined && (',
+    '{showCost && batch.summary.totalCost !== undefined && (',
+    '{batch.summary.totalCost !== undefined && (',
     ['web'],
   ),
   // --- RP: reporte de ventas del día y cierre de caja ---

@@ -175,13 +175,15 @@ describe('importador: lote, validación en seco y aplicación a stock inicial', 
       existingProducts: 0,
       units: 7,
       // 5 × 12,50 + 2 × 10,00
-      value: '82.50',
+      totalCost: '82.50',
       newBrands: [{ name: 'Marca Importada', rows: 2 }],
       newCategories: [{ name: 'Categoría Importada', rows: 2 }],
       newLocations: [{ name: 'IMP-1', rows: 2 }],
       canApply: true,
     });
-    expect(await as(noCost, () => service.summary(noCost, batch.id))).not.toHaveProperty('value');
+    expect(await as(noCost, () => service.summary(noCost, batch.id))).not.toHaveProperty(
+      'totalCost',
+    );
   });
 
   it('marcas o categorías nuevas sin aceptar: no se aplica nada', async () => {

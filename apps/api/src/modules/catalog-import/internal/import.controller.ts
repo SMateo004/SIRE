@@ -94,7 +94,8 @@ const batchDetail = batchHeader.extend({
     newProducts: z.number(),
     existingProducts: z.number(),
     units: z.number(),
-    value: z.string().optional().describe('Solo con producto.ver_costo'),
+    // Nombre cost*: el barrido de campos sensibles (B6-14) lo vigila.
+    totalCost: z.string().optional().describe('Cantidad × costo; solo con producto.ver_costo'),
     newBrands: named,
     newCategories: named,
     newLocations: named,
@@ -112,7 +113,7 @@ export class ImportController {
 
   @Post()
   @RequirePermission('importacion.ejecutar')
-  @SensitiveFields('producto.ver_costo', ['value'])
+  @SensitiveFields('producto.ver_costo', ['totalCost'])
   @ApiDoc({
     summary:
       'Sube el archivo (cuerpo crudo: xlsx o CSV, hasta 20 MB) y crea el borrador del lote, validado en seco',
@@ -160,7 +161,7 @@ export class ImportController {
 
   @Get(':id')
   @RequirePermission('importacion.ejecutar')
-  @SensitiveFields('producto.ver_costo', ['value'])
+  @SensitiveFields('producto.ver_costo', ['totalCost'])
   @ApiDoc({
     summary: 'El lote con su resumen para confirmar',
     tags: ['importación'],
@@ -201,7 +202,7 @@ export class ImportController {
   @Post(':id/ubicaciones')
   @HttpCode(200)
   @RequirePermission('importacion.ejecutar')
-  @SensitiveFields('producto.ver_costo', ['value'])
+  @SensitiveFields('producto.ver_costo', ['totalCost'])
   @ApiDoc({
     summary: 'Acepta las ubicaciones nuevas que creará el lote al aplicarse',
     tags: ['importación'],

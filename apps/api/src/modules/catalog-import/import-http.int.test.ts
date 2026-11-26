@@ -35,7 +35,7 @@ interface Batch {
   warningCount: number;
   newLocations: { name: string; rows: number }[];
   acceptedLocations: string[];
-  summary: { newProducts: number; units: number; value?: string; canApply: boolean };
+  summary: { newProducts: number; units: number; totalCost?: string; canApply: boolean };
 }
 interface IssuesPage {
   items: {
@@ -174,11 +174,11 @@ describe('importador por HTTP: borrador, aplicación y reversión', () => {
     expect(byAdmin.json<Batch>().summary).toMatchObject({
       newProducts: 30,
       units: 120,
-      value: '600.00',
+      totalCost: '600.00',
       canApply: false,
     });
     const byImporter = await f.get(`/api/v1/importaciones/${created.id}`, importer);
-    expect(byImporter.json<Batch>().summary).not.toHaveProperty('value');
+    expect(byImporter.json<Batch>().summary).not.toHaveProperty('totalCost');
     expect((await f.get(`/api/v1/importaciones/${created.id}`, seller)).statusCode).toBe(403);
     expect((await f.get(`/api/v1/importaciones/${crypto.randomUUID()}`, admin)).statusCode).toBe(
       404,

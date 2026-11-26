@@ -74,7 +74,7 @@ export interface BatchSummary {
   existingProducts: number;
   units: number;
   /** Total valorizado (cantidad × costo); solo con producto.ver_costo. */
-  value?: string;
+  totalCost?: string;
   newBrands: NamedCount[];
   newCategories: NamedCount[];
   newLocations: NamedCount[];
@@ -336,7 +336,7 @@ export class ImportBatchService {
       newProducts: toCreate.length,
       existingProducts: rows.length - toCreate.length,
       units,
-      ...(withCost && { value: value.toDecimalPlaces(2).toFixed(2) }),
+      ...(withCost && { totalCost: value.toDecimalPlaces(2).toFixed(2) }),
       newBrands: batch.newBrands as NamedCount[],
       newCategories: batch.newCategories as NamedCount[],
       newLocations: batch.newLocations as NamedCount[],

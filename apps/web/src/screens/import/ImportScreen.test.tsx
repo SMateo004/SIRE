@@ -52,7 +52,7 @@ const batch = (over: Record<string, unknown> = {}) => ({
   appliedSummary: null,
   revertedAt: null,
   revertReason: null,
-  summary: { newProducts: 3, existingProducts: 0, units: 9, value: '120.50', canApply: true },
+  summary: { newProducts: 3, existingProducts: 0, units: 9, totalCost: '120.50', canApply: true },
   ...over,
 });
 // La lista de lotes no trae el resumen.

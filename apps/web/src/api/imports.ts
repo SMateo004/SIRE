@@ -35,7 +35,7 @@ const batchDetail = batchHeader.extend({
     newProducts: z.number(),
     existingProducts: z.number(),
     units: z.number(),
-    value: z.string().optional(),
+    totalCost: z.string().optional(),
     canApply: z.boolean(),
   }),
 });
