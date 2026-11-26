@@ -40,14 +40,20 @@ const batchDetail = batchHeader.extend({
   }),
 });
 // Aplicación en segundo plano (MW-20): POST /aplicar responde 202 con el trabajo.
-const applyJob = z.object({
+// Trabajo del lote en segundo plano: aplicar (MW-20) o revertir (MW-21). Cada uno con su conteo.
+const jobBase = z.object({
   id: z.string(),
   batchId: z.string(),
   status: z.enum(['QUEUED', 'RUNNING', 'SUCCEEDED', 'FAILED']),
   totalRows: z.number(),
   processedRows: z.number(),
-  summary: applied.nullable(),
   error: z.object({ code: z.string(), message: z.string() }).nullable(),
+});
+const applyJob = jobBase.extend({ summary: applied.nullable() });
+const revertJob = jobBase.extend({
+  summary: z
+    .object({ cancelledMovements: z.number(), discontinuedProducts: z.number() })
+    .nullable(),
 });
 const issuesPage = z.object({
   items: z.array(
@@ -67,6 +73,7 @@ export type ImportBatchDetail = z.infer<typeof batchDetail>;
 export type ImportIssuesPage = z.infer<typeof issuesPage>;
 export type AppliedSummary = z.infer<typeof applied>;
 export type ApplyJob = z.infer<typeof applyJob>;
+export type RevertJob = z.infer<typeof revertJob>;
 
 /** La plantilla que se descarga desde la pantalla (copia de docs/plantillas). */
 export const TEMPLATE_URL = '/plantilla-productos.xlsx';
@@ -125,5 +132,9 @@ export const revertImport = (id: string, reason: string) =>
   authedRequest(`/importaciones/${encodeURIComponent(id)}/revertir`, {
     method: 'POST',
     body: { reason },
-    schema: z.object({ cancelledMovements: z.number(), discontinuedProducts: z.number() }),
+    schema: revertJob,
   });
+
+/** El último pedido de reversión del lote; 404 si nunca se pidió. */
+export const fetchRevertJob = (id: string) =>
+  authedRequest(`/importaciones/${encodeURIComponent(id)}/reversion`, { schema: revertJob });

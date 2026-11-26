@@ -88,13 +88,20 @@ const batchHeader = z.object({
   revertedAt: z.string().nullable(),
   revertReason: z.string().nullable(),
 });
-const applyJob = z.object({
+const reverted = z.object({ cancelledMovements: z.number(), discontinuedProducts: z.number() });
+// Trabajo del lote en segundo plano: aplicar (MW-20) o revertir (MW-21).
+const importJob = z.object({
   id: z.string(),
   batchId: z.string(),
+  kind: z.enum(['APPLY', 'REVERT']),
   status: z.enum(['QUEUED', 'RUNNING', 'SUCCEEDED', 'FAILED']),
-  totalRows: z.number().describe('Filas que crean producto'),
+  totalRows: z
+    .number()
+    .describe(
+      'APPLY: filas que crean producto. REVERT: movimientos de stock inicial que se anulan',
+    ),
   processedRows: z.number(),
-  summary: applied.nullable(),
+  summary: z.union([applied, reverted]).nullable(),
   error: z.object({ code: z.string(), message: z.string() }).nullable(),
   createdAt: z.string(),
   startedAt: z.string().nullable(),
@@ -241,7 +248,7 @@ export class ImportController {
     tags: ['importación'],
     body: applyBody,
     responses: {
-      202: { description: 'El trabajo, en cola', schema: applyJob },
+      202: { description: 'El trabajo, en cola', schema: importJob },
       409: {
         description:
           'Con errores, ya aplicado, ya aplicándose, o marcas, categorías o ubicaciones sin aceptar',
@@ -262,7 +269,7 @@ export class ImportController {
     summary: 'Estado y progreso del último pedido de aplicación del lote',
     tags: ['importación'],
     responses: {
-      200: { description: 'El trabajo', schema: applyJob },
+      200: { description: 'El trabajo', schema: importJob },
       404: { description: 'El lote no existe o nunca se pidió aplicarlo' },
     },
   })
@@ -274,19 +281,19 @@ export class ImportController {
   }
 
   @Post(':id/revertir')
-  @HttpCode(200)
+  @HttpCode(202)
   @RequirePermission('importacion.revertir')
   @ApiDoc({
     summary:
-      'Revierte un lote aplicado: anula su stock inicial en el kardex y discontinúa sus productos',
+      'Pide revertir un lote aplicado en segundo plano: anula su stock inicial en el kardex y discontinúa sus productos. El estado se consulta en GET /importaciones/:id/reversion',
     tags: ['importación'],
     body: revertBody,
     responses: {
-      200: {
-        description: 'Conteo de la reversión',
-        schema: z.object({ cancelledMovements: z.number(), discontinuedProducts: z.number() }),
+      202: { description: 'El trabajo, en cola', schema: importJob },
+      409: {
+        description:
+          'No está aplicado, un producto tuvo movimientos después, o el lote ya tiene un trabajo en curso',
       },
-      409: { description: 'No está aplicado, o un producto tuvo movimientos después' },
     },
   })
   revert(
@@ -294,6 +301,23 @@ export class ImportController {
     @Param(new ZodPipe(idParams)) params: { id: string },
     @Body(new ZodPipe(revertBody)) body: z.output<typeof revertBody>,
   ) {
-    return this.imports.revert(actorOf(request), params.id, body.reason);
+    return this.imports.requestRevert(actorOf(request), params.id, body.reason);
+  }
+
+  @Get(':id/reversion')
+  @RequirePermission('importacion.revertir')
+  @ApiDoc({
+    summary: 'Estado y progreso del último pedido de reversión del lote',
+    tags: ['importación'],
+    responses: {
+      200: { description: 'El trabajo', schema: importJob },
+      404: { description: 'El lote no existe o nunca se pidió revertirlo' },
+    },
+  })
+  revertStatus(
+    @Req() request: FastifyRequest,
+    @Param(new ZodPipe(idParams)) params: { id: string },
+  ) {
+    return this.imports.revertStatus(actorOf(request), params.id);
   }
 }

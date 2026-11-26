@@ -8,10 +8,12 @@ import {
   fetchImport,
   fetchImportIssues,
   fetchImports,
+  fetchRevertJob,
   type ImportBatch,
   type ImportBatchDetail,
   type ImportIssuesPage,
   revertImport,
+  type RevertJob,
   TEMPLATE_URL,
   uploadImport,
 } from '../../api/imports';
@@ -31,10 +33,10 @@ export function ImportScreen() {
 }
 
 const ISSUES_PAGE = 50;
-/** Cada cuánto se consulta una aplicación en curso. */
+/** Cada cuánto se consulta un trabajo en curso (aplicar o revertir). */
 export const APPLY_POLL_MS = 1000;
 const count = new Intl.NumberFormat('es-BO');
-const isActive = (job: ApplyJob | null): job is ApplyJob =>
+const isActive = <J extends ApplyJob | RevertJob>(job: J | null): job is J =>
   job !== null && (job.status === 'QUEUED' || job.status === 'RUNNING');
 
 /** Columnas de la plantilla, como las ve quien llenó el archivo. */
@@ -529,6 +531,36 @@ function Revert({ batches, onReverted }: { batches: ImportBatch[]; onReverted: (
   const [notice, setNotice] = useState('');
   const [done, setDone] = useState('');
   const [sending, setSending] = useState(false);
+  // La reversión corre en segundo plano (MW-21): el trabajo pedido y su progreso.
+  const [running, setRunning] = useState<RevertJob | null>(null);
+
+  useEffect(() => {
+    if (!running || !isActive(running)) return;
+    let mounted = true;
+    const timer = setTimeout(() => {
+      fetchRevertJob(running.batchId).then(
+        (next) => {
+          if (!mounted) return;
+          setRunning(next);
+          if (next.status === 'SUCCEEDED' && next.summary) {
+            setDone(
+              `Lote revertido: ${next.summary.cancelledMovements} movimientos anulados y ${next.summary.discontinuedProducts} productos discontinuados.`,
+            );
+            setBatchId('');
+            setReason('');
+          }
+          if (next.status === 'FAILED')
+            setNotice(next.error?.message ?? 'No se pudo revertir el lote.');
+          if (next.status === 'SUCCEEDED' || next.status === 'FAILED') onReverted();
+        },
+        () => mounted && setRunning({ ...running }),
+      );
+    }, APPLY_POLL_MS);
+    return () => {
+      mounted = false;
+      clearTimeout(timer);
+    };
+  }, [running, onReverted]);
 
   async function submit() {
     setNotice('');
@@ -548,13 +580,7 @@ function Revert({ batches, onReverted }: { batches: ImportBatch[]; onReverted: (
     }
     setSending(true);
     try {
-      const result = await revertImport(batchId, reason.trim());
-      setDone(
-        `Lote revertido: ${result.cancelledMovements} movimientos anulados y ${result.discontinuedProducts} productos discontinuados.`,
-      );
-      setBatchId('');
-      setReason('');
-      onReverted();
+      setRunning(await revertImport(batchId, reason.trim()));
     } catch (cause) {
       setNotice(describeError(cause, 'No se pudo revertir el lote.'));
     } finally {
@@ -567,7 +593,7 @@ function Revert({ batches, onReverted }: { batches: ImportBatch[]; onReverted: (
       aria-label="Revertir un lote"
       className={styles.section}
       submitLabel="Revertir lote"
-      submitting={sending}
+      submitting={sending || isActive(running)}
       onSubmit={() => void submit()}
     >
       <h2 className={styles.subtitle}>Revertir un lote aplicado</h2>
@@ -577,6 +603,16 @@ function Revert({ batches, onReverted }: { batches: ImportBatch[]; onReverted: (
       </p>
       <Notice tone="danger">{notice}</Notice>
       {done && <p role="status">{done}</p>}
+      {isActive(running) && (
+        <div className={styles.progress}>
+          <p role="status">{`Revirtiendo el lote: ${count.format(running.processedRows)} de ${count.format(running.totalRows)} movimientos.`}</p>
+          <progress
+            aria-label="Progreso de la reversión"
+            max={Math.max(running.totalRows, 1)}
+            value={running.processedRows}
+          />
+        </div>
+      )}
       <Select
         label="Lote que se revierte"
         value={batchId}

@@ -28,6 +28,68 @@ Cada respuesta lleva `X-Request-Id`, el mismo que aparece en los logs (JSON, con
 
 Los valores por defecto de `docker-compose.yml` son solo para desarrollo; para cambiarlos, copia `.env.example` a `.env`.
 
+## Ver el piloto funcionando (demostración)
+
+Para verlo en una PC con Docker Desktop, sin instalar Node. Los datos son ficticios y los valores, de desarrollo: esto no es una instalación de producción.
+
+**1. Levantar.**
+
+```bash
+docker compose up -d --build
+```
+
+- La primera vez tarda varios minutos: construye las imágenes.
+- Si la PC ya tiene PostgreSQL en el puerto 5432, usa otro: `DB_PORT=5434 docker compose up -d --build`.
+- En una PC lenta, la base puede tardar en su primer arranque más de lo que espera el compose, y la API queda sin arrancar. En ese caso, repite `docker compose up -d` cuando `docker compose ps` muestre `db` como `healthy`.
+- Está lista cuando `docker compose ps` muestra `api` como `healthy`.
+
+**2. Cargar los datos de demostración.** Son la tienda «Repuestos Demo», con el almacén central y 3 sucursales, los roles y un usuario por rol:
+
+```bash
+docker compose exec api node dist/cli/seed.js --yes-dev-seed
+```
+
+El comando muestra **una sola vez** la contraseña generada para los tres usuarios: anótala.
+
+| Usuario | Rol | Dónde | Al entrar la primera vez |
+|---|---|---|---|
+| `admin` | Admin: todo, incluida la configuración, los costos y los márgenes | Toda la organización | Pide enrolar el 2FA con una app de autenticación (Google Authenticator, Microsoft Authenticator u otra) y muestra los códigos de recuperación |
+| `vendedor1` | Vendedor: busca, vende y cotiza; no ve costos | Sucursal 1 | Entra directo |
+| `almacen1` | Almacenista | Almacén central | Entra directo |
+
+**3. Entrar.** Abre http://localhost:8080.
+
+**4. Recorrido sugerido**, como `admin`:
+
+1. **Configuración:** define el margen mínimo global y las cargas tributarias (IVA e IT). Sin margen mínimo no se puede vender: son decisiones del dueño, y el seed no las trae.
+2. **Importación:** sube `docs/demo/repuestos-demo.csv`, que trae 24 repuestos ficticios con costo y ubicación, y elige la sucursal.
+   - Revisa el reporte por fila.
+   - Acepta las ubicaciones, marcas y categorías nuevas, y aplica. La pantalla muestra el progreso.
+3. **Productos:** los importados quedan con precio pendiente. Aprueba el precio de algunos para poder venderlos.
+4. **Búsqueda y venta:** busca por código, OEM o nombre, mira el stock por sucursal y la ubicación, y vende. Para ver la pantalla del vendedor, sal y entra como `vendedor1`, que no ve costos.
+5. **Revertir el lote** (solo `admin`), si quieres empezar de nuevo. Se puede mientras ningún producto del lote se haya vendido ni movido.
+
+**Si algo se traba:**
+
+- **Las sesiones se cierran y el 2FA hay que enrolarlo de nuevo cada vez que se reinicia la API.** Sin llaves en `.env`, la API de desarrollo genera llaves nuevas en cada arranque. Para quitar el 2FA del admin:
+
+  ```bash
+  docker compose exec api node dist/cli/reset-mfa.js --username admin --confirm-host
+  ```
+
+- **Contraseña olvidada:** este comando muestra una temporal, que se cambia al entrar.
+
+  ```bash
+  docker compose exec api node dist/cli/reset-password.js --username vendedor1 --confirm-host
+  ```
+
+  `--confirm-host` hace falta porque, dentro de Docker, el host de la base (`db`) cuenta como no local.
+
+**Apagar:**
+
+- `docker compose down` apaga y conserva los datos.
+- `docker compose down -v` **borra la base**. Después hay que volver a cargar el seed.
+
 ## Desarrollo
 
 ```bash

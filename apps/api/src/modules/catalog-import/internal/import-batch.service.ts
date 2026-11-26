@@ -109,28 +109,34 @@ export interface BatchDetail extends BatchHeader {
   summary: BatchSummary;
 }
 
-/** Aplicación en segundo plano (MW-20): lo que consulta la pantalla. */
-export interface ApplyJobView {
+/** Qué hace el trabajo del lote: aplicarlo (MW-20) o revertirlo (MW-21). */
+export type ImportJobKind = 'APPLY' | 'REVERT';
+
+/** Trabajo del lote en segundo plano: lo que consulta la pantalla. */
+export interface ImportJobView {
   id: string;
   batchId: string;
+  kind: ImportJobKind;
   status: 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED';
+  /** APPLY: filas que crean producto. REVERT: movimientos de stock inicial que se anulan. */
   totalRows: number;
   processedRows: number;
-  summary: AppliedSummary | null;
+  summary: AppliedSummary | RevertSummary | null;
   error: { code: string; message: string } | null;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
 }
 
-function applyJobView(j: typeof importApplyJob.$inferSelect): ApplyJobView {
+function jobView(j: typeof importApplyJob.$inferSelect): ImportJobView {
   return {
     id: j.id,
     batchId: j.batchId,
+    kind: j.kind,
     status: j.status,
     totalRows: j.totalRows,
     processedRows: j.processedRows,
-    summary: (j.summary as AppliedSummary | null) ?? null,
+    summary: (j.summary as AppliedSummary | RevertSummary | null) ?? null,
     error: j.errorCode ? { code: j.errorCode, message: j.errorMessage ?? '' } : null,
     createdAt: j.createdAt.toISOString(),
     startedAt: j.startedAt?.toISOString() ?? null,
@@ -161,17 +167,44 @@ interface ApplyPlan {
   categoryIds: Map<string, string>;
 }
 
-/** Corta el ensayo de la aplicación: deshace su transacción y lleva cuántas filas crearían producto. */
+/** Corta un ensayo (aplicar o revertir): deshace su transacción y lleva cuántas filas procesaría. */
 class Rehearsed extends Error {
   constructor(readonly totalRows: number) {
     super('rehearsed');
   }
 }
 
-const APPLY_FAILED_MESSAGE = 'No se pudo aplicar el lote: no se cargó nada. Vuelve a intentarlo.';
-const APPLY_INTERRUPTED_MESSAGE =
-  'La aplicación se interrumpió (se reinició el servidor): no se cargó nada. Vuelve a aplicarlo.';
+/** Lo propio de cada tipo de trabajo: permiso, y códigos y mensajes para la pantalla. */
+const JOB = {
+  APPLY: {
+    permission: 'importacion.ejecutar',
+    busyCode: 'IMPORT_BATCH_APPLYING',
+    busyMessage: 'Ese lote ya se está aplicando: espera a que termine.',
+    failedCode: 'IMPORT_APPLY_FAILED',
+    failedMessage: 'No se pudo aplicar el lote: no se cargó nada. Vuelve a intentarlo.',
+    interruptedCode: 'IMPORT_APPLY_INTERRUPTED',
+    interruptedMessage:
+      'La aplicación se interrumpió (se reinició el servidor): no se cargó nada. Vuelve a aplicarlo.',
+  },
+  REVERT: {
+    permission: 'importacion.revertir',
+    busyCode: 'IMPORT_BATCH_REVERTING',
+    busyMessage: 'Ese lote ya se está revirtiendo: espera a que termine.',
+    failedCode: 'IMPORT_REVERT_FAILED',
+    failedMessage: 'No se pudo revertir el lote: no se anuló nada. Vuelve a intentarlo.',
+    interruptedCode: 'IMPORT_REVERT_INTERRUPTED',
+    interruptedMessage:
+      'La reversión se interrumpió (se reinició el servidor): no se anuló nada. Vuelve a revertirlo.',
+  },
+} as const satisfies Record<ImportJobKind, { permission: PermissionKey } & Record<string, string>>;
 const ACTIVE_JOB = ['QUEUED', 'RUNNING'] as const;
+
+/** Lo que una reversión lee y comprueba antes de anular (se usa también para ensayarla). */
+interface RevertPlan {
+  batch: typeof importBatch.$inferSelect;
+  productIds: string[];
+  movementIds: string[];
+}
 
 export interface RevertSummary {
   cancelledMovements: number;
@@ -212,6 +245,8 @@ export interface AppliedSummary {
 const ROW_CHUNK = 1000;
 /** Filas por bloque al aplicar el lote (IMP-17): una sentencia por tabla y bloque. */
 export const IMPORT_APPLY_CHUNK = 1000;
+/** Movimientos anulados entre dos avisos de progreso al revertir (MW-21). */
+export const IMPORT_REVERT_CHUNK = 1000;
 const IMPORT_REASON = (fileName: string) => `Inventario inicial: importación de ${fileName}`;
 const lowerKey = (text: string) => text.trim().toLowerCase();
 
@@ -220,7 +255,7 @@ const fail = (status: number, code: string, message: string) =>
 
 @Injectable()
 export class ImportBatchService implements OnModuleDestroy {
-  /** Trabajos de aplicación que corren en este proceso (MW-20). */
+  /** Trabajos del lote (aplicar o revertir) que corren en este proceso (MW-20, MW-21). */
   private readonly running = new Map<string, Promise<void>>();
 
   constructor(
@@ -233,7 +268,7 @@ export class ImportBatchService implements OnModuleDestroy {
     @Inject(LOGGER) private readonly logger: Logger,
   ) {}
 
-  /** Al apagar, espera a que terminen las aplicaciones en curso (cada una es una transacción). */
+  /** Al apagar, espera a que terminen los trabajos en curso (cada uno es una transacción). */
   async onModuleDestroy(): Promise<void> {
     await Promise.allSettled([...this.running.values()]);
   }
@@ -425,6 +460,8 @@ export class ImportBatchService implements OnModuleDestroy {
 
   /** Filas por bloque al aplicar (IMP-17). Los tests la bajan para tener varios bloques. */
   applyChunkSize = IMPORT_APPLY_CHUNK;
+  /** Movimientos entre avisos de progreso al revertir (MW-21). Los tests la bajan. */
+  revertChunkSize = IMPORT_REVERT_CHUNK;
 
   /**
    * Pide aplicar el lote en segundo plano (MW-20) y responde en el acto con el trabajo. Antes ensaya
@@ -436,29 +473,97 @@ export class ImportBatchService implements OnModuleDestroy {
     actor: ImportActor,
     batchId: string,
     input: { acceptBrands: readonly string[]; acceptCategories: readonly string[] },
-  ): Promise<ApplyJobView> {
+  ): Promise<ImportJobView> {
     await this.require(actor, 'importacion.ejecutar');
-    const org = actor.account.organizationId;
     await this.find(this.db, actor, batchId);
     await this.failOrphans(batchId);
-    let totalRows: number;
+    const totalRows = await this.rehearse(async (tx) => {
+      const plan = await this.prepareApply(tx, actor, batchId, input, { lock: false });
+      return plan.toCreate.length;
+    });
+    return this.enqueue(actor, batchId, 'APPLY', totalRows, (jobId) =>
+      this.apply(actor, batchId, input, { jobId }),
+    );
+  }
+
+  /**
+   * Pide revertir el lote en segundo plano (MW-21), igual que aplicarlo: ensaya las comprobaciones
+   * (aplicado, sin movimientos posteriores de sus productos) para responder 409 en el acto, y si
+   * pasan, encola el trabajo y responde con él.
+   */
+  async requestRevert(actor: ImportActor, batchId: string, reason: string): Promise<ImportJobView> {
+    await this.require(actor, 'importacion.revertir');
+    await this.find(this.db, actor, batchId);
+    await this.failOrphans(batchId);
+    const totalRows = await this.rehearse(async (tx) => {
+      const plan = await this.prepareRevert(tx, actor, batchId, { lock: false });
+      return plan.movementIds.length;
+    });
+    return this.enqueue(actor, batchId, 'REVERT', totalRows, (jobId) =>
+      this.revert(actor, batchId, reason, { jobId }),
+    );
+  }
+
+  /** Estado del último pedido de aplicación del lote; 404 si nunca se pidió. */
+  applyStatus(actor: ImportActor, batchId: string): Promise<ImportJobView> {
+    return this.jobStatus(actor, batchId, 'APPLY');
+  }
+
+  /** Estado del último pedido de reversión del lote; 404 si nunca se pidió. */
+  revertStatus(actor: ImportActor, batchId: string): Promise<ImportJobView> {
+    return this.jobStatus(actor, batchId, 'REVERT');
+  }
+
+  private async jobStatus(
+    actor: ImportActor,
+    batchId: string,
+    kind: ImportJobKind,
+  ): Promise<ImportJobView> {
+    await this.require(actor, JOB[kind].permission);
+    await this.find(this.db, actor, batchId);
+    await this.failOrphans(batchId);
+    const [job] = await this.db
+      .select()
+      .from(importApplyJob)
+      .where(and(eq(importApplyJob.batchId, batchId), eq(importApplyJob.kind, kind)))
+      .orderBy(desc(importApplyJob.createdAt), desc(importApplyJob.id))
+      .limit(1);
+    if (!job) throw new NotFoundException();
+    return jobView(job);
+  }
+
+  /**
+   * Corre las comprobaciones en una transacción que se deshace siempre. Lo que el lote no cumple
+   * sale como su error (un 409); si pasa, devuelve cuántas filas procesaría el trabajo.
+   */
+  private async rehearse(prepare: (tx: Transaction) => Promise<number>): Promise<number> {
     try {
       await this.db.transaction(async (tx) => {
-        const plan = await this.prepareApply(tx, actor, batchId, input, { lock: false });
-        throw new Rehearsed(plan.toCreate.length);
+        throw new Rehearsed(await prepare(tx));
       });
-      throw new Error('El ensayo de la aplicación no se deshizo');
+      throw new Error('El ensayo no se deshizo');
     } catch (error) {
       if (!(error instanceof Rehearsed)) throw translateCatalogError(error);
-      totalRows = error.totalRows;
+      return error.totalRows;
     }
+  }
+
+  /** Crea el trabajo en cola y lo corre en este proceso. Un solo trabajo en curso por lote. */
+  private async enqueue(
+    actor: ImportActor,
+    batchId: string,
+    kind: ImportJobKind,
+    totalRows: number,
+    work: (jobId: string) => Promise<unknown>,
+  ): Promise<ImportJobView> {
     let job: typeof importApplyJob.$inferSelect;
     try {
       [job] = (await this.db
         .insert(importApplyJob)
         .values({
-          organizationId: org,
+          organizationId: actor.account.organizationId,
           batchId,
+          kind,
           status: 'QUEUED',
           totalRows,
           requestedByUserId: actor.account.id,
@@ -466,34 +571,15 @@ export class ImportBatchService implements OnModuleDestroy {
         .returning()) as [typeof importApplyJob.$inferSelect];
     } catch (error) {
       if (isUniqueViolation(error, 'import_apply_job_active_uq')) {
-        throw fail(
-          HttpStatus.CONFLICT,
-          'IMPORT_BATCH_APPLYING',
-          'Ese lote ya se está aplicando: espera a que termine.',
-        );
+        throw fail(HttpStatus.CONFLICT, JOB[kind].busyCode, JOB[kind].busyMessage);
       }
       throw error;
     }
     const run = new Promise<void>((resolve) => setImmediate(resolve))
-      .then(() => this.runApplyJob(job.id, actor, batchId, input))
+      .then(() => this.runJob(job.id, kind, batchId, work))
       .finally(() => this.running.delete(job.id));
     this.running.set(job.id, run);
-    return applyJobView(job);
-  }
-
-  /** Estado del último pedido de aplicación del lote; 404 si nunca se pidió. */
-  async applyStatus(actor: ImportActor, batchId: string): Promise<ApplyJobView> {
-    await this.require(actor, 'importacion.ejecutar');
-    await this.find(this.db, actor, batchId);
-    await this.failOrphans(batchId);
-    const [job] = await this.db
-      .select()
-      .from(importApplyJob)
-      .where(eq(importApplyJob.batchId, batchId))
-      .orderBy(desc(importApplyJob.createdAt), desc(importApplyJob.id))
-      .limit(1);
-    if (!job) throw new NotFoundException();
-    return applyJobView(job);
+    return jobView(job);
   }
 
   /**
@@ -503,12 +589,14 @@ export class ImportBatchService implements OnModuleDestroy {
    */
   private async failOrphans(batchId: string): Promise<void> {
     const mine = [...this.running.keys()];
+    const byKind = (apply: string, revert: string) =>
+      sql`case ${importApplyJob.kind} when 'REVERT' then ${revert}::text else ${apply}::text end`;
     await this.db
       .update(importApplyJob)
       .set({
         status: 'FAILED',
-        errorCode: 'IMPORT_APPLY_INTERRUPTED',
-        errorMessage: APPLY_INTERRUPTED_MESSAGE,
+        errorCode: byKind(JOB.APPLY.interruptedCode, JOB.REVERT.interruptedCode),
+        errorMessage: byKind(JOB.APPLY.interruptedMessage, JOB.REVERT.interruptedMessage),
         finishedAt: sql`now()`,
       })
       .where(
@@ -520,28 +608,29 @@ export class ImportBatchService implements OnModuleDestroy {
       );
   }
 
-  /** Corre la aplicación del trabajo. Una falla queda en el trabajo con un mensaje propio. */
-  private async runApplyJob(
+  /** Corre el trabajo. Una falla queda en el trabajo con un mensaje propio de su tipo. */
+  private async runJob(
     jobId: string,
-    actor: ImportActor,
+    kind: ImportJobKind,
     batchId: string,
-    input: { acceptBrands: readonly string[]; acceptCategories: readonly string[] },
+    work: (jobId: string) => Promise<unknown>,
   ): Promise<void> {
     try {
       await this.db
         .update(importApplyJob)
         .set({ status: 'RUNNING', startedAt: sql`now()` })
         .where(eq(importApplyJob.id, jobId));
-      await this.apply(actor, batchId, input, { jobId });
+      await work(jobId);
     } catch (error) {
       const known = error instanceof PublicHttpError;
-      if (!known) this.logger.error({ err: error, jobId, batchId }, 'Falló la aplicación del lote');
+      if (!known)
+        this.logger.error({ err: error, jobId, batchId, kind }, 'Falló el trabajo del lote');
       await this.db
         .update(importApplyJob)
         .set({
           status: 'FAILED',
-          errorCode: known ? error.code : 'IMPORT_APPLY_FAILED',
-          errorMessage: known ? error.publicMessage : APPLY_FAILED_MESSAGE,
+          errorCode: known ? error.code : JOB[kind].failedCode,
+          errorMessage: known ? error.publicMessage : JOB[kind].failedMessage,
           finishedAt: sql`now()`,
         })
         .where(eq(importApplyJob.id, jobId))
@@ -869,74 +958,36 @@ export class ImportBatchService implements OnModuleDestroy {
    * nada: cada INITIAL_STOCK del lote se anula con su inverso (CANCELLATION) en el kardex, los
    * productos que creó el lote quedan DISCONTINUED y el lote, REVERTED. Si algún producto del lote
    * tuvo otro movimiento después, se rechaza y nombra cuáles. Las marcas, categorías y ubicaciones
-   * creadas quedan: otros productos pueden usarlas.
+   * creadas quedan: otros productos pueden usarlas. Todo en una transacción. Con un trabajo (MW-21),
+   * informa el progreso cada `revertChunkSize` movimientos y lo marca SUCCEEDED en esta misma
+   * transacción.
    */
-  async revert(actor: ImportActor, batchId: string, reason: string): Promise<RevertSummary> {
+  async revert(
+    actor: ImportActor,
+    batchId: string,
+    reason: string,
+    job?: { jobId: string },
+  ): Promise<RevertSummary> {
     await this.require(actor, 'importacion.revertir');
     const org = actor.account.organizationId;
     return this.db.transaction(async (tx) => {
-      const batch = await this.find(tx, actor, batchId, { lock: true });
-      if (batch.status !== 'APPLIED') {
-        throw fail(
-          HttpStatus.CONFLICT,
-          'IMPORT_BATCH_NOT_APPLIED',
-          'Solo se revierte un lote aplicado, y una sola vez.',
-        );
-      }
-      const created = await tx
-        .select({ productId: importBatchRow.productId })
-        .from(importBatchRow)
-        .where(and(eq(importBatchRow.batchId, batchId), isNotNull(importBatchRow.productId)));
-      const productIds = created.map((r) => r.productId!);
-      if (productIds.length > 0) {
-        // Cerrojo de costo de cada producto en cada sucursal (el mismo que toma el kardex): una venta
-        // o un ajuste concurrente queda antes o después de la reversión, nunca en el medio (IMP-27).
-        await tx.execute(sql`
-          select 1 from product_cost
-          where organization_id = ${org} and product_id = any(${pgArrayLiteral(productIds)}::uuid[])
-          order by product_id, branch_id
-          for update`);
-      }
-      const later =
-        productIds.length === 0
-          ? []
-          : (
-              await tx.execute<{ sku: string }>(sql`
-                select distinct p.sku from stock_movement m join product p on p.id = m.product_id
-                where m.organization_id = ${org} and m.product_id = any(${pgArrayLiteral(productIds)}::uuid[])
-                  and not (m.type = 'INITIAL_STOCK' and m.reference_type = 'import_batch'
-                           and m.reference_id = ${batchId})
-                order by p.sku`)
-            ).rows;
-      if (later.length > 0) {
-        throw fail(
-          HttpStatus.CONFLICT,
-          'IMPORT_REVERT_BLOCKED',
-          `No se puede revertir: estos productos ya tuvieron otros movimientos: ${later
-            .map((r) => r.sku)
-            .join(', ')}. Corrige con ajustes.`,
-        );
-      }
-      const initial = await tx
-        .select({ id: stockMovement.id })
-        .from(stockMovement)
-        .where(
-          and(
-            eq(stockMovement.organizationId, org),
-            eq(stockMovement.type, 'INITIAL_STOCK'),
-            eq(stockMovement.referenceType, 'import_batch'),
-            eq(stockMovement.referenceId, batchId),
-          ),
-        )
-        .orderBy(asc(stockMovement.createdAt), asc(stockMovement.id));
-      for (const movement of initial) {
+      const { batch, productIds, movementIds } = await this.prepareRevert(tx, actor, batchId, {
+        lock: true,
+      });
+      const total = movementIds.length;
+      if (job) await this.reportProgress(job.jobId, 0, total);
+      for (const [i, movementId] of movementIds.entries()) {
         await this.stock.cancelMovement(
           tx,
           org,
-          movement.id,
+          movementId,
           `Reversión de la importación ${batch.fileName}: ${reason}`,
           actor.account.id,
         );
+        const done = i + 1;
+        if (job && (done % this.revertChunkSize === 0 || done === total)) {
+          await this.reportProgress(job.jobId, done, total);
+        }
       }
       if (productIds.length > 0) {
         await tx
@@ -950,7 +1001,7 @@ export class ImportBatchService implements OnModuleDestroy {
           );
       }
       const summary: RevertSummary = {
-        cancelledMovements: initial.length,
+        cancelledMovements: total,
         discontinuedProducts: productIds.length,
       };
       await tx
@@ -970,8 +1021,90 @@ export class ImportBatchService implements OnModuleDestroy {
         reason,
         after: { status: 'REVERTED', ...summary },
       });
+      if (job) {
+        // Como al aplicar: el éxito va en la transacción de la reversión, nunca separado de ella.
+        await tx
+          .update(importApplyJob)
+          .set({
+            status: 'SUCCEEDED',
+            summary,
+            processedRows: total,
+            totalRows: total,
+            finishedAt: sql`now()`,
+          })
+          .where(eq(importApplyJob.id, job.jobId));
+      }
       return summary;
     });
+  }
+
+  /**
+   * Lee y comprueba lo que la reversión necesita: el lote aplicado, sus productos y sus movimientos
+   * de stock inicial, sin que ningún producto tenga otro movimiento. Para revertir (`lock`), toma el
+   * cerrojo del lote y el de costo de cada producto en cada sucursal (el mismo que toma el kardex):
+   * una venta o un ajuste concurrente queda antes o después de la reversión, nunca en el medio
+   * (IMP-27). El ensayo no toma cerrojos.
+   */
+  private async prepareRevert(
+    tx: Transaction,
+    actor: ImportActor,
+    batchId: string,
+    options: { lock: boolean },
+  ): Promise<RevertPlan> {
+    const org = actor.account.organizationId;
+    const batch = await this.find(tx, actor, batchId, { lock: options.lock });
+    if (batch.status !== 'APPLIED') {
+      throw fail(
+        HttpStatus.CONFLICT,
+        'IMPORT_BATCH_NOT_APPLIED',
+        'Solo se revierte un lote aplicado, y una sola vez.',
+      );
+    }
+    const created = await tx
+      .select({ productId: importBatchRow.productId })
+      .from(importBatchRow)
+      .where(and(eq(importBatchRow.batchId, batchId), isNotNull(importBatchRow.productId)));
+    const productIds = created.map((r) => r.productId!);
+    if (options.lock && productIds.length > 0) {
+      await tx.execute(sql`
+        select 1 from product_cost
+        where organization_id = ${org} and product_id = any(${pgArrayLiteral(productIds)}::uuid[])
+        order by product_id, branch_id
+        for update`);
+    }
+    const later =
+      productIds.length === 0
+        ? []
+        : (
+            await tx.execute<{ sku: string }>(sql`
+              select distinct p.sku from stock_movement m join product p on p.id = m.product_id
+              where m.organization_id = ${org} and m.product_id = any(${pgArrayLiteral(productIds)}::uuid[])
+                and not (m.type = 'INITIAL_STOCK' and m.reference_type = 'import_batch'
+                         and m.reference_id = ${batchId})
+              order by p.sku`)
+          ).rows;
+    if (later.length > 0) {
+      throw fail(
+        HttpStatus.CONFLICT,
+        'IMPORT_REVERT_BLOCKED',
+        `No se puede revertir: estos productos ya tuvieron otros movimientos: ${later
+          .map((r) => r.sku)
+          .join(', ')}. Corrige con ajustes.`,
+      );
+    }
+    const initial = await tx
+      .select({ id: stockMovement.id })
+      .from(stockMovement)
+      .where(
+        and(
+          eq(stockMovement.organizationId, org),
+          eq(stockMovement.type, 'INITIAL_STOCK'),
+          eq(stockMovement.referenceType, 'import_batch'),
+          eq(stockMovement.referenceId, batchId),
+        ),
+      )
+      .orderBy(asc(stockMovement.createdAt), asc(stockMovement.id));
+    return { batch, productIds, movementIds: initial.map((m) => m.id) };
   }
 
   private async require(actor: ImportActor, key: PermissionKey): Promise<void> {

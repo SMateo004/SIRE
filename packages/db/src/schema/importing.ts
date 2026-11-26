@@ -92,7 +92,10 @@ export const importApplyJobStatus = pgEnum('import_apply_job_status', [
   'FAILED',
 ]);
 
-// Aplicación del lote en segundo plano (MW-20). Tabla aparte del lote: la aplicación tiene el lote
+// Qué hace el trabajo del lote: aplicarlo (MW-20) o revertirlo (MW-21).
+export const importJobKind = pgEnum('import_job_kind', ['APPLY', 'REVERT']);
+
+// Aplicación del lote en segundo plano (MW-20); desde MW-21 también la reversión (`kind`). Tabla aparte del lote: la aplicación tiene el lote
 // bloqueado en su transacción, y el progreso se escribe fuera de ella para que se vea mientras corre.
 // SUCCEEDED se escribe en la misma transacción que aplica el lote.
 export const importApplyJob = pgTable(
@@ -105,11 +108,13 @@ export const importApplyJob = pgTable(
     batchId: uuid()
       .notNull()
       .references(() => importBatch.id),
+    kind: importJobKind().notNull().default('APPLY'),
     status: importApplyJobStatus().notNull(),
-    // Filas que crean producto (las demás se omiten) y cuántas van.
+    // APPLY: filas que crean producto (las demás se omiten). REVERT: movimientos de stock inicial que
+    // se anulan. Y cuántos van.
     totalRows: integer().notNull(),
     processedRows: integer().notNull().default(0),
-    // Conteo de lo aplicado, al terminar bien.
+    // Conteo de lo aplicado o revertido, al terminar bien.
     summary: jsonb(),
     // Al fallar: código y mensaje para la pantalla, nunca el detalle interno.
     errorCode: text(),
@@ -122,7 +127,7 @@ export const importApplyJob = pgTable(
     finishedAt: timestamp({ withTimezone: true }),
   },
   (t) => [
-    // Un solo trabajo en curso por lote.
+    // Un solo trabajo en curso por lote, de cualquier tipo: nunca se aplica y revierte a la vez.
     uniqueIndex('import_apply_job_active_uq')
       .on(t.batchId)
       .where(sql`${t.status} IN ('QUEUED', 'RUNNING')`),

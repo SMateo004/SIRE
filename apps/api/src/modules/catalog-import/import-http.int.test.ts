@@ -93,6 +93,17 @@ describe('importador por HTTP: borrador, aplicación y reversión', () => {
     }
     throw new Error('La aplicación no terminó');
   };
+  // Revertir también responde 202 (MW-21): se espera el trabajo de la reversión.
+  const revertAndWait = async (id: string, reason: string) => {
+    const res = await f.request('POST', `/api/v1/importaciones/${id}/revertir`, admin, { reason });
+    if (res.statusCode !== 202) return res;
+    for (let i = 0; i < 200; i++) {
+      const job = await f.get(`/api/v1/importaciones/${id}/reversion`, admin);
+      if (['SUCCEEDED', 'FAILED'].includes(job.json<{ status: string }>().status)) return job;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error('La reversión no terminó');
+  };
   const stockOf = async (sku: string) => {
     const [row] = await f.q<{ stock: string | null; total: string | null }>(
       `select (select sum(b.quantity)::text from stock_balance b where b.product_id = p.id) as stock,
@@ -297,11 +308,12 @@ describe('importador por HTTP: borrador, aplicación y reversión', () => {
 
   it('revertir: anula cada stock inicial con su inverso, deja los productos discontinuados y no borra nada', async () => {
     const before = await f.q<{ n: string }>('select count(*)::text as n from stock_movement');
-    const res = await f.request('POST', `/api/v1/importaciones/${applied.id}/revertir`, admin, {
-      reason: 'Se cargó la sucursal equivocada',
-    });
+    const res = await revertAndWait(applied.id, 'Se cargó la sucursal equivocada');
     expect(res.statusCode, res.body).toBe(200);
-    expect(res.json()).toEqual({ cancelledMovements: 1, discontinuedProducts: 2 });
+    expect(res.json()).toMatchObject({
+      status: 'SUCCEEDED',
+      summary: { cancelledMovements: 1, discontinuedProducts: 2 },
+    });
     expect((await kardexOf('A-1')).map((m) => [m.type, m.quantity])).toEqual([
       ['INITIAL_STOCK', '4.000'],
       ['CANCELLATION', '-4.000'],
@@ -379,13 +391,17 @@ describe('importador por HTTP: borrador, aplicación y reversión', () => {
     await f.request('POST', `/api/v1/productos/${c1!.id}/precio`, admin, { price: '100' });
 
     const [revert, sell] = await Promise.all([
-      f.request('POST', `/api/v1/importaciones/${batch.id}/revertir`, admin, { reason: 'carrera' }),
+      revertAndWait(batch.id, 'carrera'),
       f.request('POST', '/api/v1/ventas', admin, {
         lines: [{ productId: c1!.id, quantity: 1 }],
         payment: { method: 'CASH', amount: '100' },
       }),
     ]);
-    const ok = [revert.statusCode === 200, sell.statusCode === 201];
+    // La reversión entra si su trabajo terminó bien; si la venta ganó, es 409 en el acto o un
+    // trabajo FAILED con IMPORT_REVERT_BLOCKED.
+    const reverted =
+      revert.statusCode === 200 && revert.json<{ status: string }>().status === 'SUCCEEDED';
+    const ok = [reverted, sell.statusCode === 201];
     expect(ok.filter(Boolean), `${revert.body} | ${sell.body}`).toHaveLength(1);
     const { stock, total } = await stockOf('C-1');
     expect(stock).toBe(total);

@@ -90,6 +90,10 @@ const SUCCEEDED = job({
   finishedAt: '2026-11-24T14:01:00.000Z',
 });
 
+// Trabajo de reversión en segundo plano (MW-21).
+const revertJob = (over: Record<string, unknown> = {}) =>
+  job({ id: '018f0000-0000-7000-8000-0000000000f2', kind: 'REVERT', ...over });
+
 function setUp(permissions: string[], routes: Record<string, Handler> = {}) {
   return stubApi({
     'GET /auth/me': () => json(meBody(permissions, { branches: [SC1, SC2] })),
@@ -329,10 +333,21 @@ describe('pantalla de importación', () => {
     cleanup();
 
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    // Revertir corre en segundo plano (MW-21): el pedido responde 202 y se consulta el progreso.
+    const polls = [
+      revertJob({ status: 'RUNNING', processedRows: 1 }),
+      revertJob({
+        status: 'SUCCEEDED',
+        processedRows: 3,
+        summary: { cancelledMovements: 3, discontinuedProducts: 3 },
+        finishedAt: '2026-11-24T14:01:00.000Z',
+      }),
+    ];
     const api = setUp([...ADMIN_PERMISSIONS, 'importacion.ejecutar', 'importacion.revertir'], {
       'GET /importaciones': () => json([applied]),
-      [`POST /importaciones/${ID}/revertir`]: () =>
-        json({ cancelledMovements: 3, discontinuedProducts: 3 }),
+      [`POST /importaciones/${ID}/revertir`]: () => json(revertJob(), 202),
+      [`GET /importaciones/${ID}/reversion`]: () =>
+        json(polls.length > 1 ? polls.shift() : polls[0]),
     });
     await openScreen('/importacion', 'Importación');
     const form = await screen.findByRole('form', { name: 'Revertir un lote' });
@@ -345,14 +360,83 @@ describe('pantalla de importación', () => {
     fireEvent.change(within(form).getByLabelText('Motivo de la reversión'), {
       target: { value: 'Sucursal equivocada' },
     });
-    fireEvent.click(within(form).getByRole('button', { name: 'Revertir lote' }));
+    const listReads = api.requests('GET', '/importaciones').length;
+    const submit = within(form).getByRole('button', { name: 'Revertir lote' });
+    fireEvent.click(submit);
+    expect(await within(form).findByText('Revirtiendo el lote: 0 de 3 movimientos.')).toBeTruthy();
+    expect(submit).toHaveProperty('disabled', true);
+    expect(
+      await within(form).findByText(
+        'Revirtiendo el lote: 1 de 3 movimientos.',
+        {},
+        { timeout: 3000 },
+      ),
+    ).toBeTruthy();
+    const bar = within(form).getByRole('progressbar', { name: 'Progreso de la reversión' });
+    expect(bar.getAttribute('value')).toBe('1');
+    expect(bar.getAttribute('max')).toBe('3');
     expect(
       await within(form).findByText(
         'Lote revertido: 3 movimientos anulados y 3 productos discontinuados.',
+        {},
+        { timeout: 3000 },
       ),
     ).toBeTruthy();
+    expect(within(form).queryByRole('progressbar')).toBeNull();
+    // Al terminar se vuelve a leer el historial, y se deja de consultar.
+    await waitFor(() =>
+      expect(api.requests('GET', '/importaciones').length).toBeGreaterThan(listReads),
+    );
     expect(api.requests('POST', `/importaciones/${ID}/revertir`)[0]!.body).toEqual({
       reason: 'Sucursal equivocada',
     });
+    const asked = api.requests('GET', `/importaciones/${ID}/reversion`).length;
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    expect(api.requests('GET', `/importaciones/${ID}/reversion`)).toHaveLength(asked);
+  });
+
+  it('si la reversión falla, muestra el motivo del trabajo y se puede volver a pedir', async () => {
+    const applied = { ...header, status: 'APPLIED', appliedAt: '2026-11-23T15:00:00.000Z' };
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const api = setUp([...ADMIN_PERMISSIONS, 'importacion.ejecutar', 'importacion.revertir'], {
+      'GET /importaciones': () => json([applied]),
+      [`POST /importaciones/${ID}/revertir`]: () => json(revertJob(), 202),
+      [`GET /importaciones/${ID}/reversion`]: () =>
+        json(
+          revertJob({
+            status: 'FAILED',
+            error: {
+              code: 'IMPORT_REVERT_FAILED',
+              message: 'No se pudo revertir el lote: no se anuló nada. Vuelve a intentarlo.',
+            },
+            finishedAt: '2026-11-24T14:01:00.000Z',
+          }),
+        ),
+    });
+    await openScreen('/importacion', 'Importación');
+    const form = await screen.findByRole('form', { name: 'Revertir un lote' });
+    fireEvent.change(await within(form).findByLabelText('Lote que se revierte'), {
+      target: { value: ID },
+    });
+    fireEvent.change(within(form).getByLabelText('Motivo de la reversión'), {
+      target: { value: 'Sucursal equivocada' },
+    });
+    const submit = within(form).getByRole('button', { name: 'Revertir lote' });
+    fireEvent.click(submit);
+    expect(
+      await within(form).findByText(
+        'No se pudo revertir el lote: no se anuló nada. Vuelve a intentarlo.',
+        {},
+        { timeout: 3000 },
+      ),
+    ).toBeTruthy();
+    expect(within(form).queryByText(/Lote revertido/)).toBeNull();
+    // Lo elegido queda, para volver a pedirlo.
+    expect(within(form).getByLabelText<HTMLSelectElement>('Lote que se revierte').value).toBe(ID);
+    expect(submit).toHaveProperty('disabled', false);
+    fireEvent.click(submit);
+    await waitFor(() =>
+      expect(api.requests('POST', `/importaciones/${ID}/revertir`)).toHaveLength(2),
+    );
   });
 });

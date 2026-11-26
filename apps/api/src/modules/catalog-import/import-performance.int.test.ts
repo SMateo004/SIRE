@@ -1,9 +1,9 @@
 // Medición del importador con 50.000 filas (IMP-17): borrador (lectura, validación en seco y guardado
 // por partes), aplicación en segundo plano (MW-20: el ensayo que precede al 202 y el trabajo hasta
-// SUCCEEDED, una transacción con productos, ubicaciones y stock inicial) y reversión (anula cada stock
-// inicial). Solo corre con SISREP_PERF=1 y --silent=false (si no, Vitest no muestra los tiempos). La
-// aplicación tiene un umbral: menos de 3 minutos con 50.000 filas (pedido del responsable,
-// 2026-11-23). La reversión se mide sin umbral.
+// SUCCEEDED, una transacción con productos, ubicaciones y stock inicial) y reversión en segundo plano
+// (MW-21: anula cada stock inicial). Solo corre con SISREP_PERF=1 y --silent=false (si no, Vitest no
+// muestra los tiempos). La aplicación tiene un umbral: menos de 3 minutos con 50.000 filas (pedido
+// del responsable, 2026-11-23). La reversión se mide sin umbral.
 import { describe, expect, it } from 'vitest';
 import { requestContext } from '../../infra/http/index.js';
 import { SC1, useIdorFixture } from '../../testing/idor-fixture.js';
@@ -40,7 +40,7 @@ describe.skipIf(!process.env.SISREP_PERF)(`importador con ${ROWS} filas`, () => 
   const f = useIdorFixture();
 
   it(
-    'borrador, aplicación en segundo plano y reversión',
+    'borrador, aplicación y reversión en segundo plano',
     async () => {
       const service = f.app.get(ImportBatchService);
       const [role] = await f.q<{ id: string }>("select id from role where system_key = 'ADMIN'");
@@ -109,10 +109,19 @@ describe.skipIf(!process.env.SISREP_PERF)(`importador con ${ROWS} filas`, () => 
       if (ROWS === 50_000) expect(Number(apply)).toBeLessThan(APPLY_LIMIT_SECONDS);
       await balanceIsSumOfMovements();
 
+      // La reversión también va por su trabajo (MW-21): 202 y consulta hasta el final.
       const t2 = performance.now();
-      const reverted = await as(() => service.revert(actor, batch.id, 'Medición de la reversión'));
+      let undo = await as(() => service.requestRevert(actor, batch.id, 'Medición de la reversión'));
+      while (undo.status === 'QUEUED' || undo.status === 'RUNNING') {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        undo = await as(() => service.revertStatus(actor, batch.id));
+      }
       const revert = seconds(t2);
-      expect(reverted).toEqual({ cancelledMovements: ROWS, discontinuedProducts: ROWS });
+      expect(undo).toMatchObject({
+        status: 'SUCCEEDED',
+        processedRows: ROWS,
+        summary: { cancelledMovements: ROWS, discontinuedProducts: ROWS },
+      });
       await balanceIsSumOfMovements();
       const [left] = await f.q<{ units: string | null }>(
         `select sum(b.quantity)::text as units from stock_balance b

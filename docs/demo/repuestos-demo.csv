@@ -1,0 +1,25 @@
+Código interno,OEM,Proveedor,Nombre,Marca,Categoría,"Vehículos compatibles (Marca, Modelo, años; otro vehículo)",Ubicación,Cantidad,Costo unitario de compra,Moneda,Notas
+DEMO-001,OEM-D-1001,PRV-FA-01,Filtro de aceite,Bosch,Filtros,,A-01-1,24,32.50,BOB,Dato ficticio de demostración
+DEMO-002,OEM-D-1002,PRV-FA-02,Filtro de aceite reforzado,Mann,Filtros,,A-01-1,12,41.00,BOB,Dato ficticio de demostración
+DEMO-003,OEM-D-1003,PRV-FR-01,Filtro de aire,Bosch,Filtros,,A-01-2,18,55.00,BOB,Dato ficticio de demostración
+DEMO-004,OEM-D-1004,PRV-FR-02,Filtro de aire de cabina,Mann,Filtros,,A-01-2,10,48.00,BOB,Dato ficticio de demostración
+DEMO-005,OEM-D-1005,PRV-FC-01,Filtro de combustible,Bosch,Filtros,,A-01-3,15,62.00,BOB,Dato ficticio de demostración
+DEMO-006,OEM-D-2001,PRV-PF-01,Pastillas de freno delanteras,Brembo,Frenos,,B-02-1,16,185.00,BOB,Dato ficticio de demostración
+DEMO-007,OEM-D-2002,PRV-PF-02,Pastillas de freno traseras,Brembo,Frenos,,B-02-1,14,160.00,BOB,Dato ficticio de demostración
+DEMO-008,OEM-D-2003,PRV-DF-01,Disco de freno ventilado,Brembo,Frenos,,B-02-2,8,320.00,BOB,Dato ficticio de demostración
+DEMO-009,OEM-D-2004,PRV-LF-01,Líquido de frenos DOT 4 (500 ml),Bosch,Frenos,,B-02-3,30,38.00,BOB,Dato ficticio de demostración
+DEMO-010,OEM-D-3001,PRV-BU-01,Bujía de iridio,NGK,Encendido,,C-03-1,40,45.00,BOB,Dato ficticio de demostración
+DEMO-011,OEM-D-3002,PRV-BU-02,Bujía de cobre,NGK,Encendido,,C-03-1,60,18.50,BOB,Dato ficticio de demostración
+DEMO-012,OEM-D-3003,PRV-BE-01,Bobina de encendido,Denso,Encendido,,C-03-2,6,290.00,BOB,Dato ficticio de demostración
+DEMO-013,OEM-D-4001,PRV-CD-01,Correa de distribución,Gates,Motor,,C-03-3,9,210.00,BOB,Dato ficticio de demostración
+DEMO-014,OEM-D-4002,PRV-TE-01,Tensor de correa,Gates,Motor,,C-03-3,7,175.00,BOB,Dato ficticio de demostración
+DEMO-015,OEM-D-4003,PRV-BA-01,Bomba de agua,Aisin,Motor,,C-04-1,5,395.00,BOB,Dato ficticio de demostración
+DEMO-016,OEM-D-4004,PRV-TS-01,Termostato,Aisin,Motor,,C-04-1,11,88.00,BOB,Dato ficticio de demostración
+DEMO-017,OEM-D-5001,PRV-AM-01,Amortiguador delantero,Monroe,Suspensión,,D-05-1,8,420.00,BOB,Dato ficticio de demostración
+DEMO-018,OEM-D-5002,PRV-AM-02,Amortiguador trasero,Monroe,Suspensión,,D-05-1,8,360.00,BOB,Dato ficticio de demostración
+DEMO-019,OEM-D-5003,PRV-RT-01,Rótula de suspensión,Moog,Suspensión,,D-05-2,12,135.00,BOB,Dato ficticio de demostración
+DEMO-020,OEM-D-5004,PRV-TD-01,Terminal de dirección,Moog,Suspensión,,D-05-2,12,110.00,BOB,Dato ficticio de demostración
+DEMO-021,OEM-D-6001,PRV-BT-01,Batería 12 V 60 Ah,Bosch,Eléctrico,,E-06-1,4,780.00,BOB,Dato ficticio de demostración
+DEMO-022,OEM-D-6002,PRV-FO-01,Foco H4 halógeno,Osram,Eléctrico,,E-06-2,25,28.00,BOB,Dato ficticio de demostración
+DEMO-023,OEM-D-7001,PRV-AC-01,Aceite de motor 10W-40 (1 L),Castrol,Lubricantes,,E-06-3,48,52.00,BOB,Dato ficticio de demostración
+DEMO-024,OEM-D-7002,PRV-AC-02,Aceite de motor 5W-30 sintético (1 L),Castrol,Lubricantes,,E-06-3,36,74.00,BOB,Dato ficticio de demostración
