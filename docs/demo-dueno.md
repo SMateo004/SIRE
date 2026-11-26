@@ -21,7 +21,7 @@ Ventana A: `admin`. Ventana B: `vendedor`.
 ### 1. Primera carga desde Excel, con errores a propósito (3 min) — ventana A
 
 1. Menú **Importación**. Clic en «Archivo de la plantilla», elige `importacion-con-errores.xlsx`. «Sucursal del stock inicial»: **Casa central**. Clic en **Validar archivo**.
-2. Se ve (en menos de 2 s): «Con errores: corrige el archivo y súbelo de nuevo». «Filas: 18. Errores: 7. Advertencias: 3.» y la tabla «Incidencias por fila»:
+2. Se ve (en menos de 2 s): «Con errores: corrige el archivo y súbelo de nuevo». «Filas: 18. Errores: 13. Advertencias: 3.» y la tabla «Incidencias por fila». En la hoja Productos:
    - fila 2: la fila de ejemplo de la plantilla sin borrar;
    - fila 13: falta la ubicación;
    - fila 14: costo 0;
@@ -29,11 +29,17 @@ Ventana A: `admin`. Ventana B: `vendedor`.
    - filas 3 y 16: código interno repetido;
    - fila 17: moneda USD;
    - fila 18: el producto ya existe y se omite (advertencia);
-   - fila 19: vehículos en la columna de compatibilidad, que todavía no se importan (advertencia).
+   - filas 2 y 19: vehículos escritos en la columna de Productos, que no se importan: van en la hoja Compatibilidad (advertencia).
+
+   En la hoja Compatibilidad:
+   - filas 2 y 3: las filas de ejemplo;
+   - filas 4 y 5: el código IMP-001 lo tienen dos productos (por el repetido): no se adivina;
+   - fila 15: un código que no está en Productos;
+   - fila 16: los años al revés.
 3. Qué decir: **no se cargó nada**. El sistema valida primero y explica fila por fila qué corregir.
-4. Elige ahora `importacion-corregida.xlsx` y clic en **Validar archivo** (unos 0,6 s). Se ve «Validado: listo para aplicar», 10 productos nuevos, 94 unidades, «Total valorizado: Bs 9.440,00», y lo que se va a crear: 7 ubicaciones, la marca Valeo y la categoría Embragues.
-5. Marca **cada casilla** de las ubicaciones y clic en **Aceptar ubicaciones**. Marca también las casillas de Valeo y de Embragues. Recién entonces se habilita **Aplicar lote**: clic.
-6. En unos segundos: «Lote aplicado: 10 productos y 9 movimientos de stock inicial.» (uno de los diez tiene cantidad 0).
+4. Elige ahora `importacion-corregida.xlsx` y clic en **Validar archivo** (unos 0,6 s). Se ve «Validado: listo para aplicar», 10 productos nuevos, 94 unidades, «Total valorizado: Bs 9.440,00», y lo que se va a crear: 7 ubicaciones, la marca Valeo, la categoría Embragues y dos vehículos nuevos, «Toyota Etios 2012-2020» y «Toyota Fortuner 2016-2024». Los demás vehículos del archivo (Yaris, Hilux, Corolla) ya los trae el seed.
+5. Marca **cada casilla** de las ubicaciones y clic en **Aceptar ubicaciones**. Marca también las casillas de Valeo, de Embragues y de los dos vehículos. Recién entonces se habilita **Aplicar lote**: clic.
+6. En unos segundos: «Lote aplicado: 10 productos y 9 movimientos de stock inicial.» (uno de los diez tiene cantidad 0). Cada producto queda vinculado a sus vehículos de la hoja Compatibilidad.
 
 ### 2. El precio lo aprueba el dueño (1 min) — ventana A
 
@@ -47,8 +53,8 @@ Ventana A: `admin`. Ventana B: `vendedor`.
 1. Menú **Buscar repuestos**. El cursor ya está en el cuadro. Escribe `90915 yzze1` (el OEM con espacio y en minúsculas) y **Enter**.
 2. Se ven 3 filtros de aceite con el mismo OEM, con precio, stock y **ubicación** (A-01-1). Respuesta en unos 30 ms.
 3. El segundo, «Filtro de aceite Corolla/Yaris (alternativo)» de Bosch, dice «Sin stock en ninguna sucursal». Clic en **Ver equivalentes con stock**: aparecen los otros dos, marcados «Idéntico», con su stock y ubicación.
-4. Borra y escribe `filtro aceite corolla`, **Enter**: aparecen los filtros por nombre.
-5. **No escribas el año** («corolla 2010 filtro aceite»): todavía no hay compatibilidad por vehículo y no encuentra nada. Ver la pregunta 7.
+4. Borra y escribe `corolla 2010 filtro aceite`, **Enter**. Arriba se ve «Vehículo: Toyota Corolla 2010. Se muestran solo los repuestos compatibles.», y cada resultado dice «Compatible». Salen los tres filtros de aceite del Corolla 2008-2013; con `corolla 2016` salen los del Corolla 2014-2019.
+5. Qué decir: los vehículos son de demostración y la forma de cargarlos (marca, modelo y rango de años) todavía es un supuesto: ver la pregunta 7.
 
 ### 4. Compra con flete y costo real (2 min) — ventana A
 
@@ -82,9 +88,13 @@ Ventana A: `admin`. Ventana B: `vendedor`.
 2. Sale el documento con número, fecha, validez de 15 días, repuestos y total, y la leyenda «Precios en bolivianos. No es una factura.» La impresión oculta el menú y los botones.
 3. Todavía no lleva nombre de la tienda ni del cliente (pregunta 8).
 
-### 8. Devolución y anulación (1 min) — se explican, sin pantalla
+### 8. Devolución y anulación (2 min) — ventana A
 
-La API las tiene (permisos `venta.devolver` y `venta.anular`, motivo obligatorio, movimiento inverso en el kardex) y se probaron en el ensayo, pero **no hay pantalla**. Qué decir: una venta nunca se borra; se anula o se devuelve con motivo, y el stock vuelve a su ubicación. Mostrar en el paso 9 cómo se ven en la caja si se cargaron antes por la API (`POST /api/v1/ventas/:id/devolver` y `/anular`, ver `docs/informes/preparacion-demo.md` §3).
+1. Menú **Anular o devolver**. El cursor está en «N.º de venta»: escribe `1`, **Enter**. Se ve la venta N.º 1 con sus tres repuestos, cuántos se vendieron y cuántos ya se devolvieron.
+2. En «Devolver»: «Repuesto que se devuelve»: la bujía. «Cantidad»: `1`. «Forma de reintegro»: **QR**. «Motivo de la devolución»: «Rosca dañada». Clic en **Registrar devolución**.
+3. Se ve «Devolución registrada: Bs 111,00 a reintegrar.», y la devolución aparece debajo de la venta. La bujía vuelve al stock, en su ubicación.
+4. «N.º de venta»: `2`, **Enter**. En «Anular la venta», motivo: «El cliente desistió». Clic en **Anular venta**: pide confirmar («¿Anular la venta N.º 2?»). Clic en **Sí, anular**. Se ve «Venta N.º 2 anulada.».
+5. Qué decir: una venta nunca se borra; se anula o se devuelve con motivo, y queda en la auditoría. Una venta con devoluciones ya no se anula: se devuelve el resto. La venta N.º 2 sigue a nombre del vendedor que la armó; el admin figura como quien la autorizó.
 
 ### 9. Cierre de caja (1 min) — ventana A
 
@@ -97,10 +107,10 @@ La API las tiene (permisos `venta.devolver` y `venta.anular`, motivo obligatorio
 
 | Brecha | Qué pasa hoy |
 |---|---|
-| Búsqueda con año del vehículo | «corolla 2010 filtro aceite» no encuentra nada: no hay compatibilidad cargada |
-| Devolución y anulación | Solo por la API |
+| Vehículos | Marca, modelo y rango de años es un supuesto (PD-14). No hay pantalla para cargar o corregir vehículos: entran por la hoja Compatibilidad del Excel. La columna «Vehículos compatibles» de Productos no se importa |
+| Devolución | De un repuesto por vez, en la sucursal de la venta y en la ubicación del repuesto |
 | Precio en la línea de venta | No se edita en la venta: una venta bajo el margen solo ocurre si el costo subió después de aprobar el precio |
-| Autorización en el mismo mostrador | El vendedor no puede pedir el PIN del admin ahí mismo: guarda una cotización y el admin la convierte desde su sesión. La venta queda a nombre del admin |
+| Autorización en el mismo mostrador | El vendedor no puede pedir el PIN del admin ahí mismo: guarda una cotización y el admin la convierte desde su sesión. La venta queda a nombre del vendedor y el admin, como autorizador (PD-12) |
 | Estaciones compartidas y PIN del vendedor (D-06) | No están construidos |
 | Comprobante de venta | No se imprime; solo la cotización y la caja |
 | Equivalentes | Muestran stock y ubicación, no el precio |
@@ -114,10 +124,10 @@ Lo que su reacción tiene que responder. Anotar la respuesta textual y quién la
 
 1. **Primera carga.** ¿Cuántas filas tendría su primer Excel? ¿Quién lo arma y de dónde salen los datos (otro sistema, cuadernos, el conteo)? ¿Tiene ya los códigos OEM y de proveedor, o solo el interno?
 2. **Reimportar un código que ya existe.** Hoy esa fila se omite y el reporte avisa. ¿Espera eso, o que actualice el producto (nombre, costo, stock)?
-3. **Devoluciones.** ¿Cómo devuelve el dinero: efectivo, QR, transferencia? ¿Quién autoriza una devolución? ¿Necesita la pantalla para el primer día?
+3. **Devoluciones.** ¿Cómo devuelve el dinero: efectivo, QR, transferencia? ¿Quién autoriza una devolución? ¿Devuelve a veces en otra sucursal que la de la venta?
 4. **Caja.** ¿Quién cuenta la caja al cierre, el vendedor o el admin? ¿Una caja por sucursal o por vendedor? ¿Qué hace hoy con una diferencia?
 5. **Impuestos.** ¿El contador validó el IVA del 13 % y el IT del 3 % (16 % en total), y que el margen se calcule sobre el precio sin esas cargas (lectura A de D-04)?
-6. **Ventas bajo el margen.** ¿Le sirve que el vendedor guarde una cotización y el admin la convierta, o necesita autorizarla en el mostrador con su PIN? ¿A nombre de quién debe quedar esa venta?
-7. **Vehículos.** ¿Busca por marca, modelo y año («corolla 2010»)? ¿Tiene esa información por producto, o habría que cargarla?
+6. **Ventas bajo el margen.** ¿Le sirve que el vendedor guarde una cotización y el admin la convierta, o necesita autorizarla en el mostrador con su PIN? Hoy la venta queda a nombre del vendedor y el admin figura como quien autorizó: ¿es así como la quiere ver?
+7. **Vehículos.** La demo carga marca, modelo y rango de años (sin motor ni versión). ¿Le alcanza así, o necesita el motor («Corolla 1.8») o la versión? ¿Tiene esa información por producto, o habría que cargarla? ¿Quién la cargaría?
 8. **Papeles.** ¿La cotización debe llevar el nombre de la tienda, NIT, dirección y el nombre del cliente? ¿Necesita imprimir un comprobante de cada venta?
 9. **Lo que falta para vender mañana.** Si mañana tuviera que vender solo con esto, ¿qué pantalla le falta? ¿Qué haría hoy en papel que aquí no puede?
