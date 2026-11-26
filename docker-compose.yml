@@ -23,6 +23,11 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+      # El primer arranque inicializa el volumen y corre infra/postgres/init: en una PC lenta tarda
+      # más de los 100 s de arriba. Durante start_period los fallos no cuentan, y la base pasa a sana
+      # apenas responde.
+      start_period: 300s
+      start_interval: 5s
 
   # Aplica las migraciones como app_owner y termina; la API arranca después.
   migrate:
