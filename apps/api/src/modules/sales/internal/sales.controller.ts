@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post, Query, Req } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import type { z } from 'zod';
 import { RequirePermission, SensitiveFields, ZodPipe } from '../../../infra/http/index.js';
@@ -11,6 +11,7 @@ import {
   idParams,
   MARGIN_FIELDS,
   returnSaleBody,
+  saleByNumberQuery,
   saleResponse,
   voidSaleBody,
 } from './schemas.js';
@@ -47,6 +48,30 @@ export class SalesController {
   ) {
     return mapRuleErrors(async () =>
       saleView(await this.sales.create(actorOf(request, this.permissions), input)),
+    );
+  }
+
+  // Buscar una venta por su número, para anularla o devolverla desde la pantalla (PD-13). Mismas
+  // reglas que ver por id.
+  @Get()
+  @RequirePermission('venta.crear')
+  @SensitiveFields('producto.ver_costo', COST_FIELDS)
+  @SensitiveFields('margen.ver', MARGIN_FIELDS)
+  @ApiDoc({
+    summary: 'Busca una venta por su número, con sus devoluciones',
+    tags: ['ventas'],
+    query: saleByNumberQuery,
+    responses: {
+      200: { description: 'Venta', schema: saleResponse },
+      404: { description: 'No existe o es de una sucursal sin permiso' },
+    },
+  })
+  byNumber(
+    @Req() request: FastifyRequest,
+    @Query(new ZodPipe(saleByNumberQuery)) query: z.output<typeof saleByNumberQuery>,
+  ) {
+    return mapRuleErrors(async () =>
+      saleView(await this.sales.getByNumber(actorOf(request, this.permissions), query.numero)),
     );
   }
 

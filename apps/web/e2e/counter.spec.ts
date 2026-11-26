@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { resetPassword } from './support/admin';
 import { expectNoAxeViolations } from './support/axe';
-import { addStockRows, makeEquivalent, setMarginRules } from './support/db';
+import { addStockRows, makeEquivalent, setMarginRules, sql } from './support/db';
 import { setUpAdmin, signIn } from './support/flows';
 import { freshTotp } from './support/totp';
 
@@ -73,6 +73,8 @@ test('mostrador: productos, compra, búsqueda, venta, cotización y autorizació
   let adminPassword = '';
   let adminKey = '';
   let quoteNumber = '';
+  let sellerSale = '';
+  let convertedSale = '';
 
   await test.step('ADMIN: alta de tres productos con precio en Sucursal 1', async () => {
     ({ password: adminPassword, key: adminKey } = await setUpAdmin(page));
@@ -167,7 +169,9 @@ test('mostrador: productos, compra, búsqueda, venta, cotización y autorizació
     await expect(page.getByRole('table', { name: 'Líneas de la venta' })).toContainText(PAD_A);
     await expectNoAxeViolations(page, 'la venta con una línea');
     await page.keyboard.press('F9');
-    await expect(page.getByText(/^Venta N\.º \d+ registrada\. Cambio: Bs 0,00\.$/)).toBeVisible();
+    const registered = page.getByText(/^Venta N\.º \d+ registrada\. Cambio: Bs 0,00\.$/);
+    await expect(registered).toBeVisible();
+    sellerSale = /\d+/.exec((await registered.textContent()) ?? '')![0];
   });
 
   await test.step('vendedor: bajo el margen se bloquea y queda como cotización imprimible', async () => {
@@ -239,7 +243,58 @@ test('mostrador: productos, compra, búsqueda, venta, cotización y autorizació
     await expectNoAxeViolations(page, 'el diálogo de autorización');
     await dialog.getByLabel('Motivo').fill('Cliente frecuente, autorizado en mostrador');
     await dialog.getByRole('button', { name: 'Autorizar y cobrar' }).click();
-    await expect(page.getByText(/quedó bajo el margen mínimo\. Queda registrada/)).toBeVisible();
+    const below = page.getByText(/quedó bajo el margen mínimo\. Queda registrada/);
+    await expect(below).toBeVisible();
     await expect(page.getByText('Ya se convirtió en venta.')).toBeVisible();
+    convertedSale = /N\.º (\d+)/.exec((await below.textContent()) ?? '')![1]!;
+    // PD-12: la venta queda a nombre del vendedor que armó la cotización; el ADMIN, como autorizador.
+    const [row] = sql<{ seller: string; session: string; authorizer: string }>(
+      `select s.username as seller, x.username as session, a.username as authorizer
+       from sale v join app_user s on s.id = v.seller_user_id
+       join app_user x on x.id = v.session_user_id
+       join app_user a on a.id = v.authorized_by_user_id
+       where v.number = $1`,
+      [Number(convertedSale)],
+    );
+    expect(row).toEqual({ seller: SELLER, session: 'admin', authorizer: 'admin' });
+  });
+
+  await test.step('ADMIN: devuelve parte de la venta del vendedor y anula la autorizada', async () => {
+    await goTo(page, 'Anular o devolver');
+    const number = page.getByLabel('N.º de venta');
+    await expect(number).toBeFocused();
+    await number.fill(sellerSale);
+    await number.press('Enter');
+    const sale = page.getByRole('article', { name: `Venta N.º ${sellerSale}` });
+    await expect(sale.getByRole('table', { name: 'Repuestos de la venta' })).toContainText(PAD_A);
+    const back = page.getByRole('form', { name: 'Registrar devolución' });
+    await back.getByLabel('Forma de reintegro').selectOption('QR');
+    await back.getByLabel('Motivo de la devolución').fill('Pastilla equivocada, caja cerrada');
+    await expectNoAxeViolations(page, 'la devolución');
+    await back.getByRole('button', { name: 'Registrar devolución' }).click();
+    await expect(page.getByText('Devolución registrada: Bs 100,00 a reintegrar.')).toBeVisible();
+    await expect(sale.getByRole('list', { name: 'Devoluciones de la venta' })).toContainText(
+      'Pastilla equivocada, caja cerrada',
+    );
+    // Con devoluciones, la venta ya no se anula.
+    await expect(page.getByRole('form', { name: 'Anular la venta' })).toHaveCount(0);
+
+    await number.fill(convertedSale);
+    await number.press('Enter');
+    const voidForm = page.getByRole('form', { name: 'Anular la venta' });
+    await voidForm.getByLabel('Motivo de la anulación').fill('El cliente desistió');
+    await voidForm.getByRole('button', { name: 'Anular venta' }).click();
+    const confirm = page.getByRole('dialog', { name: `¿Anular la venta N.º ${convertedSale}?` });
+    await expect(confirm).toBeVisible();
+    await expectNoAxeViolations(page, 'la confirmación de la anulación');
+    await confirm.getByRole('button', { name: 'Sí, anular' }).click();
+    await expect(page.getByText(`Venta N.º ${convertedSale} anulada.`)).toBeVisible();
+    await expect(
+      page.getByText('Anulada: El cliente desistió. No admite devoluciones.'),
+    ).toBeVisible();
+    const [voided] = sql<{ status: string }>('select status from sale where number = $1', [
+      Number(convertedSale),
+    ]);
+    expect(voided).toEqual({ status: 'VOIDED' });
   });
 });

@@ -254,6 +254,14 @@ export function salesRepository(tx: Transaction): SaleRepository {
       };
     },
 
+    async idByNumber(organizationId, number) {
+      const [row] = await tx
+        .select({ id: sale.id })
+        .from(sale)
+        .where(and(eq(sale.organizationId, organizationId), eq(sale.number, number)));
+      return row?.id ?? null;
+    },
+
     async find(organizationId, id, options) {
       const query = tx
         .select()

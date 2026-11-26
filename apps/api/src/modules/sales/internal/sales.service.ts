@@ -177,6 +177,16 @@ export class SalesService {
     });
   }
 
+  /** La venta con ese número, con las mismas reglas que get: venta.crear en su sucursal. */
+  getByNumber(actor: SalesActor, number: number): Promise<SaleDetail> {
+    return this.uow.run(auditContextOf(actor), async (ports) => {
+      const id = await ports.sales.idByNumber(actor.organizationId, number);
+      const sale = id ? await ports.sales.find(actor.organizationId, id) : null;
+      if (!sale || !(await actor.can('venta.crear', sale.branchId))) throw saleNotFound();
+      return { sale, returns: await ports.sales.returnsOf(actor.organizationId, sale.id) };
+    });
+  }
+
   void(actor: SalesActor, id: string, input: { reason: string }): Promise<SaleDetail> {
     return this.uow.run(auditContextOf(actor), async (ports) => {
       const org = actor.organizationId;

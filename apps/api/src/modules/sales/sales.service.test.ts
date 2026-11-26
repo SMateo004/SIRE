@@ -347,6 +347,23 @@ describe('devolución', () => {
   });
 });
 
+describe('venta por número', () => {
+  it('la encuentra con venta.crear en su sucursal; desde otra sucursal o sin permiso es SALE_NOT_FOUND', async () => {
+    const seller = actor(SELLER, SELLER_PERMS);
+    const { sale } = await sales.create(seller, {
+      lines: [{ productId: 'a', quantity: 1 }],
+      payment: cash('100'),
+    });
+    expect((await sales.getByNumber(seller, sale.number)).sale.id).toBe(sale.id);
+    await expect(sales.getByNumber(seller, sale.number + 1)).rejects.toMatchObject({
+      code: 'SALE_NOT_FOUND',
+    });
+    await expect(sales.getByNumber(actor(SELLER, [], BR2), sale.number)).rejects.toMatchObject({
+      code: 'SALE_NOT_FOUND',
+    });
+  });
+});
+
 describe('cotización', () => {
   it('se crea sin reservar stock, se lista, se imprime sin costos y se convierte una sola vez', async () => {
     const seller = actor(SELLER, SELLER_PERMS);

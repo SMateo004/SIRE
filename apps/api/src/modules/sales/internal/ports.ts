@@ -120,6 +120,8 @@ export interface SalesSettingsPort {
 
 export interface SaleRepository {
   insert(sale: NewSale): Promise<SaleRecord>;
+  /** Id de la venta con ese número en la organización (el número es único), o null. */
+  idByNumber(organizationId: string, number: number): Promise<string | null>;
   find(
     organizationId: string,
     id: string,

@@ -23,6 +23,10 @@ export const createSaleBody = z.strictObject({
   belowMarginAuthorization,
 });
 
+export const saleByNumberQuery = z.strictObject({
+  numero: z.coerce.number().int().min(1).max(2_147_483_647),
+});
+
 export const voidSaleBody = z.strictObject({ reason });
 
 export const returnSaleBody = z.strictObject({
