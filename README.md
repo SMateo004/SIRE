@@ -30,7 +30,7 @@ docker compose run --rm --no-deps api node dist/cli/gen-mfa-keys.js >> .env
 docker compose run --rm --no-deps api node dist/cli/gen-jwt-key.js >> .env
 ```
 
-- La primera vez el build tarda: en una PC lenta (8 GB, disco mecánico) llegó a 90 minutos, casi todo en copiar las dependencias a la imagen de la API. Las siguientes reconstrucciones tardan unos 5 minutos.
+- La primera vez el build tarda: en una PC lenta (8 GB, disco mecánico) unos 15 minutos, casi todo en instalar las dependencias. Después de cambiar solo código, unos 2 minutos. pnpm guarda los paquetes en una caché de BuildKit (`sisrep-pnpm-store`): `docker builder prune` la borra.
 - En **PowerShell**, `>>` escribe el archivo en UTF-16 y Compose no lo lee. Usa `| Out-File -Append -Encoding ascii .env` en lugar de `>> .env`, o corre estos comandos en Git Bash.
 - `.env` no se sube al repositorio (`.gitignore`). Las llaves son secretas: no las copies a otro lado.
 
