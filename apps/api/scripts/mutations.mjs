@@ -215,6 +215,11 @@ const SUITES = {
     ],
     integration: true,
   },
+  'int-seed-demo': {
+    cwd: API,
+    args: ['vitest', 'run', '--config', 'vitest.int.config.ts', 'src/cli/seed-demo.int.test.ts'],
+    integration: true,
+  },
   'int-import-http': {
     cwd: API,
     args: [
@@ -1974,6 +1979,22 @@ const MUTATIONS = [
     '      if (!edited.current) setValue(next);',
     '      if (false) setValue(next);',
     ['web'],
+  ),
+  M(
+    'SD-01',
+    'El seed de demostración vuelve a crear los productos que ya existen',
+    'apps/api/src/cli/seed-demo-core.ts',
+    '      if (existing.has(sku)) continue;\n',
+    '',
+    ['int-seed-demo'],
+  ),
+  M(
+    'SD-02',
+    'El seed de demostración fija precios por debajo del margen mínimo',
+    'apps/api/src/cli/seed-demo-core.ts',
+    'BigInt(Math.round(Number(minMargin) * 100)) + 8n;',
+    'BigInt(Math.round(Number(minMargin) * 100)) - 8n;',
+    ['int-seed-demo'],
   ),
 ];
 
