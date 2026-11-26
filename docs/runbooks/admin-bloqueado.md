@@ -57,10 +57,19 @@ Sirve cuando no hay otro ADMIN, o cuando el segundo tampoco puede entrar. Se cor
 
 Antes de cualquier comando: verifica por otro canal (§2).
 
+Cada comando de esta sección imprime primero `Destino: host X, base Y.`, antes de conectar. Compruébalo antes de seguir. Si el host no es local, el comando no conecta sin `--confirm-host` (§4.5).
+
 ### 4.1 Solo reiniciar la espera: `unlock-user`
 
 ```bash
 pnpm unlock-user -- --username <usuario>
+```
+
+Salida, con la base en el mismo servidor:
+
+```text
+Destino: host 127.0.0.1, base sisrep.
+Cuenta "<usuario>": 3 intentos fallidos desde el último acierto; el contador quedó en cero y la espera se reinició.
 ```
 
 Deja en cero el freno de contraseña y los dos contadores del 2FA. No cambia la contraseña ni el 2FA, y no cierra sesiones. Úsalo solo si el ADMIN causó los fallos él mismo; si no, haz el reset de contraseña. Evento: `auth.unlocked`.
@@ -71,12 +80,29 @@ Deja en cero el freno de contraseña y los dos contadores del 2FA. No cambia la 
 pnpm reset-password -- --username <usuario>
 ```
 
+Salida, con la base en el mismo servidor:
+
+```text
+Destino: host 127.0.0.1, base sisrep.
+Contraseña de "<usuario>" reseteada. Todas sus sesiones quedaron cerradas.
+  Contraseña temporal (se muestra una sola vez): <temporal>
+  Vence: <fecha>
+Debe cambiarla en el primer ingreso.
+```
+
 Imprime la temporal **una sola vez, por la salida estándar** (nunca va al log). Mismo efecto que el paso 3 del camino A. Evento: `auth.password_reset`, con `request_id = cli:reset-password`.
 
 ### 4.3 2FA: `reset-mfa`
 
 ```bash
 pnpm reset-mfa -- --username <usuario>
+```
+
+Salida, con la base en el mismo servidor:
+
+```text
+Destino: host 127.0.0.1, base sisrep.
+2FA de "<usuario>" borrado. Sus sesiones quedaron cerradas; deberá enrolarlo de nuevo.
 ```
 
 Mismo efecto que el paso 4 del camino A. Falla si el usuario no tiene 2FA. Evento: `mfa.reset`, con `request_id = cli:reset-mfa`. Para volver a enrolar, el ADMIN necesita además `reset-password` (§4.2), ADR-031.
@@ -101,7 +127,14 @@ Eventos: `user.created`, `role.assigned` y `user.admin_created`, con el sistema 
 
 ### 4.5 Destino de la base y `--confirm-host`
 
-`create-user`, `create-admin` y `db:migrate` imprimen `Destino: host X, base Y.` antes de conectar. Léelo antes de seguir: dice a qué base apunta el `.env`. `unlock-user`, `reset-password` y `reset-mfa` todavía no lo hacen.
+`unlock-user`, `reset-password`, `reset-mfa`, `create-user`, `create-admin` y `db:migrate` imprimen `Destino: host X, base Y.` antes de conectar. Léelo antes de seguir: dice a qué base apunta el `.env`. Conservan sus demás banderas.
+
+Con un host no local y sin la bandera, la salida es esta, y no se conecta ni se escribe nada:
+
+```text
+Destino: host db, base sisrep.
+El host "db" no es local: repite con --confirm-host. No se conectó ni se escribió nada.
+```
 
 Si el host no es `localhost`, `127.0.0.1` o `::1`, el comando no conecta sin `--confirm-host`. Es una confirmación aparte de `--confirm`, que solo autoriza dar el rol ADMIN.
 
