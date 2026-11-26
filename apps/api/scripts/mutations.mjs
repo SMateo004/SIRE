@@ -215,6 +215,7 @@ const SUITES = {
     ],
     integration: true,
   },
+  'api-db-pool': { cwd: API, args: ['vitest', 'run', 'src/infra/database'] },
   'int-seed-demo': {
     cwd: API,
     args: ['vitest', 'run', '--config', 'vitest.int.config.ts', 'src/cli/seed-demo.int.test.ts'],
@@ -1995,6 +1996,14 @@ const MUTATIONS = [
     'BigInt(Math.round(Number(minMargin) * 100)) + 8n;',
     'BigInt(Math.round(Number(minMargin) * 100)) - 8n;',
     ['int-seed-demo'],
+  ),
+  M(
+    'DB-01',
+    'El pool de la API vuelve a esperar una conexión solo lo que espera el chequeo de salud',
+    'apps/api/src/infra/database/database.module.ts',
+    'connectionTimeoutMillis: POOL_CONNECT_TIMEOUT_MS',
+    'connectionTimeoutMillis: HEALTH_TIMEOUT_MS',
+    ['api-db-pool'],
   ),
 ];
 

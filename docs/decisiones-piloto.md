@@ -525,6 +525,14 @@ Decisiones de la rama `feat/mostrador-web` (informe en `docs/informes/mostrador-
 |---|---|---|---|
 | ~~C-7~~ | **Resuelta el 2026-11-22 según `CLAUDE.md` §4.** El pedido del 2026-11-21 mostraba el costo real de la compra solo con `producto.ver_costo` | `CLAUDE.md` §4: `compra.registrar_costo` ve la vista previa del costo real de esa compra | Nada. `POST /compras` y `GET /compras/:id` muestran los costos con cualquiera de los dos permisos (`@SensitiveFields` acepta una lista); el stock y el kardex siguen pidiendo `producto.ver_costo`. La web usa `canSeePurchaseCost`. Mutaciones M-C7 y W-05 |
 
+## Preparación de la demo y del CI: supuestos del responsable (2026-11-26)
+
+Decisiones de la rama `demo/preparacion` (informe en `docs/informes/preparacion-demo.md`) donde los documentos no decían nada. Todas son [SUPUESTO del responsable, 2026-11-26] hasta que el dueño o el responsable las confirmen. Se numeran PD-n.
+
+| N.º | Tema | Decisión | Por qué |
+|---|---|---|---|
+| PD-1 | Plazo para abrir una conexión a la base | El pool de la API espera hasta 15 s por una conexión nueva; el chequeo de salud sigue respondiendo "down" a los 2 s con su propio temporizador. Antes los dos usaban 2 s | En el ensayo de la demo, un checkpoint de PostgreSQL en una PC con disco lento demoró la apertura de conexiones y el importador respondió 500 con el Excel de la plantilla. Test `database.module.test.ts` y mutación DB-01 |
+
 ## Preguntas abiertas (2026-11-14)
 
 | # | Pregunta | Para quién | Qué bloquea |
