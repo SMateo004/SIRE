@@ -22,19 +22,30 @@ git clone <url-del-repositorio> sisrep
 cd sisrep
 ```
 
-**2. Levantar** la base, las migraciones, la API y la web:
+**2. Construir las imágenes y fijar las llaves.** Sin llaves en `.env`, la API de desarrollo genera llaves nuevas en cada arranque: si la API se reinicia (un corte de luz, un `docker compose restart`), el admin ya no puede entrar con su 2FA. Para la demostración, fíjalas una vez:
 
 ```bash
-docker compose up -d --build
+docker compose build
+docker compose run --rm --no-deps api node dist/cli/gen-mfa-keys.js >> .env
+docker compose run --rm --no-deps api node dist/cli/gen-jwt-key.js >> .env
 ```
 
-- La primera vez tarda varios minutos: construye las imágenes.
-- El servicio `migrate` aplica las migraciones antes de que arranque la API. No hay que correrlas a mano.
-- Está lista cuando `docker compose ps` muestra `api` como `healthy` y `web` como `running`.
-- **Si un puerto está ocupado** (por ejemplo, ya hay un PostgreSQL en el 5432): `DB_PORT=5434 docker compose up -d --build`. Lo mismo con `API_PORT` y `WEB_PORT`.
-- **En una PC lenta**, la base puede tardar en su primer arranque más de lo que espera el compose, y `migrate` o la API quedan sin arrancar. Repite `docker compose up -d` cuando `docker compose ps` muestre `db` como `healthy`.
+- La primera vez el build tarda: en una PC lenta (8 GB, disco mecánico) llegó a 90 minutos, casi todo en copiar las dependencias a la imagen de la API. Las siguientes reconstrucciones tardan unos 5 minutos.
+- En **PowerShell**, `>>` escribe el archivo en UTF-16 y Compose no lo lee. Usa `| Out-File -Append -Encoding ascii .env` en lugar de `>> .env`, o corre estos comandos en Git Bash.
+- `.env` no se sube al repositorio (`.gitignore`). Las llaves son secretas: no las copies a otro lado.
 
-**3. Cargar los datos de demostración:**
+**3. Levantar** la base, las migraciones, la API y la web:
+
+```bash
+docker compose up -d
+```
+
+- El servicio `migrate` aplica las migraciones antes de que arranque la API. No hay que correrlas a mano.
+- Está lista cuando `docker compose ps` muestra `api` como `healthy` y `web` como `running`. La base tiene hasta 5 minutos para su primer arranque.
+- **Si un puerto está ocupado** (por ejemplo, ya hay un PostgreSQL en el 5432): `DB_PORT=5434 docker compose up -d`. Lo mismo con `API_PORT` y `WEB_PORT`. También puedes escribir `DB_PORT=5434` en `.env`.
+- **Si ya usas este compose para otra copia del proyecto**, las dos comparten nombre de proyecto y base. Para que esta copia tenga la suya: `docker compose -p sisrep-demo up -d` (y el mismo `-p` en todos los comandos de esta sección).
+
+**4. Cargar los datos de demostración:**
 
 ```bash
 docker compose exec api node dist/cli/seed-demo.js --yes-dev-seed
@@ -49,7 +60,7 @@ Carga la tienda «Repuestos Demo (piloto)», con:
 
 Correrlo otra vez no duplica nada. Se niega si la base ya tiene otra organización, por ejemplo la del seed de desarrollo.
 
-**4. Entrar** en http://localhost:8080 con uno de estos usuarios. El seed muestra **una sola vez** la contraseña temporal de los dos: anótala.
+**5. Entrar** en http://localhost:8080 con uno de estos usuarios. El seed muestra **una sola vez** la contraseña temporal de los dos: anótala.
 
 | Usuario | Rol | Al entrar la primera vez |
 |---|---|---|
@@ -60,7 +71,7 @@ Para fijar la contraseña temporal en vez de que se genere, define `SEED_DEMO_PA
 
 El recorrido para mostrarle al dueño está en `docs/demo-dueno.md`.
 
-**5. Direcciones.**
+**6. Direcciones.**
 
 | Qué | Dónde |
 |---|---|
@@ -68,12 +79,13 @@ El recorrido para mostrarle al dueño está en `docs/demo-dueno.md`.
 | API | http://localhost:3000. Rutas de negocio bajo `/api/v1`; fuera del prefijo, `/health/live`, `/health/ready` (verifica la base) y `/api/docs` (OpenAPI 3.1, solo fuera de producción) |
 | PostgreSQL | `127.0.0.1:5432` (o el `DB_PORT` elegido), solo desde esta PC |
 
-**6. Si algo se traba:**
+**7. Si algo se traba:**
 
-- **Las sesiones se cierran y el 2FA hay que enrolarlo de nuevo cada vez que se reinicia la API.** Sin llaves en `.env`, la API de desarrollo genera llaves nuevas en cada arranque (ver «Variables de entorno»). Para quitar el 2FA del admin:
+- **El admin no puede entrar con su 2FA** («No se pudo verificar el código»): la API se reinició sin llaves en `.env` (paso 2). Fija las llaves, recrea la API con `docker compose up -d`, y después quita el 2FA y da una contraseña temporal al admin. Hacen falta los dos comandos: el 2FA solo se enrola en la sesión que cambia la contraseña temporal.
 
   ```bash
   docker compose exec api node dist/cli/reset-mfa.js --username admin --confirm-host
+  docker compose exec api node dist/cli/reset-password.js --username admin --confirm-host
   ```
 
 - **Contraseña olvidada:** este comando muestra una temporal, que se cambia al entrar.
@@ -84,7 +96,7 @@ El recorrido para mostrarle al dueño está en `docs/demo-dueno.md`.
 
   `--confirm-host` hace falta porque, dentro de Docker, el host de la base (`db`) cuenta como no local.
 
-**7. Apagar:**
+**8. Apagar:**
 
 - `docker compose down` apaga y conserva los datos.
 - `docker compose down -v` **borra la base**. Después hay que volver a cargar el seed.
@@ -236,7 +248,7 @@ La cookie de refresh usa el prefijo `__Secure-` y funciona sobre `http://localho
 
 ## Datos iniciales
 
-**Demostración:** `pnpm db:seed:demo -- --yes-dev-seed` («Arranque rápido», paso 3). Tiene las mismas guardias que el de desarrollo, y su contraseña sale de `SEED_DEMO_PASSWORD`.
+**Demostración:** `pnpm db:seed:demo -- --yes-dev-seed` («Arranque rápido», paso 4). Tiene las mismas guardias que el de desarrollo, y su contraseña sale de `SEED_DEMO_PASSWORD`.
 
 **Desarrollo:** `pnpm db:seed -- --yes-dev-seed` (requiere `DATABASE_URL` en `.env`, conectado como `app_rw`, y `NODE_ENV=development`).
 - Carga "Repuestos Demo" con el almacén central y 3 sucursales, los roles Admin, Vendedor y Almacenista, y un usuario por rol: `admin`, `vendedor1` y `almacen1`.
