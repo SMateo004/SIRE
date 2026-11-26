@@ -19,7 +19,8 @@ jobs:
   quality:
     name: Lint, tipos, tests unitarios y build
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # En local (8 GB) tarda unos 5 min; 20 deja margen sin tapar un cuelgue.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
@@ -42,7 +43,9 @@ jobs:
   integration:
     name: Tests de integración (PostgreSQL real)
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # En local, en serie, la integración de la API tarda unos 26 min y la de la base 4 (informe
+    # docs/informes/preparacion-demo.md §5). En CI corren con archivos en paralelo: 45 deja margen.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
@@ -54,11 +57,16 @@ jobs:
       - run: pnpm build:packages
       # Testcontainers usa el Docker del runner (ADR-002).
       - run: pnpm test:int
+        env:
+          # 300 s para que arranque cada PostgreSQL (120 s por defecto): con varios archivos en
+          # paralelo, el runner levanta varios a la vez. Solo alarga una falla, no una corrida sana.
+          SISREP_TEST_DB_STARTUP_MS: '300000'
 
   e2e:
     name: E2E de la web contra la API real
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # En local, los 19 tests tardan 7 min, más el build y la descarga de Chromium.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
@@ -86,7 +94,8 @@ jobs:
   search-performance:
     name: Rendimiento del buscador (50.000 productos, p95 < 300 ms)
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # La carga de 50.000 productos tiene un tope de 10 min por hook (vitest.perf.config.ts).
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
