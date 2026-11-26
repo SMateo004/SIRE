@@ -34,6 +34,7 @@ const EXPECTED = {
   'GET compras/:id': 'permission:compra.crear',
   // Ventas (HITO 6). Ver una venta y todo lo de cotizaciones usa venta.crear [SUPUESTO].
   'POST ventas': 'permission:venta.crear',
+  'GET ventas': 'permission:venta.crear',
   'GET ventas/:id': 'permission:venta.crear',
   'POST ventas/:id/anular': 'permission:venta.anular',
   'POST ventas/:id/devolver': 'permission:venta.devolver',
