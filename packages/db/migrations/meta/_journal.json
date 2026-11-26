@@ -183,6 +183,13 @@
       "when": 1795571317341,
       "tag": "0025_import_job_kind",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1795723408685,
+      "tag": "0026_import_new_vehicles",
+      "breakpoints": true
     }
   ]
 }

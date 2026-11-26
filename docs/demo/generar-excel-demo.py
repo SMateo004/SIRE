@@ -4,9 +4,13 @@
   una fila sin ubicación, costo 0, cantidad con decimales, un código repetido, moneda USD, un producto
   que ya existe y vehículos en la columna de compatibilidad). El importador la rechaza y muestra el
   reporte por fila.
-- importacion-corregida.xlsx: las mismas filas buenas, sin los errores. Se aplica.
+  En la hoja Compatibilidad deja las dos filas de ejemplo, un código que no está en Productos y un
+  rango de años al revés.
+- importacion-corregida.xlsx: las mismas filas buenas, sin los errores, con sus vehículos en la hoja
+  Compatibilidad (PD-14). Se aplica.
 
-Solo cambia la hoja Productos; el resto de la plantilla queda igual. Los datos son ficticios.
+Cambian las hojas Productos y Compatibilidad; el resto de la plantilla queda igual. Los datos son
+ficticios.
 Uso, desde la raíz del repositorio: python docs/demo/generar-excel-demo.py
 """
 import re
@@ -18,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 TEMPLATE = ROOT / 'docs/plantillas/plantilla-productos.xlsx'
 OUT = ROOT / 'docs/demo'
 SHEET = 'xl/worksheets/sheet2.xml'  # Productos
+COMPAT_SHEET = 'xl/worksheets/sheet3.xml'  # Compatibilidad
 NOTE = 'Dato ficticio de demostración'
 
 # Código interno, OEM, proveedor, nombre, marca, categoría, compatibilidad, ubicación, cantidad,
@@ -47,6 +52,26 @@ ERRORS = [
     ['IMP-015', '48520-0K010', 'KYB-334512', 'Amortiguador delantero izquierdo Hilux', 'KYB', 'Amortiguadores', 'Toyota, Hilux, 2005-2015', 'E-02-3', 4, '365.00', 'BOB', NOTE],
 ]
 
+# Código del producto, marca del vehículo, modelo, año desde, año hasta (vacío: un solo año), notas.
+COMPAT_GOOD = [
+    ['IMP-001', 'Toyota', 'Yaris', 2006, 2013, ''],
+    ['IMP-001', 'Toyota', 'Etios', 2012, 2020, ''],
+    ['IMP-002', 'Toyota', 'Yaris', 2006, 2013, ''],
+    ['IMP-003', 'Toyota', 'Yaris', 2006, 2013, 'Solo eje delantero'],
+    ['IMP-004', 'Toyota', 'Hilux', 2005, 2015, 'Motor 2.4 nafta'],
+    ['IMP-005', 'Toyota', 'Hilux', 2016, 2024, ''],
+    ['IMP-006', 'Toyota', 'Hilux', 2005, 2015, '4x2'],
+    ['IMP-007', 'Toyota', 'Hilux', 2016, 2024, 'Diésel 2.5'],
+    ['IMP-008', 'Toyota', 'Corolla', 2008, 2013, ''],
+    ['IMP-009', 'Toyota', 'Hilux', 2016, 2024, ''],
+    ['IMP-010', 'Toyota', 'Fortuner', 2016, 2024, ''],
+]
+
+COMPAT_ERRORS = [
+    ['IMP-099', 'Toyota', 'Corolla', 2010, '', 'Código que no está en Productos'],
+    ['IMP-002', 'Toyota', 'Yaris', 2013, 2006, 'Años al revés'],
+]
+
 COLUMNS = 'ABCDEFGHIJKL'
 
 
@@ -63,28 +88,32 @@ def row_xml(number: int, values) -> str:
     return f'<row r="{number}">{cells}</row>'
 
 
-def build(name: str, rows, keep_example: bool) -> None:
+def replace_rows(sheet: str, rows, examples: int, last_column: str) -> str:
+    """Deja el encabezado, las primeras `examples` filas de ejemplo de la plantilla y luego `rows`."""
+    data = re.search(r'<sheetData>(.*)</sheetData>', sheet, re.S).group(1)
+    body = [re.search(r'<row r="1".*?</row>', data, re.S).group(0)]
+    for n in range(2, 2 + examples):
+        body.append(re.search(rf'<row r="{n}".*?</row>', data, re.S).group(0))
+    start = 2 + examples
+    body += [row_xml(start + i, r) for i, r in enumerate(rows)]
+    last = max(start + len(rows) - 1, 1)
+    new_sheet = sheet.replace(data, ''.join(body))
+    return re.sub(r'<dimension ref="[^"]*"/>', f'<dimension ref="A1:{last_column}{last}"/>', new_sheet)
+
+
+def build(name: str, rows, compat, examples: int, compat_examples: int) -> None:
     with zipfile.ZipFile(TEMPLATE) as src:
-        sheet = src.read(SHEET).decode('utf-8')
-        data = re.search(r'<sheetData>(.*)</sheetData>', sheet, re.S).group(1)
-        header = re.search(r'<row r="1".*?</row>', data, re.S).group(0)
-        example = re.search(r'<row r="2".*?</row>', data, re.S).group(0)
-        body = [header]
-        start = 2
-        if keep_example:
-            body.append(example)
-            start = 3
-        body += [row_xml(start + i, r) for i, r in enumerate(rows)]
-        last = start + len(rows) - 1
-        new_sheet = sheet.replace(data, ''.join(body))
-        new_sheet = re.sub(r'<dimension ref="[^"]*"/>', f'<dimension ref="A1:L{last}"/>', new_sheet)
+        sheets = {
+            SHEET: replace_rows(src.read(SHEET).decode('utf-8'), rows, examples, 'L'),
+            COMPAT_SHEET: replace_rows(src.read(COMPAT_SHEET).decode('utf-8'), compat, compat_examples, 'H'),
+        }
         target = OUT / name
         with zipfile.ZipFile(target, 'w', zipfile.ZIP_DEFLATED) as out:
             for item in src.infolist():
-                content = new_sheet.encode('utf-8') if item.filename == SHEET else src.read(item.filename)
+                content = sheets[item.filename].encode('utf-8') if item.filename in sheets else src.read(item.filename)
                 out.writestr(item, content)
-    print(f'{target.relative_to(ROOT)}: {len(rows)} filas{" más la de ejemplo" if keep_example else ""}')
+    print(f'{target.relative_to(ROOT)}: {len(rows)} productos y {len(compat)} vehículos, más {examples + compat_examples} filas de ejemplo')
 
 
-build('importacion-con-errores.xlsx', GOOD + ERRORS, keep_example=True)
-build('importacion-corregida.xlsx', GOOD, keep_example=False)
+build('importacion-con-errores.xlsx', GOOD + ERRORS, COMPAT_GOOD + COMPAT_ERRORS, examples=1, compat_examples=2)
+build('importacion-corregida.xlsx', GOOD, COMPAT_GOOD, examples=0, compat_examples=0)

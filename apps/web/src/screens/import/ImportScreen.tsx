@@ -231,6 +231,7 @@ function BatchPanel({
   const [notice, setNotice] = useState('');
   const [brands, setBrands] = useState<string[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
+  const [vehicles, setVehicles] = useState<string[]>([]);
   const [locations, setLocations] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   // Aplicación en segundo plano (MW-20): el último pedido del lote, si hay.
@@ -386,6 +387,14 @@ function BatchPanel({
           onToggle={(name, on) => toggle(categories, setCategories, name, on)}
         />
       )}
+      {pending && batch.newVehicles.length > 0 && (
+        <Choices
+          legend="Vehículos nuevos que se crearán"
+          items={batch.newVehicles}
+          chosen={vehicles}
+          onToggle={(name, on) => toggle(vehicles, setVehicles, name, on)}
+        />
+      )}
       {pending && (
         <div className={styles.actions}>
           {pendingLocations.length > 0 && (
@@ -399,6 +408,7 @@ function BatchPanel({
                   await applyImport(batch.id, {
                     acceptBrands: brands,
                     acceptCategories: categories,
+                    acceptVehicles: vehicles,
                   }),
                 );
               }, 'No se pudo aplicar el lote.')

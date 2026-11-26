@@ -28,7 +28,7 @@ try {
     const result = await seedDemo(db, options);
     const lines = [
       `Seed de demostración aplicado: "${DEMO_SEED.organization.name}", sucursal "${DEMO_SEED.branches[0]!.name}".`,
-      `  Productos: ${result.createdProducts} nuevos de ${DEMO_PRODUCTS.length}; precios aprobados: ${result.pricedProducts}; equivalencias nuevas: ${result.createdEquivalences}.`,
+      `  Productos: ${result.createdProducts} nuevos de ${DEMO_PRODUCTS.length}; precios aprobados: ${result.pricedProducts}; equivalencias nuevas: ${result.createdEquivalences}; vehículos compatibles nuevos: ${result.createdFitments}.`,
       result.createdUsers.length > 0
         ? `  Usuarios creados: ${result.createdUsers.join(', ')} (contraseña temporal: se cambia al entrar).`
         : '  Usuarios: ya existían, sin cambios.',

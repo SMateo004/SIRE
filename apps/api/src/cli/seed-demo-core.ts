@@ -1,4 +1,11 @@
-import { type Database, priceHistory, product, productEquivalence } from '@sisrep/db';
+import {
+  type Database,
+  priceHistory,
+  product,
+  productCompatibility,
+  productEquivalence,
+  vehicle,
+} from '@sisrep/db';
 import { and, eq, inArray } from 'drizzle-orm';
 import { AuditService } from '../infra/audit/index.js';
 import { PasswordHasher } from '../infra/crypto/index.js';
@@ -131,6 +138,64 @@ export const DEMO_EQUIVALENCES: readonly Pair[] = [
   ['AMO-004', 'AMO-005', 'IDENTICAL'],
 ];
 
+type Vehicle = readonly [make: string, model: string, yearFrom: number, yearTo: number];
+
+// Vehículos de la demo (PD-14: el rango de años es la generación). Para buscar «corolla 2010».
+const COROLLA_08 = ['Toyota', 'Corolla', 2008, 2013] as const satisfies Vehicle;
+const COROLLA_14 = ['Toyota', 'Corolla', 2014, 2019] as const satisfies Vehicle;
+const YARIS = ['Toyota', 'Yaris', 2006, 2013] as const satisfies Vehicle;
+const HILUX_05 = ['Toyota', 'Hilux', 2005, 2015] as const satisfies Vehicle;
+const HILUX_16 = ['Toyota', 'Hilux', 2016, 2024] as const satisfies Vehicle;
+const RAV4 = ['Toyota', 'RAV4', 2013, 2018] as const satisfies Vehicle;
+const SENTRA = ['Nissan', 'Sentra', 2013, 2019] as const satisfies Vehicle;
+const SWIFT = ['Suzuki', 'Swift', 2011, 2017] as const satisfies Vehicle;
+
+/** Vehículos compatibles de cada producto. Ilustrativos, como los códigos OEM (PD-11). */
+export const DEMO_FITMENTS: readonly (readonly [sku: string, vehicles: readonly Vehicle[]])[] = [
+  ['FIL-001', [COROLLA_08, YARIS]],
+  ['FIL-002', [COROLLA_08, YARIS]],
+  ['FIL-003', [COROLLA_08, YARIS]],
+  ['FIL-004', [HILUX_05]],
+  ['FIL-005', [SENTRA]],
+  ['FIL-006', [COROLLA_08, COROLLA_14]],
+  ['FIL-007', [COROLLA_08, COROLLA_14]],
+  ['FIL-008', [HILUX_05]],
+  ['FIL-009', [HILUX_05]],
+  ['FIL-010', [SENTRA]],
+  ['FIL-011', [COROLLA_14, RAV4]],
+  ['FIL-012', [COROLLA_14, RAV4]],
+  ['FRE-001', [COROLLA_08, COROLLA_14]],
+  ['FRE-002', [COROLLA_08, COROLLA_14]],
+  ['FRE-003', [HILUX_05]],
+  ['FRE-004', [HILUX_05]],
+  ['FRE-005', [COROLLA_08]],
+  ['FRE-006', [SENTRA]],
+  ['FRE-007', [SWIFT]],
+  ['FRE-008', [RAV4]],
+  ['BUJ-001', [COROLLA_08, YARIS]],
+  ['BUJ-002', [COROLLA_08, YARIS]],
+  ['BUJ-003', [HILUX_05]],
+  ['BUJ-004', [SENTRA]],
+  ['BUJ-005', [SWIFT]],
+  ['BUJ-006', [RAV4]],
+  ['BUJ-007', [RAV4]],
+  ['COR-001', [COROLLA_08]],
+  ['COR-002', [COROLLA_08]],
+  ['COR-003', [COROLLA_08]],
+  ['COR-004', [HILUX_05]],
+  ['COR-005', [HILUX_16]],
+  ['COR-006', [SENTRA]],
+  ['COR-007', [COROLLA_08]],
+  ['AMO-001', [COROLLA_08]],
+  ['AMO-002', [COROLLA_08]],
+  ['AMO-003', [COROLLA_08]],
+  ['AMO-004', [HILUX_05]],
+  ['AMO-005', [HILUX_05]],
+  ['AMO-006', [SWIFT]],
+];
+
+const generationOf = (v: Vehicle) => `${v[2]}-${v[3]}`;
+
 /** Margen con el que se fija el precio: el mínimo que le toca más 8 puntos, sin pasar por floats. */
 export function demoPrice(cost: string, minMargin: string): string {
   const costCents = BigInt(cost.replace('.', ''));
@@ -148,6 +213,7 @@ export interface SeedDemoResult extends SeedDevResult {
   createdProducts: number;
   pricedProducts: number;
   createdEquivalences: number;
+  createdFitments: number;
 }
 
 export async function seedDemo(
@@ -303,11 +369,56 @@ export async function seedDemo(
       .onConflictDoNothing()
       .returning({ a: productEquivalence.productAId });
 
+    // Vehículos y compatibilidades: sin API todavía, directo a las tablas, como las equivalencias.
+    const vehicles = [
+      ...new Map(DEMO_FITMENTS.flatMap(([, list]) => list).map((v) => [v.join('|'), v])).values(),
+    ];
+    await db
+      .insert(vehicle)
+      .values(
+        vehicles.map((v) => ({
+          organizationId: ORG,
+          make: v[0],
+          model: v[1],
+          generation: generationOf(v),
+          yearFrom: v[2],
+          yearTo: v[3],
+        })),
+      )
+      .onConflictDoNothing();
+    const vehicleRows = await db
+      .select({
+        id: vehicle.id,
+        make: vehicle.make,
+        model: vehicle.model,
+        generation: vehicle.generation,
+      })
+      .from(vehicle)
+      .where(eq(vehicle.organizationId, ORG));
+    const vehicleId = (v: Vehicle) =>
+      vehicleRows.find(
+        (r) => r.make === v[0] && r.model === v[1] && r.generation === generationOf(v),
+      )!.id;
+    const fitments = await db
+      .insert(productCompatibility)
+      .values(
+        DEMO_FITMENTS.flatMap(([sku, list]) =>
+          list.map((v) => ({
+            organizationId: ORG,
+            productId: existing.get(sku)!,
+            vehicleId: vehicleId(v),
+          })),
+        ),
+      )
+      .onConflictDoNothing()
+      .returning({ productId: productCompatibility.productId });
+
     return {
       ...base,
       createdProducts,
       pricedProducts,
       createdEquivalences: inserted.length,
+      createdFitments: fitments.length,
     };
   });
 }

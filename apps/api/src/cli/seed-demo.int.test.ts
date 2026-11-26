@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PasswordHasher } from '../infra/crypto/index.js';
 import {
   DEMO_EQUIVALENCES,
+  DEMO_FITMENTS,
   DEMO_MARGINS,
   DEMO_PRODUCTS,
   DEMO_SEED,
@@ -47,6 +48,8 @@ describe('seed de demostración', () => {
     margins: await count('margin_policy'),
     taxes: await count('tax_rule'),
     equivalences: await count('product_equivalence'),
+    vehicles: await count('vehicle'),
+    fitments: await count('product_compatibility'),
     audit: await count('audit_event'),
   });
 
@@ -68,6 +71,14 @@ describe('seed de demostración', () => {
     expect(DEMO_PRODUCTS).toHaveLength(40);
     expect(result.pricedProducts).toBe(40);
     expect(result.createdEquivalences).toBe(DEMO_EQUIVALENCES.length);
+    expect(result.createdFitments).toBe(DEMO_FITMENTS.flatMap(([, list]) => list).length);
+    // Cada producto tiene al menos un vehículo, y el Corolla tiene dos rangos de años.
+    expect(DEMO_FITMENTS).toHaveLength(40);
+    const { rows: corollas } = await conn.pool.query(
+      "select generation from vehicle where organization_id = $1 and model = 'Corolla' order by 1",
+      [org],
+    );
+    expect(corollas).toEqual([{ generation: '2008-2013' }, { generation: '2014-2019' }]);
 
     const { rows: branches } = await conn.pool.query(
       'select is_central from branch where organization_id = $1',
@@ -153,6 +164,7 @@ describe('seed de demostración', () => {
       createdProducts: 0,
       pricedProducts: 0,
       createdEquivalences: 0,
+      createdFitments: 0,
     });
     expect(await snapshot()).toEqual(before);
   });

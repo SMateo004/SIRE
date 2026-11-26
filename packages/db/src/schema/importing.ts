@@ -54,6 +54,9 @@ export const importBatch = pgTable(
     newLocations: jsonb().notNull().default([]),
     // Ubicaciones aceptadas antes de aplicar (POST /importaciones/:id/ubicaciones), normalizadas.
     acceptedLocations: jsonb().notNull().default([]),
+    // Vehículos de la hoja Compatibilidad que no existen y se crearían, con sus filas. Aplicar exige
+    // aceptarlos (migración 0026, PD-14).
+    newVehicles: jsonb().notNull().default([]),
     createdByUserId: uuid()
       .notNull()
       .references(() => appUser.id),

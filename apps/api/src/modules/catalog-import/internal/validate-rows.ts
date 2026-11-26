@@ -20,6 +20,11 @@ export const ROW_ISSUE_CODES = [
   'INVALID_CURRENCY',
   'CELL_ERROR',
   'COMPATIBILITY_NOT_IMPORTED',
+  // Hoja Compatibilidad (PD-14).
+  'COMPATIBILITY_PRODUCT_NOT_FOUND',
+  'COMPATIBILITY_AMBIGUOUS_CODE',
+  'MISSING_VEHICLE',
+  'INVALID_YEARS',
   // Contra la base (IMP-12).
   'EXISTING_PRODUCT',
   'POSSIBLE_DUPLICATE',
@@ -121,7 +126,7 @@ export function validateProductRows(rows: readonly NormalizedProductRow[]): RowI
         row,
         'vehicles',
         'COMPATIBILITY_NOT_IMPORTED',
-        'Los vehículos compatibles todavía no se importan: el producto se carga sin ellos.',
+        'Los vehículos de esta columna no se importan: cárgalos en la hoja Compatibilidad, una fila por vehículo.',
         'WARNING',
       );
     }

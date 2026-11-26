@@ -23,6 +23,8 @@ const batchHeader = z.object({
   newBrands: named,
   newCategories: named,
   newLocations: named,
+  // Vehículos de la hoja Compatibilidad que se crearían (PD-14).
+  newVehicles: named,
   acceptedLocations: z.array(z.string()),
   createdAt: z.string(),
   appliedAt: z.string().nullable(),
@@ -116,7 +118,7 @@ export const acceptImportLocations = (id: string, locations: string[]) =>
 
 export const applyImport = (
   id: string,
-  body: { acceptBrands: string[]; acceptCategories: string[] },
+  body: { acceptBrands: string[]; acceptCategories: string[]; acceptVehicles: string[] },
 ) =>
   authedRequest(`/importaciones/${encodeURIComponent(id)}/aplicar`, {
     method: 'POST',

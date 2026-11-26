@@ -51,6 +51,8 @@ const acceptLocationsBody = z.strictObject({
 const applyBody = z.strictObject({
   acceptBrands: z.array(z.string().trim().min(1).max(200)).max(5000).default([]),
   acceptCategories: z.array(z.string().trim().min(1).max(200)).max(5000).default([]),
+  // Vehículos nuevos de la hoja Compatibilidad, por nombre («Toyota Corolla 2008-2013», PD-14).
+  acceptVehicles: z.array(z.string().trim().min(1).max(300)).max(5000).default([]),
 });
 const revertBody = z.strictObject({ reason });
 
@@ -81,6 +83,7 @@ const batchHeader = z.object({
   newBrands: named,
   newCategories: named,
   newLocations: named,
+  newVehicles: named,
   acceptedLocations: z.array(z.string()),
   createdAt: z.string(),
   appliedAt: z.string().nullable(),
@@ -118,6 +121,7 @@ const batchDetail = batchHeader.extend({
     newBrands: named,
     newCategories: named,
     newLocations: named,
+    newVehicles: named,
     canApply: z.boolean(),
   }),
 });
