@@ -4,19 +4,115 @@ Sistema de gestión para una tienda de repuestos de autos con varias sucursales 
 
 ## Requisitos
 
-- Node.js 24 (`.nvmrc`)
-- pnpm 12, a través de Corepack: `corepack enable` (una sola vez)
-- Docker Desktop
+| Para | Necesitas |
+|---|---|
+| Ver el piloto funcionando (demostración) | Git y Docker Desktop (o Docker Engine con Compose v2). No hace falta Node. |
+| Desarrollar y correr los tests | Además: Node.js 24 (`.nvmrc`) y pnpm 12 por Corepack (`corepack enable`, una sola vez) |
 
-## Levantar todo
+Una PC con 8 GB de RAM alcanza para la demostración. Los tests de integración levantan PostgreSQL en contenedores: con menos de 4 GB libres pueden tardar más que sus esperas (ver «Tests»).
+
+## Arranque rápido con Docker (demostración)
+
+Desde una carpeta vacía. Los datos son de demostración y los valores, de desarrollo: esto no es una instalación de producción.
+
+**1. Clonar.**
+
+```bash
+git clone <url-del-repositorio> sisrep
+cd sisrep
+```
+
+**2. Levantar** la base, las migraciones, la API y la web:
 
 ```bash
 docker compose up -d --build
 ```
 
-- Web: http://localhost:8080 (Caddy sirve la SPA y hace de proxy a la API)
-- API: http://localhost:3000. Rutas de negocio bajo `/api/v1`; fuera del prefijo, `/health/live`, `/health/ready` (verifica la base) y `/api/docs` (OpenAPI 3.1, solo fuera de producción)
-- PostgreSQL: `127.0.0.1:5432`. Si el puerto está ocupado: `DB_PORT=5434 docker compose up -d`. El servicio `migrate` aplica las migraciones antes de que arranque la API.
+- La primera vez tarda varios minutos: construye las imágenes.
+- El servicio `migrate` aplica las migraciones antes de que arranque la API. No hay que correrlas a mano.
+- Está lista cuando `docker compose ps` muestra `api` como `healthy` y `web` como `running`.
+- **Si un puerto está ocupado** (por ejemplo, ya hay un PostgreSQL en el 5432): `DB_PORT=5434 docker compose up -d --build`. Lo mismo con `API_PORT` y `WEB_PORT`.
+- **En una PC lenta**, la base puede tardar en su primer arranque más de lo que espera el compose, y `migrate` o la API quedan sin arrancar. Repite `docker compose up -d` cuando `docker compose ps` muestre `db` como `healthy`.
+
+**3. Cargar los datos de demostración:**
+
+```bash
+docker compose exec api node dist/cli/seed-demo.js --yes-dev-seed
+```
+
+Carga la tienda «Repuestos Demo (piloto)», con:
+- una sola sucursal, la «Casa central»;
+- 40 repuestos con código interno, OEM y de proveedor, precio aprobado, stock y ubicación;
+- equivalencias entre algunos: cuatro no tienen stock, pero sí un equivalente que lo tiene;
+- margen mínimo global (20 %) y por categoría (pastillas de freno 25 %, amortiguadores 18 %);
+- impuestos: IVA 13 % e IT 3 % (D-04).
+
+Correrlo otra vez no duplica nada. Se niega si la base ya tiene otra organización, por ejemplo la del seed de desarrollo.
+
+**4. Entrar** en http://localhost:8080 con uno de estos usuarios. El seed muestra **una sola vez** la contraseña temporal de los dos: anótala.
+
+| Usuario | Rol | Al entrar la primera vez |
+|---|---|---|
+| `admin` | Admin: todo, incluida la configuración, los costos y los márgenes | Pide cambiar la contraseña temporal y enrolar el 2FA con una app de autenticación (Google Authenticator, Microsoft Authenticator u otra), y muestra los códigos de recuperación |
+| `vendedor` | Vendedor de la Casa central: busca, vende y cotiza; no ve costos | Pide cambiar la contraseña temporal |
+
+Para fijar la contraseña temporal en vez de que se genere, define `SEED_DEMO_PASSWORD` al correr el seed: `docker compose exec -e SEED_DEMO_PASSWORD=… api node dist/cli/seed-demo.js --yes-dev-seed`.
+
+El recorrido para mostrarle al dueño está en `docs/demo-dueno.md`.
+
+**5. Direcciones.**
+
+| Qué | Dónde |
+|---|---|
+| Web | http://localhost:8080. Caddy sirve la SPA y hace de proxy a la API |
+| API | http://localhost:3000. Rutas de negocio bajo `/api/v1`; fuera del prefijo, `/health/live`, `/health/ready` (verifica la base) y `/api/docs` (OpenAPI 3.1, solo fuera de producción) |
+| PostgreSQL | `127.0.0.1:5432` (o el `DB_PORT` elegido), solo desde esta PC |
+
+**6. Si algo se traba:**
+
+- **Las sesiones se cierran y el 2FA hay que enrolarlo de nuevo cada vez que se reinicia la API.** Sin llaves en `.env`, la API de desarrollo genera llaves nuevas en cada arranque (ver «Variables de entorno»). Para quitar el 2FA del admin:
+
+  ```bash
+  docker compose exec api node dist/cli/reset-mfa.js --username admin --confirm-host
+  ```
+
+- **Contraseña olvidada:** este comando muestra una temporal, que se cambia al entrar.
+
+  ```bash
+  docker compose exec api node dist/cli/reset-password.js --username vendedor --confirm-host
+  ```
+
+  `--confirm-host` hace falta porque, dentro de Docker, el host de la base (`db`) cuenta como no local.
+
+**7. Apagar:**
+
+- `docker compose down` apaga y conserva los datos.
+- `docker compose down -v` **borra la base**. Después hay que volver a cargar el seed.
+
+### Con el seed de desarrollo y el importador
+
+El seed de desarrollo trae el almacén central y 3 sucursales, sin productos: sirve para probar el importador desde cero. No se puede cargar en la misma base que el de demostración.
+
+```bash
+docker compose exec api node dist/cli/seed.js --yes-dev-seed
+```
+
+Sus usuarios son `admin`, `vendedor1` (Sucursal 1) y `almacen1` (Almacén central), con la contraseña que muestra el comando, y no traen margen mínimo ni impuestos: sin margen mínimo no se puede vender. Para cargar productos, sube `docs/demo/repuestos-demo.csv` en Importación.
+
+## Variables de entorno
+
+Los valores por defecto de `docker-compose.yml` son solo para desarrollo, y alcanzan para la demostración. Para cambiarlos, copia `.env.example` a `.env`: el archivo de ejemplo no trae secretos, solo nombres y marcadores `CAMBIAR`. `.env` nunca se sube al repositorio.
+
+| Variable | Para qué |
+|---|---|
+| `DB_PORT`, `API_PORT`, `WEB_PORT` | Puertos publicados en `127.0.0.1` |
+| `POSTGRES_SUPERUSER_PASSWORD`, `APP_OWNER_PASSWORD`, `APP_RW_PASSWORD` | Contraseñas de la base: superusuario, dueño del esquema (migraciones) y rol de la aplicación |
+| `DATABASE_URL` | La API fuera de Docker, como `app_rw` |
+| `MIGRATION_DATABASE_URL` | `pnpm db:migrate` fuera de Docker, como `app_owner` |
+| `JWT_KEY_ID`, `JWT_PRIVATE_KEY` | Llave de las sesiones. Sin ella, en desarrollo se genera una en cada arranque: `pnpm --filter @sisrep/api gen:jwt-key` |
+| `MFA_*` | Llaves del 2FA. Sin ellas, en desarrollo se generan en cada arranque: `pnpm --filter @sisrep/api gen:mfa-keys` |
+| `AUTH_ALLOWED_ORIGINS` | Orígenes de la web que pueden llamar a `/api/v1/auth` (ver abajo) |
+| `SEED_DEV_PASSWORD`, `SEED_DEMO_PASSWORD` | Contraseña de los usuarios de cada seed. Vacía: se genera una |
 
 La API valida su configuración al arrancar (`apps/api/src/infra/config`) y no levanta si falta una variable obligatoria, como `DATABASE_URL`. Todos los errores salen con este formato, sin trazas ni detalles internos:
 
@@ -26,81 +122,86 @@ La API valida su configuración al arrancar (`apps/api/src/infra/config`) y no l
 
 Cada respuesta lleva `X-Request-Id`, el mismo que aparece en los logs (JSON, con credenciales redactadas).
 
-Los valores por defecto de `docker-compose.yml` son solo para desarrollo; para cambiarlos, copia `.env.example` a `.env`.
+## Desarrollo con Node
 
-## Ver el piloto funcionando (demostración)
-
-Para verlo en una PC con Docker Desktop, sin instalar Node. Los datos son ficticios y los valores, de desarrollo: esto no es una instalación de producción.
-
-**1. Levantar.**
+**1. Instalar y compilar**, desde la raíz del clon:
 
 ```bash
-docker compose up -d --build
-```
-
-- La primera vez tarda varios minutos: construye las imágenes.
-- Si la PC ya tiene PostgreSQL en el puerto 5432, usa otro: `DB_PORT=5434 docker compose up -d --build`.
-- En una PC lenta, la base puede tardar en su primer arranque más de lo que espera el compose, y la API queda sin arrancar. En ese caso, repite `docker compose up -d` cuando `docker compose ps` muestre `db` como `healthy`.
-- Está lista cuando `docker compose ps` muestra `api` como `healthy`.
-
-**2. Cargar los datos de demostración.** Son la tienda «Repuestos Demo», con el almacén central y 3 sucursales, los roles y un usuario por rol:
-
-```bash
-docker compose exec api node dist/cli/seed.js --yes-dev-seed
-```
-
-El comando muestra **una sola vez** la contraseña generada para los tres usuarios: anótala.
-
-| Usuario | Rol | Dónde | Al entrar la primera vez |
-|---|---|---|---|
-| `admin` | Admin: todo, incluida la configuración, los costos y los márgenes | Toda la organización | Pide enrolar el 2FA con una app de autenticación (Google Authenticator, Microsoft Authenticator u otra) y muestra los códigos de recuperación |
-| `vendedor1` | Vendedor: busca, vende y cotiza; no ve costos | Sucursal 1 | Entra directo |
-| `almacen1` | Almacenista | Almacén central | Entra directo |
-
-**3. Entrar.** Abre http://localhost:8080.
-
-**4. Recorrido sugerido**, como `admin`:
-
-1. **Configuración:** define el margen mínimo global y las cargas tributarias (IVA e IT). Sin margen mínimo no se puede vender: son decisiones del dueño, y el seed no las trae.
-2. **Importación:** sube `docs/demo/repuestos-demo.csv`, que trae 24 repuestos ficticios con costo y ubicación, y elige la sucursal.
-   - Revisa el reporte por fila.
-   - Acepta las ubicaciones, marcas y categorías nuevas, y aplica. La pantalla muestra el progreso.
-3. **Productos:** los importados quedan con precio pendiente. Aprueba el precio de algunos para poder venderlos.
-4. **Búsqueda y venta:** busca por código, OEM o nombre, mira el stock por sucursal y la ubicación, y vende. Para ver la pantalla del vendedor, sal y entra como `vendedor1`, que no ve costos.
-5. **Revertir el lote** (solo `admin`), si quieres empezar de nuevo. Se puede mientras ningún producto del lote se haya vendido ni movido.
-
-**Si algo se traba:**
-
-- **Las sesiones se cierran y el 2FA hay que enrolarlo de nuevo cada vez que se reinicia la API.** Sin llaves en `.env`, la API de desarrollo genera llaves nuevas en cada arranque. Para quitar el 2FA del admin:
-
-  ```bash
-  docker compose exec api node dist/cli/reset-mfa.js --username admin --confirm-host
-  ```
-
-- **Contraseña olvidada:** este comando muestra una temporal, que se cambia al entrar.
-
-  ```bash
-  docker compose exec api node dist/cli/reset-password.js --username vendedor1 --confirm-host
-  ```
-
-  `--confirm-host` hace falta porque, dentro de Docker, el host de la base (`db`) cuenta como no local.
-
-**Apagar:**
-
-- `docker compose down` apaga y conserva los datos.
-- `docker compose down -v` **borra la base**. Después hay que volver a cargar el seed.
-
-## Desarrollo
-
-```bash
+corepack enable
 pnpm install
 pnpm build
-pnpm typecheck
-pnpm lint
-pnpm format:check
-pnpm test        # unitarios
-pnpm test:int    # integración con PostgreSQL real (requiere Docker)
 ```
+
+`pnpm install` también activa el hook `pre-push` (`core.hooksPath`).
+
+**2. La base.** Levanta solo PostgreSQL del compose y copia el ejemplo de variables:
+
+```bash
+docker compose up -d db
+cp .env.example .env
+```
+
+En `.env`, reemplaza los `CAMBIAR` de `DATABASE_URL` y `MIGRATION_DATABASE_URL` por las contraseñas de la base. Sin `.env` al levantar el compose, son `dev_only_rw` y `dev_only_owner`; si definiste `APP_RW_PASSWORD` y `APP_OWNER_PASSWORD`, usa esas. Si cambiaste `DB_PORT`, cambia también el puerto de las dos URL.
+
+**3. Migraciones y datos:**
+
+```bash
+pnpm db:migrate
+pnpm db:seed:demo -- --yes-dev-seed
+```
+
+`pnpm db:seed:demo` es el mismo seed de demostración del arranque rápido. Para el de desarrollo, `pnpm db:seed -- --yes-dev-seed` («Datos iniciales»).
+
+**4. Con recarga automática**, en dos terminales:
+
+```bash
+pnpm --filter @sisrep/api dev
+pnpm --filter @sisrep/web dev
+```
+
+La web queda en http://localhost:5173 y la API, en http://localhost:3000.
+
+## Tests
+
+Son los mismos comandos que corre el CI (`.github/workflows/ci.yml`), en el mismo orden:
+
+```bash
+pnpm install --frozen-lockfile
+pnpm build:packages
+pnpm format:check
+pnpm check:lint-ignores   # el mismo `eslint .` de pnpm lint
+pnpm typecheck
+pnpm test                 # unitarios
+pnpm build
+pnpm verify:dist          # ningún build lleva helpers de test
+pnpm test:int             # integración con PostgreSQL real: requiere Docker
+```
+
+- **E2E** (Playwright contra la API real, con una base desechable):
+
+  ```bash
+  pnpm --filter @sisrep/api... build
+  scripts/e2e-db.sh .env.e2e
+  set -a && . ./.env.e2e && set +a
+  pnpm --filter @sisrep/web exec playwright install chromium
+  pnpm --filter @sisrep/web e2e
+  docker rm -f sisrep-e2e-db && rm .env.e2e
+  ```
+
+  `scripts/e2e-db.sh` es de bash: en Windows, córrelo en Git Bash.
+
+- **Rendimiento del buscador** (50.000 productos): `PERF_PRODUCT_COUNT=50000 PERF_RUNS=3 pnpm test:perf`.
+- **En una PC lenta o con poca memoria,** el contenedor de PostgreSQL de cada archivo de integración puede tardar más de lo que esperan los tests (120 s para arrancar y 180 s por hook). Para alargar las dos esperas:
+
+  ```bash
+  SISREP_TEST_DB_STARTUP_MS=540000 pnpm --filter @sisrep/api exec vitest run --config vitest.int.config.ts --no-file-parallelism --hookTimeout=700000
+  ```
+
+  `--no-file-parallelism` corre un archivo a la vez: más lento, pero con un solo contenedor por vez.
+
+- **Mutaciones:** desde `apps/api`, `node scripts/mutations.mjs [IDs]`. Comprueba que cada regla tenga un test que falle si se rompe. No corre en el CI.
+
+## Secretos y hook `pre-push`
 
 El hook `pre-push` revisa secretos con gitleaks 8.30.1, la misma versión que CI. Busca el binario en este orden:
 
@@ -121,15 +222,7 @@ Ese hook también rechaza el push directo a `main`. Es un freno local contra err
 
 El CI (`.github/workflows/ci.yml`) corre lo mismo en cada PR, más gitleaks, `pnpm audit` y osv-scanner. Las vulnerabilidades aceptadas temporalmente están en `osv-scanner.toml`, con motivo y fecha de vencimiento.
 
-Con recarga automática, fuera de Docker (la base del compose tiene que estar arriba; `DATABASE_URL` va en `.env`):
-
-```bash
-pnpm build:packages
-pnpm --filter @sisrep/api dev
-pnpm --filter @sisrep/web dev
-```
-
-### Orígenes permitidos (`AUTH_ALLOWED_ORIGINS`)
+## Orígenes permitidos (`AUTH_ALLOWED_ORIGINS`)
 
 Esta variable lista los orígenes de la web que pueden llamar a `/api/v1/auth`. **Los valores `http://localhost` de esta sección son solo para desarrollo en localhost.**
 
@@ -142,6 +235,8 @@ La cookie de refresh usa el prefijo `__Secure-` y funciona sobre `http://localho
 **En producción** la variable es obligatoria y debe llevar únicamente el origen HTTPS real de la web. La API exige que exista y que tenga formato válido, pero no rechaza un valor `localhost`: cuidarlo es parte del despliegue.
 
 ## Datos iniciales
+
+**Demostración:** `pnpm db:seed:demo -- --yes-dev-seed` («Arranque rápido», paso 3). Tiene las mismas guardias que el de desarrollo, y su contraseña sale de `SEED_DEMO_PASSWORD`.
 
 **Desarrollo:** `pnpm db:seed -- --yes-dev-seed` (requiere `DATABASE_URL` en `.env`, conectado como `app_rw`, y `NODE_ENV=development`).
 - Carga "Repuestos Demo" con el almacén central y 3 sucursales, los roles Admin, Vendedor y Almacenista, y un usuario por rol: `admin`, `vendedor1` y `almacen1`.
