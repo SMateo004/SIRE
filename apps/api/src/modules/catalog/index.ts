@@ -3,6 +3,8 @@ export { CatalogModule } from './internal/catalog.module.js';
 export { CatalogSettingsService } from './internal/catalog-settings.service.js';
 export {
   type Actor as CatalogActor,
+  BULK_INSERT_ROWS,
+  type BulkProductInput,
   type ProductRecord,
   ProductsService,
   translate as translateCatalogError,

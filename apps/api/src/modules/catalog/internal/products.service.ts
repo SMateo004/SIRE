@@ -72,6 +72,19 @@ export interface CreateProductInput {
   minMargin?: string | null | undefined;
 }
 
+/** Alta en bloque (importador): sin margen propio ni atributos, una ubicación en una sucursal. */
+export interface BulkProductInput {
+  sku?: string | undefined;
+  name: string;
+  brandId: string | null;
+  categoryId: string | null;
+  codes: readonly ProductCodeInput[];
+  location: string;
+}
+
+/** Filas por sentencia en el alta en bloque: lejos del tope de 65.535 parámetros de PostgreSQL. */
+export const BULK_INSERT_ROWS = 1000;
+
 export interface UpdateProductInput {
   name?: string | undefined;
   brandId?: string | null | undefined;
@@ -188,6 +201,79 @@ export class ProductsService {
       );
     }
     return { ...created, minMargin: await productMinMargin(tx, organizationId, productId) };
+  }
+
+  /**
+   * Alta de muchos productos nuevos en una sucursal, dentro de la transacción de quien llama (el
+   * importador, IMP-17). Hace lo mismo que createIn sin auditoría ni margen, con pocas sentencias:
+   * valida marcas, categorías y atributos una vez, e inserta productos, códigos y la ubicación de
+   * cada uno de a bloques. Devuelve los ids en el orden de entrada: salen de la base
+   * (uuid_generate_v7) antes de insertar, así el orden no depende del RETURNING.
+   */
+  async createManyIn(
+    tx: Transaction,
+    actor: Pick<Actor, 'organizationId'>,
+    branchId: string,
+    inputs: readonly BulkProductInput[],
+  ): Promise<string[]> {
+    if (inputs.length === 0) return [];
+    const organizationId = actor.organizationId;
+    await this.checkManyReferences(tx, organizationId, inputs);
+    const rules = await this.attributeRules(tx, organizationId);
+    for (const categoryId of new Set(inputs.map((i) => i.categoryId))) {
+      const result = validateAttributes({}, rules, categoryId);
+      if (!result.ok) throw new ValidationError(result.issues);
+    }
+    await this.assertActiveBranch(tx, organizationId, branchId);
+    const places = await this.zonesFor(
+      tx,
+      organizationId,
+      branchId,
+      inputs.map((i) => i.location),
+    );
+
+    const ids: string[] = [];
+    for (let start = 0; start < inputs.length; start += BULK_INSERT_ROWS) {
+      const chunk = inputs.slice(start, start + BULK_INSERT_ROWS);
+      const fresh = (
+        await tx.execute<{ id: string }>(
+          sql`select uuid_generate_v7()::text as id from generate_series(1, ${chunk.length})`,
+        )
+      ).rows.map((r) => r.id);
+      await tx.insert(product).values(
+        chunk.map((input, i) => ({
+          id: fresh[i]!,
+          organizationId,
+          sku: input.sku?.trim() ?? '',
+          name: input.name.trim(),
+          brandId: input.brandId,
+          categoryId: input.categoryId,
+          unitId: null,
+          attributes: {},
+        })),
+      );
+      const codes = chunk.flatMap((input, i) =>
+        input.codes.map((c) => ({
+          organizationId,
+          productId: fresh[i]!,
+          type: c.type,
+          code: c.code.trim(),
+        })),
+      );
+      for (let c = 0; c < codes.length; c += BULK_INSERT_ROWS) {
+        await tx.insert(productCode).values(codes.slice(c, c + BULK_INSERT_ROWS));
+      }
+      await tx.insert(productBranch).values(
+        chunk.map((input, i) => ({
+          organizationId,
+          productId: fresh[i]!,
+          branchId,
+          locationId: places.get(normalizeLocation(input.location))!,
+        })),
+      );
+      ids.push(...fresh);
+    }
+    return ids;
   }
 
   async update(actor: Actor, productId: string, input: UpdateProductInput): Promise<ProductRecord> {
@@ -347,6 +433,16 @@ export class ProductsService {
     attributes: Readonly<Record<string, unknown>>,
     categoryId: string | null,
   ): Promise<Record<string, AttributeValue>> {
+    const rules = await this.attributeRules(tx, organizationId);
+    const result = validateAttributes(attributes, rules, categoryId);
+    if (!result.ok) throw new ValidationError(result.issues);
+    return result.value;
+  }
+
+  private async attributeRules(
+    tx: Transaction,
+    organizationId: string,
+  ): Promise<AttributeDefinitionRule[]> {
     const definitions = await tx
       .select({
         id: attributeDefinition.id,
@@ -365,7 +461,7 @@ export class ProductsService {
       })
       .from(attributeDefinitionCategory)
       .where(eq(attributeDefinitionCategory.organizationId, organizationId));
-    const rules = definitions.map((d): AttributeDefinitionRule => ({
+    return definitions.map((d): AttributeDefinitionRule => ({
       key: d.key,
       label: d.label,
       dataType: d.dataType,
@@ -373,9 +469,102 @@ export class ProductsService {
       required: d.required,
       categoryIds: links.filter((l) => l.attributeId === d.id).map((l) => l.categoryId),
     }));
-    const result = validateAttributes(attributes, rules, categoryId);
-    if (!result.ok) throw new ValidationError(result.issues);
-    return result.value;
+  }
+
+  /** Marcas y categorías del alta en bloque: todas de la organización, o 422 con el campo. */
+  private async checkManyReferences(
+    tx: Transaction,
+    organizationId: string,
+    inputs: readonly BulkProductInput[],
+  ): Promise<void> {
+    const issues: ValidationIssue[] = [];
+    const check = async (
+      table: typeof brand | typeof category,
+      ids: readonly (string | null)[],
+      issue: ValidationIssue,
+    ) => {
+      const wanted = [...new Set(ids.filter((id): id is string => id !== null))];
+      if (wanted.length === 0) return;
+      const found = await tx
+        .select({ id: table.id })
+        .from(table)
+        .where(and(eq(table.organizationId, organizationId), inArray(table.id, wanted)));
+      if (found.length !== wanted.length) issues.push(issue);
+    };
+    await check(
+      brand,
+      inputs.map((i) => i.brandId),
+      { path: 'brandId', message: 'La marca no existe' },
+    );
+    await check(
+      category,
+      inputs.map((i) => i.categoryId),
+      { path: 'categoryId', message: 'La categoría no existe' },
+    );
+    if (issues.length > 0) throw new ValidationError(issues);
+  }
+
+  private async assertActiveBranch(
+    tx: Transaction,
+    organizationId: string,
+    branchId: string,
+  ): Promise<void> {
+    const [active] = await tx
+      .select({ id: branch.id })
+      .from(branch)
+      .where(
+        and(
+          eq(branch.organizationId, organizationId),
+          eq(branch.id, branchId),
+          eq(branch.active, true),
+        ),
+      );
+    if (!active) {
+      throw fail(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        'BRANCH_NOT_FOUND',
+        'La sucursal no existe o no está activa.',
+      );
+    }
+  }
+
+  /**
+   * Zonas de la sucursal por código normalizado: crea las que falten (D-07) y rechaza la ubicación
+   * virtual de tránsito, como assignLocations.
+   */
+  private async zonesFor(
+    tx: Transaction,
+    organizationId: string,
+    branchId: string,
+    texts: readonly string[],
+  ): Promise<Map<string, string>> {
+    const codes = [...new Set(texts.map(normalizeLocation))];
+    if (codes.some((code) => code === '')) {
+      throw new ValidationError([{ path: 'location', message: 'La ubicación es obligatoria' }]);
+    }
+    const places = new Map<string, string>();
+    for (let start = 0; start < codes.length; start += BULK_INSERT_ROWS) {
+      const slice = codes.slice(start, start + BULK_INSERT_ROWS);
+      await tx
+        .insert(location)
+        .values(slice.map((code) => ({ organizationId, branchId, code })))
+        .onConflictDoNothing();
+      const found = await tx
+        .select({ id: location.id, code: location.code, kind: location.kind })
+        .from(location)
+        .where(and(eq(location.branchId, branchId), inArray(location.code, slice)));
+      for (const place of found) {
+        if (place.kind !== 'ZONE') {
+          throw fail(
+            HttpStatus.UNPROCESSABLE_ENTITY,
+            'LOCATION_NOT_ZONE',
+            'La ubicación virtual de tránsito no se asigna a un producto.',
+          );
+        }
+        places.set(place.code, place.id);
+      }
+    }
+    return places;
   }
 
   private async insertCodes(

@@ -2,6 +2,8 @@
 export { InventoryModule } from './inventory.module.js';
 export { type MovementType } from './internal/movement-rules.js';
 export {
+  INITIAL_STOCK_ROWS,
+  type InitialStockInput,
   insufficientStock,
   type MovementInput,
   normalizeLocation,

@@ -29,6 +29,9 @@ test('ADMIN: configura márgenes, interruptor, impuestos y tipo de cambio, y ve 
     .getByRole('link', { name: 'Configuración' })
     .click();
   await expect(page.getByRole('heading', { level: 1, name: 'Configuración' })).toBeVisible();
+  // Cada formulario carga su valor al montar y, si la carga llega tarde, pisa lo que ya se
+  // escribió (la pantalla no marca cuándo terminó de cargar). Se espera a que la red quede quieta.
+  await page.waitForLoadState('networkidle');
 
   await test.step('márgenes e interruptor', async () => {
     const global = page.getByRole('form', { name: 'Margen mínimo global' });

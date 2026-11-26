@@ -69,6 +69,26 @@ export interface MovementInput {
   readonly userId: string;
 }
 
+/** Stock inicial en bloque (importador): productos sin historia en la sucursal, una entrada cada uno. */
+export interface InitialStockInput {
+  readonly organizationId: string;
+  readonly branchId: string;
+  readonly userId: string;
+  readonly reason: string;
+  readonly referenceType: string | null;
+  readonly referenceId: string | null;
+  readonly items: readonly {
+    readonly productId: string;
+    readonly quantity: string;
+    readonly unitCost: string;
+    /** Tiene que ser la ubicación que el producto ya tiene en la sucursal. */
+    readonly location: string;
+  }[];
+}
+
+/** Filas por sentencia del stock inicial en bloque: lejos del tope de parámetros de PostgreSQL. */
+export const INITIAL_STOCK_ROWS = 1000;
+
 export interface RecordedMovement {
   readonly movementId: string;
   readonly quantity: string;
@@ -89,6 +109,13 @@ export const insufficientStock = (available: string, requested: string) =>
     HttpStatus.CONFLICT,
     'INSUFFICIENT_STOCK',
     `No hay stock suficiente: hay ${available} y se pidieron ${requested}.`,
+  );
+
+const notNewProduct = () =>
+  new PublicHttpError(
+    HttpStatus.CONFLICT,
+    'INITIAL_STOCK_NOT_NEW',
+    'El stock inicial en bloque es solo para productos sin historia en la sucursal.',
   );
 
 const isNegativeBalance = (error: unknown): boolean => {
@@ -228,6 +255,139 @@ export class StockService {
       stockAfter: await this.stockOf(tx, input.productId, input.branchId),
       averageCost: costText(averageAfter),
     };
+  }
+
+  /**
+   * Stock inicial de muchos productos nuevos en una sucursal, en pocas sentencias (IMP-17). Deja lo
+   * mismo que recordMovement con INITIAL_STOCK sobre un producto sin historia: la fila de costo con
+   * el costo de la entrada como promedio, el movimiento (el trigger lleva el saldo) y el historial
+   * de costo con saldo anterior 0. Por eso solo acepta productos sin fila de costo ni movimientos en
+   * la sucursal: con historia, el promedio ponderado y el cerrojo se resuelven de a uno.
+   * El cerrojo de recordMovement se toma igual: la fila de costo se inserta aquí, y la inserción
+   * bloquea a cualquier otra transacción que quiera la misma fila hasta el commit.
+   */
+  async recordInitialStock(
+    tx: Transaction,
+    input: InitialStockInput,
+  ): Promise<{ movements: number; units: string }> {
+    const items = input.items;
+    if (items.length === 0) return { movements: 0, units: '0' };
+    for (const item of items) {
+      if (!isEntry(item.quantity) || /^0*(\.0*)?$/.test(item.quantity)) {
+        throw new PublicHttpError(
+          HttpStatus.UNPROCESSABLE_ENTITY,
+          'INVALID_QUANTITY',
+          'El stock inicial tiene que ser una cantidad mayor que 0.',
+        );
+      }
+    }
+    const [active] = await tx
+      .select({ active: branch.active })
+      .from(branch)
+      .where(and(eq(branch.id, input.branchId), eq(branch.organizationId, input.organizationId)));
+    if (!active) throw new NotFoundException();
+    if (!active.active) {
+      throw new PublicHttpError(
+        HttpStatus.CONFLICT,
+        'BRANCH_INACTIVE',
+        'La sucursal no está activa.',
+      );
+    }
+
+    let units = '0';
+    for (let start = 0; start < items.length; start += INITIAL_STOCK_ROWS) {
+      const chunk = items.slice(start, start + INITIAL_STOCK_ROWS);
+      const ids = chunk.map((i) => i.productId);
+      // Ubicación asignada de cada producto (de la organización) en la sucursal.
+      const placed = await tx
+        .select({ productId: productBranch.productId, id: location.id, code: location.code })
+        .from(productBranch)
+        .innerJoin(location, eq(location.id, productBranch.locationId))
+        .innerJoin(
+          product,
+          and(
+            eq(product.id, productBranch.productId),
+            eq(product.organizationId, input.organizationId),
+          ),
+        )
+        .where(
+          and(eq(productBranch.branchId, input.branchId), inArray(productBranch.productId, ids)),
+        );
+      const placeOf = new Map(placed.map((p) => [p.productId, p]));
+      for (const item of chunk) {
+        const place = placeOf.get(item.productId);
+        if (!place) {
+          throw new PublicHttpError(
+            HttpStatus.UNPROCESSABLE_ENTITY,
+            'LOCATION_REQUIRED',
+            'El producto no tiene ubicación en esta sucursal: indíquela para dar de alta stock.',
+          );
+        }
+        if (normalizeLocation(item.location) !== place.code) {
+          throw new PublicHttpError(
+            HttpStatus.CONFLICT,
+            'LOCATION_MISMATCH',
+            `El producto ya está en ${place.code} en esta sucursal. Cambiar de ubicación es una ` +
+              'reubicación, no se hace al dar de alta stock.',
+          );
+        }
+      }
+      // Sin historia en la sucursal: todo movimiento (recordMovement) crea antes la fila de costo,
+      // así que si ya hay una, o el mismo producto viene dos veces, la inserción la saltea y se
+      // rechaza. La fila nueva es además el cerrojo de recordMovement hasta el commit.
+      const averages = chunk.map((item) =>
+        weightedAverageCost({ stock: '0', average: null }, item.quantity, item.unitCost),
+      );
+      const costRows = await tx
+        .insert(productCost)
+        .values(
+          chunk.map((item, i) => ({
+            organizationId: input.organizationId,
+            productId: item.productId,
+            branchId: input.branchId,
+            averageCost: averages[i]!,
+          })),
+        )
+        .onConflictDoNothing()
+        .returning({ productId: productCost.productId });
+      if (costRows.length !== chunk.length) throw notNewProduct();
+
+      const movements = await tx
+        .insert(stockMovement)
+        .values(
+          chunk.map((item) => ({
+            organizationId: input.organizationId,
+            branchId: input.branchId,
+            productId: item.productId,
+            locationId: placeOf.get(item.productId)!.id,
+            type: 'INITIAL_STOCK' as const,
+            quantity: item.quantity,
+            unitCost: item.unitCost,
+            reason: input.reason,
+            referenceType: input.referenceType,
+            referenceId: input.referenceId,
+            reversesMovementId: null,
+            userId: input.userId,
+          })),
+        )
+        .returning({ id: stockMovement.id, productId: stockMovement.productId });
+      const movementOf = new Map(movements.map((m) => [m.productId, m.id]));
+      await tx.insert(costHistory).values(
+        chunk.map((item, i) => ({
+          organizationId: input.organizationId,
+          productId: item.productId,
+          branchId: input.branchId,
+          movementId: movementOf.get(item.productId)!,
+          previousAverage: null,
+          newAverage: averages[i]!,
+          quantityIn: item.quantity,
+          unitCostIn: item.unitCost,
+          stockBefore: '0',
+        })),
+      );
+      for (const item of chunk) units = addDecimals(units, item.quantity);
+    }
+    return { movements: items.length, units };
   }
 
   /**

@@ -142,6 +142,8 @@ export interface AppliedSummary {
 }
 
 const ROW_CHUNK = 1000;
+/** Filas por bloque al aplicar el lote (IMP-17): una sentencia por tabla y bloque. */
+export const IMPORT_APPLY_CHUNK = 1000;
 const IMPORT_REASON = (fileName: string) => `Inventario inicial: importación de ${fileName}`;
 const lowerKey = (text: string) => text.trim().toLowerCase();
 
@@ -350,6 +352,9 @@ export class ImportBatchService {
    * por fila con cantidad mayor que 0. Una falla a mitad no deja nada escrito. Dos aplicaciones del
    * mismo lote: el cerrojo del lote las ordena y la segunda recibe IMPORT_BATCH_APPLIED.
    */
+  /** Filas por bloque al aplicar (IMP-17). Los tests la bajan para tener varios bloques. */
+  applyChunkSize = IMPORT_APPLY_CHUNK;
+
   async apply(
     actor: ImportActor,
     batchId: string,
@@ -423,15 +428,17 @@ export class ImportBatchService {
           );
         }
 
-        const catalogActor = { organizationId: org, canEditMargins: false };
+        // Por bloques (IMP-17), dentro de esta misma transacción: o entra el lote entero o nada. Cada
+        // bloque crea sus productos, anota el producto en cada fila y da de alta el stock inicial.
         let units = 0;
         let movements = 0;
-        for (const row of toCreate) {
-          const data = row.data;
-          const created = await this.products.createIn(
+        for (let start = 0; start < toCreate.length; start += this.applyChunkSize) {
+          const chunk = toCreate.slice(start, start + this.applyChunkSize);
+          const ids = await this.products.createManyIn(
             tx,
-            catalogActor,
-            {
+            { organizationId: org },
+            batch.branchId,
+            chunk.map(({ data }) => ({
               ...(data.internalCode && { sku: data.internalCode }),
               name: data.name!,
               brandId: data.brand ? brandIds.get(lowerKey(data.brand))! : null,
@@ -442,32 +449,33 @@ export class ImportBatchService {
                   ? [{ type: 'SUPPLIER' as const, code: data.supplierCode }]
                   : []),
               ],
-              locations: [{ branchId: batch.branchId, location: data.location! }],
-            },
-            { audit: false },
+              location: data.location!,
+            })),
           );
-          await tx
-            .update(importBatchRow)
-            .set({ productId: created.id })
-            .where(eq(importBatchRow.id, row.id));
-          const quantity = Number(data.quantity);
-          if (quantity > 0) {
-            await this.stock.recordMovement(tx, {
-              organizationId: org,
-              branchId: batch.branchId,
-              productId: created.id,
-              type: 'INITIAL_STOCK',
-              quantity: String(quantity),
-              unitCost: data.unitCost,
-              location: data.location,
-              reason: IMPORT_REASON(batch.fileName),
-              referenceType: 'import_batch',
-              referenceId: batchId,
-              userId: actor.account.id,
-            });
-            units += quantity;
-            movements += 1;
-          }
+          await tx.execute(sql`
+            update import_batch_row r set product_id = v.product_id
+            from unnest(${pgArrayLiteral(chunk.map((row) => row.id))}::uuid[],
+                        ${pgArrayLiteral(ids)}::uuid[]) as v(row_id, product_id)
+            where r.id = v.row_id and r.batch_id = ${batchId}`);
+          const stocked = chunk
+            .map((row, i) => ({ row, productId: ids[i]! }))
+            .filter(({ row }) => Number(row.data.quantity) > 0);
+          const recorded = await this.stock.recordInitialStock(tx, {
+            organizationId: org,
+            branchId: batch.branchId,
+            userId: actor.account.id,
+            reason: IMPORT_REASON(batch.fileName),
+            referenceType: 'import_batch',
+            referenceId: batchId,
+            items: stocked.map(({ row, productId }) => ({
+              productId,
+              quantity: String(Number(row.data.quantity)),
+              unitCost: row.data.unitCost!,
+              location: row.data.location!,
+            })),
+          });
+          units += Number(recorded.units);
+          movements += recorded.movements;
         }
 
         const summary: AppliedSummary = {

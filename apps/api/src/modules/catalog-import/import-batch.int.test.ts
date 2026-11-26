@@ -10,6 +10,7 @@ import { csvLine, utf8 } from '../../testing/xlsx-builder.js';
 import { PRODUCT_COLUMNS } from './internal/columns.js';
 import {
   type AppliedSummary,
+  IMPORT_APPLY_CHUNK,
   type ImportActor,
   ImportBatchService,
 } from './internal/import-batch.service.js';
@@ -243,20 +244,23 @@ describe('importador: lote, validación en seco y aplicación a stock inicial', 
 
   it('una falla a mitad de la aplicación no deja nada escrito, y el lote se puede aplicar después', async () => {
     const batch = await dryRun([product('F-1'), product('F-2'), product('F-3')]);
-    // El kardex falla en la segunda fila, cuando la primera ya escribió producto y movimiento.
+    // Bloques de una fila: el kardex falla en el segundo, cuando el primero ya escribió producto y
+    // movimiento.
     const stock = f.app.get(StockService);
-    const real = stock.recordMovement.bind(stock);
+    const real = stock.recordInitialStock.bind(stock);
     let calls = 0;
-    const spy = vi.spyOn(stock, 'recordMovement').mockImplementation((tx, input) => {
+    const spy = vi.spyOn(stock, 'recordInitialStock').mockImplementation((tx, input) => {
       if (++calls === 2) throw new Error('falla provocada a mitad del lote');
       return real(tx, input);
     });
+    service.applyChunkSize = 1;
     try {
       await expect(applyWith(admin, batch.id, accept)).rejects.toThrow(
         'falla provocada a mitad del lote',
       );
     } finally {
       spy.mockRestore();
+      service.applyChunkSize = IMPORT_APPLY_CHUNK;
     }
     expect(calls).toBe(2);
     expect(await statusOf(batch.id)).toBe('VALIDATED');

@@ -1,7 +1,7 @@
 // Medición del importador con 50.000 filas (IMP-17): borrador (lectura, validación en seco y guardado
 // por partes) y aplicación (una transacción con productos, ubicaciones y stock inicial). Solo corre con
-// SISREP_PERF=1 y --silent=false (si no, Vitest no muestra los tiempos). No es un umbral: es lo que
-// hoy cuesta.
+// SISREP_PERF=1 y --silent=false (si no, Vitest no muestra los tiempos). La aplicación tiene un
+// umbral: menos de 3 minutos con 50.000 filas (pedido del responsable, 2026-11-23).
 import { describe, expect, it } from 'vitest';
 import { requestContext } from '../../infra/http/index.js';
 import { SC1, useIdorFixture } from '../../testing/idor-fixture.js';
@@ -11,6 +11,7 @@ import { type ImportActor, ImportBatchService } from './internal/import-batch.se
 
 const ROWS = Number(process.env.SISREP_PERF_ROWS ?? 50_000);
 const LOCATIONS = 200;
+const APPLY_LIMIT_SECONDS = 180;
 
 function fileWith(rows: number): Uint8Array {
   const lines = [csvLine(PRODUCT_COLUMNS.map((c) => c.header))];
@@ -82,6 +83,7 @@ describe.skipIf(!process.env.SISREP_PERF)(`importador con ${ROWS} filas`, () => 
         }),
       );
       const apply = seconds(t1);
+      if (ROWS === 50_000) expect(Number(apply)).toBeLessThan(APPLY_LIMIT_SECONDS);
       expect(applied).toMatchObject({ createdProducts: ROWS, movements: ROWS });
 
       const [check] = await f.q<{ stock: string; total: string }>(
