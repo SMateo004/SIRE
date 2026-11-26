@@ -69,12 +69,35 @@ const issues = (n: number, from = 0) => ({
   total: n,
 });
 
+// Trabajo de aplicación en segundo plano (MW-20).
+const job = (over: Record<string, unknown> = {}) => ({
+  id: '018f0000-0000-7000-8000-0000000000f1',
+  batchId: ID,
+  status: 'QUEUED',
+  totalRows: 3,
+  processedRows: 0,
+  summary: null,
+  error: null,
+  createdAt: '2026-11-24T14:00:00.000Z',
+  startedAt: null,
+  finishedAt: null,
+  ...over,
+});
+const SUCCEEDED = job({
+  status: 'SUCCEEDED',
+  processedRows: 3,
+  summary: { createdProducts: 3, skippedRows: 0, units: 9, movements: 3 },
+  finishedAt: '2026-11-24T14:01:00.000Z',
+});
+
 function setUp(permissions: string[], routes: Record<string, Handler> = {}) {
   return stubApi({
     'GET /auth/me': () => json(meBody(permissions, { branches: [SC1, SC2] })),
     'GET /importaciones': () => json([]),
     [`GET /importaciones/${ID}`]: () => json(batch()),
     [`GET /importaciones/${ID}/incidencias`]: () => json(issues(0)),
+    // Sin pedido de aplicación todavía.
+    [`GET /importaciones/${ID}/aplicacion`]: () => apiError(404, 'NOT_FOUND'),
     ...routes,
   });
 }
@@ -154,8 +177,13 @@ describe('pantalla de importación', () => {
     );
   });
 
-  it('aplicar pide aceptar antes las ubicaciones nuevas; manda las marcas tildadas', async () => {
+  it('aplicar pide aceptar antes las ubicaciones nuevas; manda las marcas tildadas y muestra el progreso hasta el final', async () => {
     let accepted: string[] = [];
+    // Lo que devuelve cada consulta del trabajo, en orden; la última se repite.
+    const polls = [
+      job({ status: 'RUNNING', processedRows: 1, startedAt: '2026-11-24T14:00:01.000Z' }),
+    ];
+    let applied = false;
     const api = setUp([...IMPORTER, 'producto.ver_costo'], {
       'GET /importaciones': () => json([header]),
       [`GET /importaciones/${ID}`]: () => json(batch({ acceptedLocations: accepted })),
@@ -163,8 +191,12 @@ describe('pantalla de importación', () => {
         accepted = (r.body as { locations: string[] }).locations;
         return json(batch({ acceptedLocations: accepted }));
       },
-      [`POST /importaciones/${ID}/aplicar`]: () =>
-        json({ createdProducts: 3, skippedRows: 0, units: 9, movements: 3 }),
+      [`POST /importaciones/${ID}/aplicar`]: () => {
+        applied = true;
+        return json(job(), 202);
+      },
+      [`GET /importaciones/${ID}/aplicacion`]: () =>
+        applied ? json(polls.length > 1 ? polls.shift() : polls[0]) : apiError(404, 'NOT_FOUND'),
     });
     await openScreen('/importacion', 'Importación');
     fireEvent.click(await screen.findByRole('button', { name: 'Ver repuestos.xlsx' }));
@@ -184,13 +216,100 @@ describe('pantalla de importación', () => {
 
     fireEvent.click(within(panel).getByLabelText('Marca Nueva (2 filas)'));
     fireEvent.click(apply);
+    // En cola y después corriendo: el progreso se ve y no se puede pedir otra vez.
+    expect(await within(panel).findByText('Aplicando el lote: 0 de 3 filas.')).toBeTruthy();
+    expect(apply).toHaveProperty('disabled', true);
     expect(
-      await screen.findByText('Lote aplicado: 3 productos y 3 movimientos de stock inicial.'),
+      await within(panel).findByText('Aplicando el lote: 1 de 3 filas.', {}, { timeout: 3000 }),
     ).toBeTruthy();
+    const bar = within(panel).getByRole('progressbar', { name: 'Progreso de la aplicación' });
+    expect(bar.getAttribute('value')).toBe('1');
+    expect(bar.getAttribute('max')).toBe('3');
+
+    const batchReads = () =>
+      api.requests('GET', `/importaciones/${ID}`).filter((r) => r.path === `/importaciones/${ID}`)
+        .length;
+    const readsBefore = batchReads();
+    polls.push(SUCCEEDED);
+    expect(
+      await screen.findByText(
+        'Lote aplicado: 3 productos y 3 movimientos de stock inicial.',
+        {},
+        { timeout: 3000 },
+      ),
+    ).toBeTruthy();
+    expect(within(panel).queryByRole('progressbar')).toBeNull();
+    // Al terminar se vuelve a leer el lote (y el historial).
+    await waitFor(() => expect(batchReads()).toBeGreaterThan(readsBefore));
     expect(api.requests('POST', `/importaciones/${ID}/aplicar`)[0]!.body).toEqual({
       acceptBrands: ['Marca Nueva'],
       acceptCategories: [],
     });
+    // Terminado, se deja de consultar.
+    const asked = api.requests('GET', `/importaciones/${ID}/aplicacion`).length;
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    expect(api.requests('GET', `/importaciones/${ID}/aplicacion`)).toHaveLength(asked);
+  });
+
+  it('si la aplicación falla, muestra el motivo del trabajo y se puede volver a aplicar', async () => {
+    setUp(IMPORTER, {
+      'GET /importaciones': () => json([header]),
+      [`GET /importaciones/${ID}`]: () =>
+        json(batch({ acceptedLocations: ['A-1', 'B-2'], newBrands: [] })),
+      [`POST /importaciones/${ID}/aplicar`]: () => json(job(), 202),
+      [`GET /importaciones/${ID}/aplicacion`]: () =>
+        json(
+          job({
+            status: 'FAILED',
+            error: {
+              code: 'IMPORT_APPLY_FAILED',
+              message: 'No se pudo aplicar el lote: no se cargó nada. Vuelve a intentarlo.',
+            },
+            finishedAt: '2026-11-24T14:01:00.000Z',
+          }),
+        ),
+    });
+    await openScreen('/importacion', 'Importación');
+    fireEvent.click(await screen.findByRole('button', { name: 'Ver repuestos.xlsx' }));
+    const panel = await screen.findByRole('article', { name: 'Lote repuestos.xlsx' });
+    // El último intento ya había fallado: se informa al abrir el lote.
+    expect(
+      await within(panel).findByText(
+        'No se pudo aplicar el lote: no se cargó nada. Vuelve a intentarlo.',
+      ),
+    ).toBeTruthy();
+    const apply = within(panel).getByRole('button', { name: 'Aplicar lote' });
+    expect(apply).toHaveProperty('disabled', false);
+    fireEvent.click(apply);
+    expect(await within(panel).findByText('Aplicando el lote: 0 de 3 filas.')).toBeTruthy();
+    expect(
+      await within(panel).findByText(
+        'No se pudo aplicar el lote: no se cargó nada. Vuelve a intentarlo.',
+        {},
+        { timeout: 3000 },
+      ),
+    ).toBeTruthy();
+    expect(apply).toHaveProperty('disabled', false);
+  });
+
+  it('al abrir un lote que se está aplicando, se ve el progreso sin volver a pedirlo', async () => {
+    const api = setUp(IMPORTER, {
+      'GET /importaciones': () => json([header]),
+      [`GET /importaciones/${ID}`]: () => json(batch({ acceptedLocations: ['A-1', 'B-2'] })),
+      [`GET /importaciones/${ID}/aplicacion`]: () =>
+        json(job({ status: 'RUNNING', totalRows: 50000, processedRows: 12000 })),
+    });
+    await openScreen('/importacion', 'Importación');
+    fireEvent.click(await screen.findByRole('button', { name: 'Ver repuestos.xlsx' }));
+    const panel = await screen.findByRole('article', { name: 'Lote repuestos.xlsx' });
+    expect(
+      await within(panel).findByText('Aplicando el lote: 12.000 de 50.000 filas.'),
+    ).toBeTruthy();
+    expect(within(panel).getByRole('button', { name: 'Aplicar lote' })).toHaveProperty(
+      'disabled',
+      true,
+    );
+    expect(api.requests('POST', `/importaciones/${ID}/aplicar`)).toHaveLength(0);
   });
 
   it('sin producto.ver_costo no se muestra el total valorizado, aunque llegara', async () => {

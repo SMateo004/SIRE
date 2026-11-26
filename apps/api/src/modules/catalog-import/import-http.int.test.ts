@@ -79,6 +79,20 @@ describe('importador por HTTP: borrador, aplicación y reversión', () => {
        where p.sku = $1 order by m.created_at`,
       [sku],
     );
+  // Aplicar responde 202 y corre en segundo plano (MW-20): se espera a que el trabajo termine.
+  const applyAndWait = async (id: string, token: string) => {
+    const res = await f.request('POST', `/api/v1/importaciones/${id}/aplicar`, token, {
+      acceptBrands: [],
+      acceptCategories: [],
+    });
+    if (res.statusCode !== 202) return res;
+    for (let i = 0; i < 200; i++) {
+      const job = await f.get(`/api/v1/importaciones/${id}/aplicacion`, token);
+      if (['SUCCEEDED', 'FAILED'].includes(job.json<{ status: string }>().status)) return job;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error('La aplicación no terminó');
+  };
   const stockOf = async (sku: string) => {
     const [row] = await f.q<{ stock: string | null; total: string | null }>(
       `select (select sum(b.quantity)::text from stock_balance b where b.product_id = p.id) as stock,
@@ -251,9 +265,12 @@ describe('importador por HTTP: borrador, aplicación y reversión', () => {
       { reason: null, after: { acceptedLocations: ['AP-1', 'AP-2'] } },
     ]);
 
-    const done = await apply();
+    const done = await applyAndWait(batch.id, importer);
     expect(done.statusCode, done.body).toBe(200);
-    expect(done.json()).toEqual({ createdProducts: 2, skippedRows: 0, units: 4, movements: 1 });
+    expect(done.json()).toMatchObject({
+      status: 'SUCCEEDED',
+      summary: { createdProducts: 2, skippedRows: 0, units: 4, movements: 1 },
+    });
     expect(await audits('import.applied', batch.id)).toHaveLength(1);
     expect((await apply()).statusCode).toBe(409);
     const late = await f.request(
@@ -330,14 +347,7 @@ describe('importador por HTTP: borrador, aplicación y reversión', () => {
     await f.request('POST', `/api/v1/importaciones/${batch.id}/ubicaciones`, admin, {
       locations: ['http-1'],
     });
-    expect(
-      (
-        await f.request('POST', `/api/v1/importaciones/${batch.id}/aplicar`, admin, {
-          acceptBrands: [],
-          acceptCategories: [],
-        })
-      ).statusCode,
-    ).toBe(200);
+    expect((await applyAndWait(batch.id, admin)).json()).toMatchObject({ status: 'SUCCEEDED' });
     const [b1] = await f.q<{ id: string }>("select id from product where sku = 'B-1'");
     await f.request('POST', `/api/v1/productos/${b1!.id}/precio`, admin, { price: '100' });
     const sale = await f.request('POST', '/api/v1/ventas', admin, {
@@ -364,10 +374,7 @@ describe('importador por HTTP: borrador, aplicación y reversión', () => {
     await f.request('POST', `/api/v1/importaciones/${batch.id}/ubicaciones`, admin, {
       locations: ['http-1'],
     });
-    await f.request('POST', `/api/v1/importaciones/${batch.id}/aplicar`, admin, {
-      acceptBrands: [],
-      acceptCategories: [],
-    });
+    expect((await applyAndWait(batch.id, admin)).json()).toMatchObject({ status: 'SUCCEEDED' });
     const [c1] = await f.q<{ id: string }>("select id from product where sku = 'C-1'");
     await f.request('POST', `/api/v1/productos/${c1!.id}/precio`, admin, { price: '100' });
 

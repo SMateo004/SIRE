@@ -39,6 +39,16 @@ const batchDetail = batchHeader.extend({
     canApply: z.boolean(),
   }),
 });
+// Aplicación en segundo plano (MW-20): POST /aplicar responde 202 con el trabajo.
+const applyJob = z.object({
+  id: z.string(),
+  batchId: z.string(),
+  status: z.enum(['QUEUED', 'RUNNING', 'SUCCEEDED', 'FAILED']),
+  totalRows: z.number(),
+  processedRows: z.number(),
+  summary: applied.nullable(),
+  error: z.object({ code: z.string(), message: z.string() }).nullable(),
+});
 const issuesPage = z.object({
   items: z.array(
     z.object({
@@ -56,6 +66,7 @@ export type ImportBatch = z.infer<typeof batchHeader>;
 export type ImportBatchDetail = z.infer<typeof batchDetail>;
 export type ImportIssuesPage = z.infer<typeof issuesPage>;
 export type AppliedSummary = z.infer<typeof applied>;
+export type ApplyJob = z.infer<typeof applyJob>;
 
 /** La plantilla que se descarga desde la pantalla (copia de docs/plantillas). */
 export const TEMPLATE_URL = '/plantilla-productos.xlsx';
@@ -103,8 +114,12 @@ export const applyImport = (
   authedRequest(`/importaciones/${encodeURIComponent(id)}/aplicar`, {
     method: 'POST',
     body,
-    schema: applied,
+    schema: applyJob,
   });
+
+/** El último pedido de aplicación del lote; 404 si nunca se pidió. */
+export const fetchApplyJob = (id: string) =>
+  authedRequest(`/importaciones/${encodeURIComponent(id)}/aplicacion`, { schema: applyJob });
 
 export const revertImport = (id: string, reason: string) =>
   authedRequest(`/importaciones/${encodeURIComponent(id)}/revertir`, {

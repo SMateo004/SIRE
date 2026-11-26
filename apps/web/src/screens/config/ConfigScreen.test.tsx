@@ -261,4 +261,58 @@ describe('configuración del ADMIN', () => {
     expect(api.requests('GET', '/configuracion/margen')).toHaveLength(0);
     expect(api.requests('GET', '/configuracion/impuestos')).toHaveLength(0);
   });
+
+  it('una carga que llega tarde no pisa lo que el usuario ya editó; lo no tocado sí se carga', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const late =
+      (body: unknown): Handler =>
+      async () => {
+        await gate;
+        return json(body);
+      };
+    const api = setUp(ALL, {
+      'GET /configuracion/margen': late({
+        globalMinMargin: '0.2000',
+        belowMarginRequiresAuthorization: false,
+      }),
+      'GET /categorias': late([{ ...FRENOS, minMargin: '0.2500' }]),
+      'GET /configuracion/impuestos': late(DEFAULT_TAXES),
+      'PUT /configuracion/margen-global': () =>
+        json({ globalMinMargin: '0.2500', belowMarginRequiresAuthorization: false }),
+    });
+    await openScreen('/configuracion', 'Configuración');
+    const global = await section('Margen mínimo global');
+    const margin = within(global).getByLabelText<HTMLInputElement>('Margen mínimo global (%)');
+    fireEvent.change(margin, { target: { value: '25' } });
+    const box = within(await section('Venta bajo el margen')).getByRole<HTMLInputElement>(
+      'checkbox',
+      { name: 'Vender bajo el margen mínimo pide autorización' },
+    );
+    fireEvent.click(box);
+    const taxes = await section('Impuestos');
+    const iva = within(taxes).getByLabelText<HTMLInputElement>('IVA (%)');
+    fireEvent.change(iva, { target: { value: '14' } });
+
+    release();
+    // La carga terminó: lo que nadie tocó toma el valor cargado.
+    const it = within(taxes).getByLabelText<HTMLInputElement>('IT (%)');
+    await waitFor(() => expect(it.value).toBe('3'));
+    const frenos = within(
+      await section('Margen mínimo por categoría'),
+    ).getByLabelText<HTMLInputElement>('Margen de Frenos (%)');
+    expect(frenos.value).toBe('25');
+    // Lo editado antes de que llegara la carga se queda.
+    expect(margin.value).toBe('25');
+    expect(box.checked).toBe(true);
+    expect(iva.value).toBe('14');
+
+    fireEvent.click(within(global).getByRole('button', { name: 'Guardar margen global' }));
+    expect(await within(global).findByText('Guardado: 25 %.')).toBeTruthy();
+    expect(api.requests('PUT', '/configuracion/margen-global')[0]!.body).toEqual({
+      minMargin: '0.2500',
+    });
+  });
 });

@@ -59,6 +59,7 @@ const EXPECTED = {
   'GET importaciones': 'permission:importacion.ejecutar',
   'GET importaciones/:id': 'permission:importacion.ejecutar',
   'GET importaciones/:id/incidencias': 'permission:importacion.ejecutar',
+  'GET importaciones/:id/aplicacion': 'permission:importacion.ejecutar',
   'POST importaciones/:id/ubicaciones': 'permission:importacion.ejecutar',
   'POST importaciones/:id/aplicar': 'permission:importacion.ejecutar',
   'POST importaciones/:id/revertir': 'permission:importacion.revertir',

@@ -31,6 +31,7 @@ Estado: **creada** = existe en las migraciones 0000–0003; **planificada** = no
 | producto_compatibilidad | `product_compatibility` | creada (0013) | 4 |
 | producto_equivalencia (y su vista en los dos sentidos) | `product_equivalence`, `product_equivalence_view` | creadas (0013) | 4 |
 | lote de importación / filas / incidencias | `import_batch`, `import_batch_row`, `import_row_issue` | creadas (0021) | 4 |
+| aplicación del lote en segundo plano | `import_apply_job` | creada (0024) | 4 |
 | ubicacion | `location` | creada (0014) | 5 |
 | producto_sucursal | `product_branch` | creada (0014) | 5 |
 | stock_saldo | `stock_balance` | creada (0014) | 5 |

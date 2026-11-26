@@ -85,6 +85,68 @@ export const importBatch = pgTable(
   ],
 );
 
+export const importApplyJobStatus = pgEnum('import_apply_job_status', [
+  'QUEUED',
+  'RUNNING',
+  'SUCCEEDED',
+  'FAILED',
+]);
+
+// Aplicación del lote en segundo plano (MW-20). Tabla aparte del lote: la aplicación tiene el lote
+// bloqueado en su transacción, y el progreso se escribe fuera de ella para que se vea mientras corre.
+// SUCCEEDED se escribe en la misma transacción que aplica el lote.
+export const importApplyJob = pgTable(
+  'import_apply_job',
+  {
+    id: id(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organization.id),
+    batchId: uuid()
+      .notNull()
+      .references(() => importBatch.id),
+    status: importApplyJobStatus().notNull(),
+    // Filas que crean producto (las demás se omiten) y cuántas van.
+    totalRows: integer().notNull(),
+    processedRows: integer().notNull().default(0),
+    // Conteo de lo aplicado, al terminar bien.
+    summary: jsonb(),
+    // Al fallar: código y mensaje para la pantalla, nunca el detalle interno.
+    errorCode: text(),
+    errorMessage: text(),
+    requestedByUserId: uuid()
+      .notNull()
+      .references(() => appUser.id),
+    createdAt: createdAt(),
+    startedAt: timestamp({ withTimezone: true }),
+    finishedAt: timestamp({ withTimezone: true }),
+  },
+  (t) => [
+    // Un solo trabajo en curso por lote.
+    uniqueIndex('import_apply_job_active_uq')
+      .on(t.batchId)
+      .where(sql`${t.status} IN ('QUEUED', 'RUNNING')`),
+    index('import_apply_job_batch_idx').on(t.batchId, t.createdAt),
+    check(
+      'import_apply_job_progress_ck',
+      sql`${t.processedRows} >= 0 AND ${t.processedRows} <= ${t.totalRows}`,
+    ),
+    check(
+      'import_apply_job_finished_ck',
+      sql`(${t.status} IN ('SUCCEEDED', 'FAILED')) = (${t.finishedAt} IS NOT NULL)`,
+    ),
+    check(
+      'import_apply_job_summary_ck',
+      sql`(${t.status} = 'SUCCEEDED') = (${t.summary} IS NOT NULL)`,
+    ),
+    check(
+      'import_apply_job_error_ck',
+      sql`(${t.status} = 'FAILED') = (${t.errorCode} IS NOT NULL)
+        AND (${t.errorCode} IS NULL) = (${t.errorMessage} IS NULL)`,
+    ),
+  ],
+);
+
 export const importBatchRow = pgTable(
   'import_batch_row',
   {

@@ -3,6 +3,8 @@ import type { Me } from '../../api/counter';
 import {
   acceptImportLocations,
   applyImport,
+  type ApplyJob,
+  fetchApplyJob,
   fetchImport,
   fetchImportIssues,
   fetchImports,
@@ -29,6 +31,11 @@ export function ImportScreen() {
 }
 
 const ISSUES_PAGE = 50;
+/** Cada cuánto se consulta una aplicación en curso. */
+export const APPLY_POLL_MS = 1000;
+const count = new Intl.NumberFormat('es-BO');
+const isActive = (job: ApplyJob | null): job is ApplyJob =>
+  job !== null && (job.status === 'QUEUED' || job.status === 'RUNNING');
 
 /** Columnas de la plantilla, como las ve quien llenó el archivo. */
 export const FIELD_LABELS: Record<string, string> = {
@@ -220,11 +227,12 @@ function BatchPanel({
 }) {
   const [batch, setBatch] = useState<ImportBatchDetail | null>(null);
   const [notice, setNotice] = useState('');
-  const [done, setDone] = useState('');
   const [brands, setBrands] = useState<string[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
   const [locations, setLocations] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  // Aplicación en segundo plano (MW-20): el último pedido del lote, si hay.
+  const [job, setJob] = useState<ApplyJob | null>(null);
 
   useEffect(() => {
     let mounted = true;
@@ -236,6 +244,40 @@ function BatchPanel({
       mounted = false;
     };
   }, [batchId, version]);
+
+  // Al abrir el lote: si se está aplicando (o el último intento falló), se ve sin volver a pedirlo.
+  // Un 404 es que nunca se pidió aplicarlo.
+  useEffect(() => {
+    let mounted = true;
+    fetchApplyJob(batchId).then(
+      (j) => mounted && setJob(j),
+      () => undefined,
+    );
+    return () => {
+      mounted = false;
+    };
+  }, [batchId]);
+
+  // Mientras el trabajo está en curso se consulta cada APPLY_POLL_MS; al terminar, se vuelve a leer
+  // el lote y el historial. Una consulta fallida se reintenta.
+  useEffect(() => {
+    if (!job || !isActive(job)) return;
+    let mounted = true;
+    const timer = setTimeout(() => {
+      fetchApplyJob(batchId).then(
+        (next) => {
+          if (!mounted) return;
+          setJob(next);
+          if (!isActive(next)) onChanged();
+        },
+        () => mounted && setJob({ ...job }),
+      );
+    }, APPLY_POLL_MS);
+    return () => {
+      mounted = false;
+      clearTimeout(timer);
+    };
+  }, [job, batchId, onChanged]);
 
   if (!batch) {
     return <Notice tone="danger">{notice}</Notice>;
@@ -275,8 +317,22 @@ function BatchPanel({
         )}
         {batch.revertReason && <li>{`Revertido: ${batch.revertReason}`}</li>}
       </ul>
-      <Notice tone="danger">{notice}</Notice>
-      {done && <p role="status">{done}</p>}
+      <Notice tone="danger">
+        {notice || (job?.status === 'FAILED' ? job.error?.message : '')}
+      </Notice>
+      {isActive(job) && (
+        <div className={styles.progress}>
+          <p role="status">{`Aplicando el lote: ${count.format(job.processedRows)} de ${count.format(job.totalRows)} filas.`}</p>
+          <progress
+            aria-label="Progreso de la aplicación"
+            max={Math.max(job.totalRows, 1)}
+            value={job.processedRows}
+          />
+        </div>
+      )}
+      {job?.status === 'SUCCEEDED' && job.summary && (
+        <p role="status">{`Lote aplicado: ${job.summary.createdProducts} productos y ${job.summary.movements} movimientos de stock inicial.`}</p>
+      )}
 
       {pending && batch.newLocations.length > 0 && (
         <fieldset className={styles.choices}>
@@ -334,17 +390,15 @@ function BatchPanel({
             <p className={styles.help}>Acepta las ubicaciones nuevas antes de aplicar.</p>
           )}
           <Button
-            disabled={busy || pendingLocations.length > 0}
+            disabled={busy || isActive(job) || pendingLocations.length > 0}
             onClick={() =>
               void run(async () => {
-                const result = await applyImport(batch.id, {
-                  acceptBrands: brands,
-                  acceptCategories: categories,
-                });
-                setDone(
-                  `Lote aplicado: ${result.createdProducts} productos y ${result.movements} movimientos de stock inicial.`,
+                setJob(
+                  await applyImport(batch.id, {
+                    acceptBrands: brands,
+                    acceptCategories: categories,
+                  }),
                 );
-                onChanged();
               }, 'No se pudo aplicar el lote.')
             }
           >

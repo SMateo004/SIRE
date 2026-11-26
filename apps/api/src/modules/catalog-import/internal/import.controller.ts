@@ -88,6 +88,18 @@ const batchHeader = z.object({
   revertedAt: z.string().nullable(),
   revertReason: z.string().nullable(),
 });
+const applyJob = z.object({
+  id: z.string(),
+  batchId: z.string(),
+  status: z.enum(['QUEUED', 'RUNNING', 'SUCCEEDED', 'FAILED']),
+  totalRows: z.number().describe('Filas que crean producto'),
+  processedRows: z.number(),
+  summary: applied.nullable(),
+  error: z.object({ code: z.string(), message: z.string() }).nullable(),
+  createdAt: z.string(),
+  startedAt: z.string().nullable(),
+  finishedAt: z.string().nullable(),
+});
 const batchDetail = batchHeader.extend({
   summary: z.object({
     status: z.string(),
@@ -221,17 +233,18 @@ export class ImportController {
   }
 
   @Post(':id/aplicar')
-  @HttpCode(200)
+  @HttpCode(202)
   @RequirePermission('importacion.ejecutar')
   @ApiDoc({
     summary:
-      'Aplica el lote en una transacción: productos, ubicación y stock inicial (INITIAL_STOCK)',
+      'Pide aplicar el lote en segundo plano (una transacción: productos, ubicación y stock inicial). El estado se consulta en GET /importaciones/:id/aplicacion',
     tags: ['importación'],
     body: applyBody,
     responses: {
-      200: { description: 'Conteo de lo aplicado', schema: applied },
+      202: { description: 'El trabajo, en cola', schema: applyJob },
       409: {
-        description: 'Con errores, ya aplicado, o marcas, categorías o ubicaciones sin aceptar',
+        description:
+          'Con errores, ya aplicado, ya aplicándose, o marcas, categorías o ubicaciones sin aceptar',
       },
     },
   })
@@ -240,7 +253,24 @@ export class ImportController {
     @Param(new ZodPipe(idParams)) params: { id: string },
     @Body(new ZodPipe(applyBody)) body: z.output<typeof applyBody>,
   ) {
-    return this.imports.apply(actorOf(request), params.id, body);
+    return this.imports.requestApply(actorOf(request), params.id, body);
+  }
+
+  @Get(':id/aplicacion')
+  @RequirePermission('importacion.ejecutar')
+  @ApiDoc({
+    summary: 'Estado y progreso del último pedido de aplicación del lote',
+    tags: ['importación'],
+    responses: {
+      200: { description: 'El trabajo', schema: applyJob },
+      404: { description: 'El lote no existe o nunca se pidió aplicarlo' },
+    },
+  })
+  applyStatus(
+    @Req() request: FastifyRequest,
+    @Param(new ZodPipe(idParams)) params: { id: string },
+  ) {
+    return this.imports.applyStatus(actorOf(request), params.id);
   }
 
   @Post(':id/revertir')

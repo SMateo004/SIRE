@@ -250,6 +250,7 @@ describe('barrido dinámico de cost* y margin* (B6-14)', () => {
     const withData: Record<string, string> = {
       'importaciones/:id': `importaciones/${batchId}`,
       'importaciones/:id/incidencias': `importaciones/${batchId}/incidencias`,
+      'importaciones/:id/aplicacion': `importaciones/${batchId}/aplicacion`,
       'catalog/search': 'catalog/search?q=filtro%20barrido',
       'catalog/products/:id/equivalents': `catalog/products/${twinId}/equivalents`,
       'productos/:id/kardex': `productos/${productId}/kardex?branchId=${sc1!.id}`,

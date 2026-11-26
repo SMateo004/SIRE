@@ -1,7 +1,9 @@
 // Medición del importador con 50.000 filas (IMP-17): borrador (lectura, validación en seco y guardado
-// por partes) y aplicación (una transacción con productos, ubicaciones y stock inicial). Solo corre con
-// SISREP_PERF=1 y --silent=false (si no, Vitest no muestra los tiempos). La aplicación tiene un
-// umbral: menos de 3 minutos con 50.000 filas (pedido del responsable, 2026-11-23).
+// por partes), aplicación en segundo plano (MW-20: el ensayo que precede al 202 y el trabajo hasta
+// SUCCEEDED, una transacción con productos, ubicaciones y stock inicial) y reversión (anula cada stock
+// inicial). Solo corre con SISREP_PERF=1 y --silent=false (si no, Vitest no muestra los tiempos). La
+// aplicación tiene un umbral: menos de 3 minutos con 50.000 filas (pedido del responsable,
+// 2026-11-23). La reversión se mide sin umbral.
 import { describe, expect, it } from 'vitest';
 import { requestContext } from '../../infra/http/index.js';
 import { SC1, useIdorFixture } from '../../testing/idor-fixture.js';
@@ -38,7 +40,7 @@ describe.skipIf(!process.env.SISREP_PERF)(`importador con ${ROWS} filas`, () => 
   const f = useIdorFixture();
 
   it(
-    'borrador y aplicación',
+    'borrador, aplicación en segundo plano y reversión',
     async () => {
       const service = f.app.get(ImportBatchService);
       const [role] = await f.q<{ id: string }>("select id from role where system_key = 'ADMIN'");
@@ -60,6 +62,15 @@ describe.skipIf(!process.env.SISREP_PERF)(`importador con ${ROWS} filas`, () => 
           fn,
         );
 
+      const balanceIsSumOfMovements = async () => {
+        const [check] = await f.q<{ stock: string; total: string }>(
+          `select (select sum(quantity)::text from stock_balance where branch_id = $1) as stock,
+                  (select sum(quantity)::text from stock_movement where branch_id = $1) as total`,
+          [SC1.id],
+        );
+        expect(check!.stock).toBe(check!.total);
+      };
+
       const bytes = fileWith(ROWS);
       const t0 = performance.now();
       const batch = await as(() =>
@@ -75,26 +86,46 @@ describe.skipIf(!process.env.SISREP_PERF)(`importador con ${ROWS} filas`, () => 
           batch.newLocations.map((l) => l.name),
         ),
       );
+      // Como la ruta: el pedido ensaya y responde con el trabajo; después se consulta hasta el final.
       const t1 = performance.now();
-      const applied = await as(() =>
-        service.apply(actor, batch.id, {
+      const job = await as(() =>
+        service.requestApply(actor, batch.id, {
           acceptBrands: batch.newBrands.map((b) => b.name),
           acceptCategories: batch.newCategories.map((c) => c.name),
         }),
       );
+      const accepted = seconds(t1);
+      let state = job;
+      while (state.status === 'QUEUED' || state.status === 'RUNNING') {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        state = await as(() => service.applyStatus(actor, batch.id));
+      }
       const apply = seconds(t1);
+      expect(state).toMatchObject({
+        status: 'SUCCEEDED',
+        processedRows: ROWS,
+        summary: { createdProducts: ROWS, movements: ROWS },
+      });
       if (ROWS === 50_000) expect(Number(apply)).toBeLessThan(APPLY_LIMIT_SECONDS);
-      expect(applied).toMatchObject({ createdProducts: ROWS, movements: ROWS });
+      await balanceIsSumOfMovements();
 
-      const [check] = await f.q<{ stock: string; total: string }>(
-        `select (select sum(quantity)::text from stock_balance where branch_id = $1) as stock,
-                (select sum(quantity)::text from stock_movement where branch_id = $1) as total`,
-        [SC1.id],
+      const t2 = performance.now();
+      const reverted = await as(() => service.revert(actor, batch.id, 'Medición de la reversión'));
+      const revert = seconds(t2);
+      expect(reverted).toEqual({ cancelledMovements: ROWS, discontinuedProducts: ROWS });
+      await balanceIsSumOfMovements();
+      const [left] = await f.q<{ units: string | null }>(
+        `select sum(b.quantity)::text as units from stock_balance b
+         join import_batch_row r on r.product_id = b.product_id
+         where r.batch_id = $1`,
+        [batch.id],
       );
-      expect(check!.stock).toBe(check!.total);
+      expect(Number(left!.units)).toBe(0);
+
       console.info(
         `MEDICION importador: ${ROWS} filas, ${(bytes.length / 1024 / 1024).toFixed(1)} MB; ` +
-          `borrador ${draft} s; aplicación ${apply} s`,
+          `borrador ${draft} s; aplicación: 202 en ${accepted} s, terminada en ${apply} s; ` +
+          `reversión ${revert} s`,
       );
     },
     3 * 60 * 60 * 1000,

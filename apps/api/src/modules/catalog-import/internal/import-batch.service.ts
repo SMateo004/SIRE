@@ -4,9 +4,11 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  type OnModuleDestroy,
 } from '@nestjs/common';
 import {
   type Database,
+  importApplyJob,
   importBatch,
   importBatchRow,
   importRowIssue,
@@ -15,10 +17,12 @@ import {
   type Transaction,
 } from '@sisrep/db';
 import { money, MoneyDecimal, type PermissionKey } from '@sisrep/shared';
-import { and, asc, desc, eq, isNotNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, notInArray, sql } from 'drizzle-orm';
+import type { Logger } from 'pino';
 import { AuditService } from '../../../infra/audit/index.js';
 import { DATABASE } from '../../../infra/database/index.js';
 import { PublicHttpError } from '../../../infra/http/index.js';
+import { LOGGER } from '../../../infra/logging/index.js';
 import { PermissionService, type PermissionSubject } from '../../access/index.js';
 import {
   CatalogSettingsService,
@@ -105,6 +109,70 @@ export interface BatchDetail extends BatchHeader {
   summary: BatchSummary;
 }
 
+/** Aplicación en segundo plano (MW-20): lo que consulta la pantalla. */
+export interface ApplyJobView {
+  id: string;
+  batchId: string;
+  status: 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED';
+  totalRows: number;
+  processedRows: number;
+  summary: AppliedSummary | null;
+  error: { code: string; message: string } | null;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+function applyJobView(j: typeof importApplyJob.$inferSelect): ApplyJobView {
+  return {
+    id: j.id,
+    batchId: j.batchId,
+    status: j.status,
+    totalRows: j.totalRows,
+    processedRows: j.processedRows,
+    summary: (j.summary as AppliedSummary | null) ?? null,
+    error: j.errorCode ? { code: j.errorCode, message: j.errorMessage ?? '' } : null,
+    createdAt: j.createdAt.toISOString(),
+    startedAt: j.startedAt?.toISOString() ?? null,
+    finishedAt: j.finishedAt?.toISOString() ?? null,
+  };
+}
+
+interface BatchRow {
+  id: string;
+  rowNumber: number;
+  data: NormalizedProductRow;
+  existingProductId: string | null;
+}
+
+/** Unicidad violada en la restricción dada (23505). */
+function isUniqueViolation(error: unknown, constraint: string): boolean {
+  const cause = (error as { cause?: unknown }).cause ?? error;
+  const pg = cause as { code?: string; constraint?: string };
+  return pg.code === '23505' && pg.constraint === constraint;
+}
+
+/** Lo que una aplicación lee y comprueba antes de escribir (se usa también para ensayarla). */
+interface ApplyPlan {
+  batch: typeof importBatch.$inferSelect;
+  rows: BatchRow[];
+  toCreate: BatchRow[];
+  brandIds: Map<string, string>;
+  categoryIds: Map<string, string>;
+}
+
+/** Corta el ensayo de la aplicación: deshace su transacción y lleva cuántas filas crearían producto. */
+class Rehearsed extends Error {
+  constructor(readonly totalRows: number) {
+    super('rehearsed');
+  }
+}
+
+const APPLY_FAILED_MESSAGE = 'No se pudo aplicar el lote: no se cargó nada. Vuelve a intentarlo.';
+const APPLY_INTERRUPTED_MESSAGE =
+  'La aplicación se interrumpió (se reinició el servidor): no se cargó nada. Vuelve a aplicarlo.';
+const ACTIVE_JOB = ['QUEUED', 'RUNNING'] as const;
+
 export interface RevertSummary {
   cancelledMovements: number;
   discontinuedProducts: number;
@@ -151,7 +219,10 @@ const fail = (status: number, code: string, message: string) =>
   new PublicHttpError(status, code, message);
 
 @Injectable()
-export class ImportBatchService {
+export class ImportBatchService implements OnModuleDestroy {
+  /** Trabajos de aplicación que corren en este proceso (MW-20). */
+  private readonly running = new Map<string, Promise<void>>();
+
   constructor(
     @Inject(DATABASE) private readonly db: Database,
     private readonly permissions: PermissionService,
@@ -159,7 +230,13 @@ export class ImportBatchService {
     private readonly catalogSettings: CatalogSettingsService,
     private readonly stock: StockService,
     private readonly audit: AuditService,
+    @Inject(LOGGER) private readonly logger: Logger,
   ) {}
+
+  /** Al apagar, espera a que terminen las aplicaciones en curso (cada una es una transacción). */
+  async onModuleDestroy(): Promise<void> {
+    await Promise.allSettled([...this.running.values()]);
+  }
 
   /** Lee y valida el archivo, y guarda el lote VALIDATED o WITH_ERRORS. No crea productos ni stock. */
   async dryRun(
@@ -346,87 +423,244 @@ export class ImportBatchService {
     };
   }
 
+  /** Filas por bloque al aplicar (IMP-17). Los tests la bajan para tener varios bloques. */
+  applyChunkSize = IMPORT_APPLY_CHUNK;
+
+  /**
+   * Pide aplicar el lote en segundo plano (MW-20) y responde en el acto con el trabajo. Antes ensaya
+   * las comprobaciones de la aplicación en una transacción que se deshace, así lo que el lote no
+   * cumple (con errores, ya aplicado, ubicaciones, marcas o categorías sin aceptar) sigue siendo un
+   * 409 en la respuesta. Un solo trabajo en curso por lote: el índice único lo garantiza.
+   */
+  async requestApply(
+    actor: ImportActor,
+    batchId: string,
+    input: { acceptBrands: readonly string[]; acceptCategories: readonly string[] },
+  ): Promise<ApplyJobView> {
+    await this.require(actor, 'importacion.ejecutar');
+    const org = actor.account.organizationId;
+    await this.find(this.db, actor, batchId);
+    await this.failOrphans(batchId);
+    let totalRows: number;
+    try {
+      await this.db.transaction(async (tx) => {
+        const plan = await this.prepareApply(tx, actor, batchId, input, { lock: false });
+        throw new Rehearsed(plan.toCreate.length);
+      });
+      throw new Error('El ensayo de la aplicación no se deshizo');
+    } catch (error) {
+      if (!(error instanceof Rehearsed)) throw translateCatalogError(error);
+      totalRows = error.totalRows;
+    }
+    let job: typeof importApplyJob.$inferSelect;
+    try {
+      [job] = (await this.db
+        .insert(importApplyJob)
+        .values({
+          organizationId: org,
+          batchId,
+          status: 'QUEUED',
+          totalRows,
+          requestedByUserId: actor.account.id,
+        })
+        .returning()) as [typeof importApplyJob.$inferSelect];
+    } catch (error) {
+      if (isUniqueViolation(error, 'import_apply_job_active_uq')) {
+        throw fail(
+          HttpStatus.CONFLICT,
+          'IMPORT_BATCH_APPLYING',
+          'Ese lote ya se está aplicando: espera a que termine.',
+        );
+      }
+      throw error;
+    }
+    const run = new Promise<void>((resolve) => setImmediate(resolve))
+      .then(() => this.runApplyJob(job.id, actor, batchId, input))
+      .finally(() => this.running.delete(job.id));
+    this.running.set(job.id, run);
+    return applyJobView(job);
+  }
+
+  /** Estado del último pedido de aplicación del lote; 404 si nunca se pidió. */
+  async applyStatus(actor: ImportActor, batchId: string): Promise<ApplyJobView> {
+    await this.require(actor, 'importacion.ejecutar');
+    await this.find(this.db, actor, batchId);
+    await this.failOrphans(batchId);
+    const [job] = await this.db
+      .select()
+      .from(importApplyJob)
+      .where(eq(importApplyJob.batchId, batchId))
+      .orderBy(desc(importApplyJob.createdAt), desc(importApplyJob.id))
+      .limit(1);
+    if (!job) throw new NotFoundException();
+    return applyJobView(job);
+  }
+
+  /**
+   * Un trabajo en curso que no corre en este proceso quedó huérfano: el servidor se reinició y su
+   * transacción se deshizo (el éxito se escribe en ella). Se da por interrumpido. Supone una sola
+   * instancia de la API, como el piloto.
+   */
+  private async failOrphans(batchId: string): Promise<void> {
+    const mine = [...this.running.keys()];
+    await this.db
+      .update(importApplyJob)
+      .set({
+        status: 'FAILED',
+        errorCode: 'IMPORT_APPLY_INTERRUPTED',
+        errorMessage: APPLY_INTERRUPTED_MESSAGE,
+        finishedAt: sql`now()`,
+      })
+      .where(
+        and(
+          eq(importApplyJob.batchId, batchId),
+          inArray(importApplyJob.status, [...ACTIVE_JOB]),
+          mine.length > 0 ? notInArray(importApplyJob.id, mine) : undefined,
+        ),
+      );
+  }
+
+  /** Corre la aplicación del trabajo. Una falla queda en el trabajo con un mensaje propio. */
+  private async runApplyJob(
+    jobId: string,
+    actor: ImportActor,
+    batchId: string,
+    input: { acceptBrands: readonly string[]; acceptCategories: readonly string[] },
+  ): Promise<void> {
+    try {
+      await this.db
+        .update(importApplyJob)
+        .set({ status: 'RUNNING', startedAt: sql`now()` })
+        .where(eq(importApplyJob.id, jobId));
+      await this.apply(actor, batchId, input, { jobId });
+    } catch (error) {
+      const known = error instanceof PublicHttpError;
+      if (!known) this.logger.error({ err: error, jobId, batchId }, 'Falló la aplicación del lote');
+      await this.db
+        .update(importApplyJob)
+        .set({
+          status: 'FAILED',
+          errorCode: known ? error.code : 'IMPORT_APPLY_FAILED',
+          errorMessage: known ? error.publicMessage : APPLY_FAILED_MESSAGE,
+          finishedAt: sql`now()`,
+        })
+        .where(eq(importApplyJob.id, jobId))
+        .catch((cause: unknown) =>
+          this.logger.error({ err: cause, jobId }, 'No se pudo marcar el trabajo como fallido'),
+        );
+    }
+  }
+
+  /** Progreso del trabajo, fuera de la transacción de la aplicación para que se vea mientras corre. */
+  private async reportProgress(jobId: string, processedRows: number, totalRows: number) {
+    await this.db
+      .update(importApplyJob)
+      .set({ processedRows, totalRows })
+      .where(eq(importApplyJob.id, jobId));
+  }
+
+  /**
+   * Lee y comprueba lo que la aplicación necesita: el lote (bloqueado si se va a aplicar), sus filas,
+   * qué filas crean producto, y las marcas y categorías (crea las aceptadas). Lo que pasó desde la
+   * validación cuenta: un código interno que ahora existe se omite, y una marca o categoría creada
+   * mientras tanto ya no hace falta aceptarla.
+   */
+  private async prepareApply(
+    tx: Transaction,
+    actor: ImportActor,
+    batchId: string,
+    input: { acceptBrands: readonly string[]; acceptCategories: readonly string[] },
+    options: { lock: boolean },
+  ): Promise<ApplyPlan> {
+    const org = actor.account.organizationId;
+    const batch = await this.find(tx, actor, batchId, { lock: options.lock });
+    if (batch.status === 'APPLIED' || batch.status === 'REVERTED') {
+      throw fail(HttpStatus.CONFLICT, 'IMPORT_BATCH_APPLIED', 'Ese lote ya se aplicó.');
+    }
+    if (batch.status === 'WITH_ERRORS') {
+      throw fail(
+        HttpStatus.CONFLICT,
+        'IMPORT_BATCH_HAS_ERRORS',
+        'El lote tiene errores: corrige el archivo y súbelo de nuevo.',
+      );
+    }
+    const rows = await this.rowsOf(tx, batchId);
+    if (rows.length !== batch.rowCount) {
+      throw fail(
+        HttpStatus.CONFLICT,
+        'IMPORT_BATCH_INCOMPLETE',
+        'El lote no terminó de guardarse: súbelo de nuevo.',
+      );
+    }
+    const matches = await this.matchExisting(
+      tx,
+      org,
+      rows.map((r) => r.data),
+    );
+    const toCreate = rows.filter((r) => !matches.get(r.rowNumber)?.existingProductId);
+    const brandIds = await this.resolveNames(
+      tx,
+      actor,
+      'brand',
+      toCreate.map((r) => r.data.brand),
+      input.acceptBrands,
+    );
+    const categoryIds = await this.resolveNames(
+      tx,
+      actor,
+      'category',
+      toCreate.map((r) => r.data.category),
+      input.acceptCategories,
+    );
+
+    // Ubicaciones nuevas: se crean solo si se aceptaron antes (acceptLocations), y las que ya
+    // existen no hace falta. No pide
+    // ubicacion.gestionar: la compra también crea la ubicación al dar de alta stock [SUPUESTO MW-15].
+    const missingLocations = await this.newLocations(
+      tx,
+      org,
+      batch.branchId,
+      toCreate.map((r) => r.data.location),
+    );
+    const acceptedLocations = new Set(batch.acceptedLocations as string[]);
+    const notAcceptedLocations = missingLocations
+      .map((l) => l.name)
+      .filter((name) => !acceptedLocations.has(name));
+    if (notAcceptedLocations.length > 0) {
+      throw fail(
+        HttpStatus.CONFLICT,
+        'IMPORT_NEW_LOCATIONS_NOT_ACCEPTED',
+        `Hay ubicaciones nuevas sin aceptar: ${notAcceptedLocations.join(', ')}.`,
+      );
+    }
+    return { batch, rows, toCreate, brandIds, categoryIds };
+  }
+
   /**
    * Aplica el lote en una sola transacción (IMP-21, IMP-23, IMP-24): crea marcas y categorías
    * aceptadas, productos en PRICE_PENDING con sus códigos y ubicación, y un movimiento INITIAL_STOCK
    * por fila con cantidad mayor que 0. Una falla a mitad no deja nada escrito. Dos aplicaciones del
-   * mismo lote: el cerrojo del lote las ordena y la segunda recibe IMPORT_BATCH_APPLIED.
+   * mismo lote: el cerrojo del lote las ordena y la segunda recibe IMPORT_BATCH_APPLIED. Con un
+   * trabajo (MW-20), informa el progreso por bloque y lo marca SUCCEEDED en esta misma transacción.
    */
-  /** Filas por bloque al aplicar (IMP-17). Los tests la bajan para tener varios bloques. */
-  applyChunkSize = IMPORT_APPLY_CHUNK;
-
   async apply(
     actor: ImportActor,
     batchId: string,
     input: { acceptBrands: readonly string[]; acceptCategories: readonly string[] },
+    job?: { jobId: string },
   ): Promise<AppliedSummary> {
     await this.require(actor, 'importacion.ejecutar');
     const org = actor.account.organizationId;
     try {
       return await this.db.transaction(async (tx) => {
-        const batch = await this.find(tx, actor, batchId, { lock: true });
-        if (batch.status === 'APPLIED' || batch.status === 'REVERTED') {
-          throw fail(HttpStatus.CONFLICT, 'IMPORT_BATCH_APPLIED', 'Ese lote ya se aplicó.');
-        }
-        if (batch.status === 'WITH_ERRORS') {
-          throw fail(
-            HttpStatus.CONFLICT,
-            'IMPORT_BATCH_HAS_ERRORS',
-            'El lote tiene errores: corrige el archivo y súbelo de nuevo.',
-          );
-        }
-        const rows = await this.rowsOf(tx, batchId);
-        if (rows.length !== batch.rowCount) {
-          throw fail(
-            HttpStatus.CONFLICT,
-            'IMPORT_BATCH_INCOMPLETE',
-            'El lote no terminó de guardarse: súbelo de nuevo.',
-          );
-        }
-
-        // Lo que pasó desde la validación: un código interno que ahora existe se omite, y una marca o
-        // categoría creada mientras tanto ya no hace falta aceptarla.
-        const matches = await this.matchExisting(
-          tx,
-          org,
-          rows.map((r) => r.data),
-        );
-        const toCreate = rows.filter((r) => !matches.get(r.rowNumber)?.existingProductId);
-        const brandIds = await this.resolveNames(
+        const { batch, rows, toCreate, brandIds, categoryIds } = await this.prepareApply(
           tx,
           actor,
-          'brand',
-          toCreate.map((r) => r.data.brand),
-          input.acceptBrands,
+          batchId,
+          input,
+          { lock: true },
         );
-        const categoryIds = await this.resolveNames(
-          tx,
-          actor,
-          'category',
-          toCreate.map((r) => r.data.category),
-          input.acceptCategories,
-        );
-
-        // Ubicaciones nuevas: se crean solo si se aceptaron antes (acceptLocations), y las que ya
-        // existen no hace falta. No pide
-        // ubicacion.gestionar: la compra también crea la ubicación al dar de alta stock [SUPUESTO MW-15].
-        const missingLocations = await this.newLocations(
-          tx,
-          org,
-          batch.branchId,
-          toCreate.map((r) => r.data.location),
-        );
-        const acceptedLocations = new Set(batch.acceptedLocations as string[]);
-        const notAcceptedLocations = missingLocations
-          .map((l) => l.name)
-          .filter((name) => !acceptedLocations.has(name));
-        if (notAcceptedLocations.length > 0) {
-          throw fail(
-            HttpStatus.CONFLICT,
-            'IMPORT_NEW_LOCATIONS_NOT_ACCEPTED',
-            `Hay ubicaciones nuevas sin aceptar: ${notAcceptedLocations.join(', ')}.`,
-          );
-        }
+        if (job) await this.reportProgress(job.jobId, 0, toCreate.length);
 
         // Por bloques (IMP-17), dentro de esta misma transacción: o entra el lote entero o nada. Cada
         // bloque crea sus productos, anota el producto en cada fila y da de alta el stock inicial.
@@ -476,6 +710,9 @@ export class ImportBatchService {
           });
           units += Number(recorded.units);
           movements += recorded.movements;
+          if (job) {
+            await this.reportProgress(job.jobId, start + chunk.length, toCreate.length);
+          }
         }
 
         const summary: AppliedSummary = {
@@ -501,6 +738,20 @@ export class ImportBatchService {
           branchId: batch.branchId,
           after: { fileName: batch.fileName, status: 'APPLIED', rowCount: rows.length, ...summary },
         });
+        if (job) {
+          // En la misma transacción: si el proceso muere antes del commit, el trabajo no queda
+          // SUCCEEDED con el lote sin aplicar (ni al revés).
+          await tx
+            .update(importApplyJob)
+            .set({
+              status: 'SUCCEEDED',
+              summary,
+              processedRows: toCreate.length,
+              totalRows: toCreate.length,
+              finishedAt: sql`now()`,
+            })
+            .where(eq(importApplyJob.id, job.jobId));
+        }
         return summary;
       });
     } catch (error) {
@@ -747,7 +998,7 @@ export class ImportBatchService {
     return batch;
   }
 
-  private async rowsOf(db: Database | Transaction, batchId: string) {
+  private async rowsOf(db: Database | Transaction, batchId: string): Promise<BatchRow[]> {
     const rows = await db
       .select({
         id: importBatchRow.id,

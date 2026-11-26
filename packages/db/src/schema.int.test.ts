@@ -21,6 +21,7 @@ const EXPECTED_TABLES = [
   'category',
   'cost_history',
   'idempotency_key',
+  'import_apply_job',
   'import_batch',
   'import_batch_row',
   'import_row_issue',

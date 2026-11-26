@@ -1,5 +1,5 @@
 import { DEFAULT_LOCALE, DEFAULT_TIME_ZONE } from '@sisrep/shared';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   cancelScheduledTaxes,
   type CategoryWithMargin,
@@ -74,12 +74,34 @@ function useLoad<T>(load: () => Promise<T>, onLoad: (value: T) => void) {
   return error;
 }
 
+/**
+ * Valor de un campo que llega de la API. La carga no pisa lo que el usuario ya editó: si escribe
+ * antes de que termine, se queda lo suyo (si no, guardaría un valor que no escribió).
+ */
+function useLoadedValue<T>(initial: T) {
+  const [value, setValue] = useState(initial);
+  const edited = useRef(false);
+  return {
+    value,
+    edit(next: T) {
+      edited.current = true;
+      setValue(next);
+    },
+    load(next: T) {
+      if (!edited.current) setValue(next);
+    },
+  };
+}
+
 function GlobalMargin() {
-  const [value, setValue] = useState('');
+  const margin = useLoadedValue('');
+  const value = margin.value;
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
   const [sending, setSending] = useState(false);
-  const loadError = useLoad(fetchMarginSettings, (s) => setValue(percentField(s.globalMinMargin)));
+  const loadError = useLoad(fetchMarginSettings, (s) =>
+    margin.load(percentField(s.globalMinMargin)),
+  );
 
   async function save() {
     setDone('');
@@ -118,7 +140,7 @@ function GlobalMargin() {
         inputMode="decimal"
         value={value}
         error={error}
-        onChange={(event) => setValue(event.target.value)}
+        onChange={(event) => margin.edit(event.target.value)}
       />
       {done && <p role="status">{done}</p>}
     </Form>
@@ -134,7 +156,11 @@ function CategoryMargins() {
   const [sending, setSending] = useState(false);
   const loadError = useLoad(fetchCategoriesWithMargin, (list) => {
     setCategories(list);
-    setValues(Object.fromEntries(list.map((c) => [c.id, percentField(c.minMargin)])));
+    // Lo que el usuario ya editó gana sobre lo cargado.
+    setValues((edited) => ({
+      ...Object.fromEntries(list.map((c) => [c.id, percentField(c.minMargin)])),
+      ...edited,
+    }));
   });
 
   async function save() {
@@ -196,12 +222,13 @@ function CategoryMargins() {
 }
 
 function MarginSwitch() {
-  const [enabled, setEnabled] = useState(false);
+  const toggle = useLoadedValue(false);
+  const enabled = toggle.value;
   const [notice, setNotice] = useState('');
   const [done, setDone] = useState('');
   const [sending, setSending] = useState(false);
   const loadError = useLoad(fetchMarginSettings, (s) =>
-    setEnabled(s.belowMarginRequiresAuthorization ?? false),
+    toggle.load(s.belowMarginRequiresAuthorization ?? false),
   );
 
   async function save() {
@@ -236,7 +263,7 @@ function MarginSwitch() {
         <input
           type="checkbox"
           checked={enabled}
-          onChange={(event) => setEnabled(event.target.checked)}
+          onChange={(event) => toggle.edit(event.target.checked)}
         />
         Vender bajo el margen mínimo pide autorización
       </label>
@@ -265,8 +292,10 @@ const whenText = (iso: string) => boliviaDateTime.format(new Date(iso));
  * Bolivia. Hay a lo sumo un cambio programado, que se anula con motivo antes de que empiece.
  */
 function TaxesForm() {
-  const [iva, setIva] = useState('');
-  const [it, setIt] = useState('');
+  const ivaField = useLoadedValue('');
+  const itField = useLoadedValue('');
+  const iva = ivaField.value;
+  const it = itField.value;
   const [reason, setReason] = useState('');
   const [startsAt, setStartsAt] = useState('');
   const [current, setCurrent] = useState<Taxes | null>(null);
@@ -280,8 +309,8 @@ function TaxesForm() {
   const [done, setDone] = useState('');
   const [sending, setSending] = useState(false);
   const loadError = useLoad(fetchTaxes, (t) => {
-    setIva(rateToPercent(t.iva));
-    setIt(rateToPercent(t.it));
+    ivaField.load(rateToPercent(t.iva));
+    itField.load(rateToPercent(t.it));
     setCurrent(t);
   });
 
@@ -347,14 +376,14 @@ function TaxesForm() {
           inputMode="decimal"
           value={iva}
           error={errors.iva}
-          onChange={(e) => setIva(e.target.value)}
+          onChange={(e) => ivaField.edit(e.target.value)}
         />
         <Field
           label="IT (%)"
           inputMode="decimal"
           value={it}
           error={errors.it}
-          onChange={(e) => setIt(e.target.value)}
+          onChange={(e) => itField.edit(e.target.value)}
         />
       </div>
       <Field
