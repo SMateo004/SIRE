@@ -2005,6 +2005,14 @@ const MUTATIONS = [
     'connectionTimeoutMillis: HEALTH_TIMEOUT_MS',
     ['api-db-pool'],
   ),
+  M(
+    'C-M22',
+    'El resumen de un lote con errores vuelve a multiplicar la cantidad ilegible',
+    `${IMPORTER}/validate-rows.ts`,
+    "return quantity && QUANTITY.test(quantity) ? quantity : '0';",
+    "return quantity ?? '0';",
+    ['int-import'],
+  ),
 ];
 
 const reportDir = mkdtempSync(join(tmpdir(), 'mutaciones-'));

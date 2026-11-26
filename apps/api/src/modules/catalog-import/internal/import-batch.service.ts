@@ -16,7 +16,7 @@ import {
   stockMovement,
   type Transaction,
 } from '@sisrep/db';
-import { money, MoneyDecimal, type PermissionKey } from '@sisrep/shared';
+import { MoneyDecimal, parseMoney, type PermissionKey } from '@sisrep/shared';
 import { and, asc, desc, eq, inArray, isNotNull, notInArray, sql } from 'drizzle-orm';
 import type { Logger } from 'pino';
 import { AuditService } from '../../../infra/audit/index.js';
@@ -35,7 +35,12 @@ import { ImportFileError } from './import-file-error.js';
 import { normalizeProductRow, type NormalizedProductRow } from './normalize-row.js';
 import { pgArrayLiteral } from './pg-array.js';
 import { readImportFile } from './read-import-file.js';
-import { normalizeImportCode, type RowIssue, validateProductRows } from './validate-rows.js';
+import {
+  normalizeImportCode,
+  quantityOrZero,
+  type RowIssue,
+  validateProductRows,
+} from './validate-rows.js';
 
 // Importador de productos: validación en seco (IMP-12, IMP-13, IMP-15, IMP-17), resumen (IMP-20) y
 // aplicación a stock inicial (IMP-21, IMP-23, IMP-24). Sin endpoints todavía: los llamará la API
@@ -439,11 +444,13 @@ export class ImportBatchService implements OnModuleDestroy {
     const batch = await this.find(this.db, actor, batchId);
     const rows = await this.rowsOf(this.db, batchId);
     const toCreate = rows.filter((r) => r.existingProductId === null);
-    const units = toCreate.reduce((acc, r) => acc + Number(r.data.quantity ?? 0), 0);
-    const value = toCreate.reduce(
-      (acc, r) => acc.plus(money(r.data.unitCost ?? '0').mul(r.data.quantity ?? '0')),
-      new MoneyDecimal(0),
-    );
+    // Un lote con errores también tiene resumen: lo ilegible cuenta como 0 (cada fila ya tiene su
+    // incidencia), en vez de tumbar la respuesta con 500.
+    const units = toCreate.reduce((acc, r) => acc + Number(quantityOrZero(r.data.quantity)), 0);
+    const value = toCreate.reduce((acc, r) => {
+      const cost = r.data.unitCost ? parseMoney(r.data.unitCost) : null;
+      return cost ? acc.plus(cost.mul(quantityOrZero(r.data.quantity))) : acc;
+    }, new MoneyDecimal(0));
     const withCost = await this.permissions.has(actor.account, 'producto.ver_costo');
     return {
       status: batch.status,

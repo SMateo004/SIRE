@@ -42,6 +42,12 @@ export function normalizeImportCode(code: string): string {
 }
 
 const QUANTITY = /^\d{1,9}$/;
+
+/** La cantidad de la fila si es válida; si no, 0 (la fila ya tiene su INVALID_QUANTITY). */
+export function quantityOrZero(quantity: string | null | undefined): string {
+  return quantity && QUANTITY.test(quantity) ? quantity : '0';
+}
+
 const CODE_FIELDS = ['internalCode', 'oem', 'supplierCode'] as const;
 const byColumnLetter = new Map(
   PRODUCT_COLUMNS.map((c, i) => [String.fromCharCode(65 + i), c.key] as const),

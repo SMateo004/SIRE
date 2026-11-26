@@ -187,6 +187,24 @@ describe('importador: lote, validación en seco y aplicación a stock inicial', 
     );
   });
 
+  it('resumen de un lote con errores: una cantidad o un costo ilegible cuenta como 0, sin 500', async () => {
+    // Así llega una primera carga real (demo del piloto): «2,5» con coma y un costo en texto.
+    const batch = await dryRun([
+      product('E-1'),
+      product('E-2', { quantity: '2,5' }),
+      product('E-3', { quantity: '3', unitCost: 'a consultar' }),
+    ]);
+    expect(batch.status).toBe('WITH_ERRORS');
+    expect(await as(admin, () => service.summary(admin, batch.id))).toMatchObject({
+      status: 'WITH_ERRORS',
+      newProducts: 3,
+      units: 8,
+      // Solo E-1: 5 × 12,50
+      totalCost: '62.50',
+      canApply: false,
+    });
+  });
+
   it('marcas o categorías nuevas sin aceptar: no se aplica nada', async () => {
     const batch = await dryRun([product('N-1')]);
     await expect(applyWith(admin, batch.id, { ...accept, acceptBrands: [] })).rejects.toMatchObject(
