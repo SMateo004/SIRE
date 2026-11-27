@@ -1,5 +1,6 @@
 import { createPrivateKey, createPublicKey, type KeyObject } from 'node:crypto';
 import { isIP } from 'node:net';
+import { roleDatabaseUrl } from '@sisrep/db';
 import { z } from 'zod';
 
 const NODE_ENV_VALUES = ['development', 'test', 'production'] as const;
@@ -32,6 +33,8 @@ const envSchema = z
     // Proxy de confianza (Caddy): "false" o las IP exactas del proxy, separadas por coma. Nunca
     // "true" ni rangos: solo el X-Forwarded-For que agrega nuestro proxy cuenta, y una petición que
     // llega directo a la API con un X-Forwarded-For inventado conserva su IP real (ADR-005 §4).
+    // "hops:N" (1 a 3) confía en los N proxies más cercanos sin conocer su IP. Solo donde la API no
+    // recibe tráfico directo, como un servicio privado de Render detrás de Caddy (PD-17).
     TRUST_PROXY: z.string().min(1).default('false'),
     // 2FA (ADR-020 §3, ADR-025): 32 bytes en base64, cada una con su id y, al rotar, la anterior.
     MFA_ENCRYPTION_KEY: z.string().min(1).optional(),
@@ -73,7 +76,10 @@ const envSchema = z
       issue('AUTH_ALLOWED_ORIGINS', 'lista de orígenes http(s)://host[:puerto] separados por coma');
     }
     if (parseTrustProxy(e.TRUST_PROXY) === null) {
-      issue('TRUST_PROXY', 'debe ser "false" o las IP exactas del proxy, separadas por coma');
+      issue(
+        'TRUST_PROXY',
+        'debe ser "false", las IP exactas del proxy separadas por coma, o hops:1 a hops:3',
+      );
     }
     for (const [name, required] of [
       ['MFA_ENCRYPTION_KEY', true],
@@ -130,8 +136,8 @@ export interface AppConfig {
   port: number;
   logLevel: z.infer<typeof envSchema>['LOG_LEVEL'];
   databaseUrl: string;
-  // false o las IP exactas del proxy.
-  trustProxy: false | string[];
+  // false, las IP exactas del proxy o cuántos proxies de confianza (hops:N).
+  trustProxy: false | string[] | number;
   auth: AuthConfig;
   mfa: MfaKeysConfig;
 }
@@ -200,8 +206,25 @@ export function loadCliConfig(env: NodeJS.ProcessEnv): CliConfig {
 }
 
 // Una variable vacía (`JWT_PRIVATE_KEY=` en .env o en Compose) cuenta como no definida.
+/**
+ * Sin DATABASE_URL, con DATABASE_ADMIN_URL y APP_RW_PASSWORD (Render, PD-18), arma la URL de app_rw:
+ * el mismo servidor y la misma base, con ese usuario. Una URL escrita siempre manda.
+ */
+function withDerivedDatabaseUrl(env: Record<string, string | undefined>) {
+  const { DATABASE_URL: url, DATABASE_ADMIN_URL: admin, APP_RW_PASSWORD: password } = env;
+  if (url || !admin || !password) return env;
+  try {
+    return { ...env, DATABASE_URL: roleDatabaseUrl(admin, 'app_rw', password) };
+  } catch {
+    // Una URL de administrador ilegible: queda la falta de DATABASE_URL, sin mostrar el valor.
+    return env;
+  }
+}
+
 function parse<T extends z.ZodType>(schema: T, env: NodeJS.ProcessEnv): z.infer<T> {
-  const defined = Object.fromEntries(Object.entries(env).filter(([, value]) => value !== ''));
+  const defined = withDerivedDatabaseUrl(
+    Object.fromEntries(Object.entries(env).filter(([, value]) => value !== '')),
+  );
   const result = schema.safeParse(defined);
   if (!result.success) {
     throw new ConfigError(
@@ -250,8 +273,10 @@ function parseOrigins(value: string): string[] | null {
   return origins;
 }
 
-function parseTrustProxy(value: string): false | string[] | null {
+function parseTrustProxy(value: string): false | string[] | number | null {
   if (value === 'false') return false;
+  const hops = /^hops:([1-3])$/.exec(value.trim());
+  if (hops) return Number(hops[1]);
   const entries = value.split(',').map((s) => s.trim());
   return entries.length > 0 && entries.every((entry) => isIP(entry) !== 0) ? entries : null;
 }

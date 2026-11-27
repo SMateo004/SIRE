@@ -30,6 +30,11 @@ function isCredentialRoute(url: string): boolean {
   return path.startsWith(`/${GLOBAL_PREFIX}/auth/`) || /\/(password|mfa)-reset$/.test(path);
 }
 
+/** Confía en los `hops` proxies más cercanos, sin mirar sus direcciones. */
+export function trustHops(hops: number) {
+  return (_address: string, hop: number) => hop < hops;
+}
+
 export function createAdapter(
   logger: Logger,
   options: Pick<AppConfig, 'trustProxy'> = { trustProxy: false },
@@ -37,7 +42,9 @@ export function createAdapter(
   return new FastifyAdapter({
     loggerInstance: logger,
     // Detrás de Caddy, request.ip es la IP del cliente solo si se confía en el proxy (ADR-005 §4).
-    trustProxy: options.trustProxy,
+    // Con hops:N (PD-17) se confía en los N saltos más cercanos: el socket y los N-1 anteriores.
+    trustProxy:
+      typeof options.trustProxy === 'number' ? trustHops(options.trustProxy) : options.trustProxy,
     genReqId: genRequestId,
     requestIdLogLabel: 'requestId',
     // Límite global de cuerpo (SEC-09). El importador de Excel tendrá su propio límite.
