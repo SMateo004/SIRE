@@ -41,11 +41,25 @@ jobs:
       - run: pnpm verify:dist
 
   integration:
-    name: Tests de integración (PostgreSQL real)
+    # La regresión de integración como en local (PD-20): un archivo a la vez, un PostgreSQL por vez,
+    # repartida en jobs paralelos. En paralelo dentro de un mismo job hubo tests intermitentes.
+    name: Integración en serie (${{ matrix.part }})
     runs-on: ubuntu-24.04
-    # En local, en serie, la integración de la API tarda unos 26 min y la de la base 4 (informe
-    # docs/informes/preparacion-demo.md §5). En CI corren con archivos en paralelo: 45 deja margen.
-    timeout-minutes: 45
+    # En local, en serie, la API tarda de 24 a 37 min y la base 4: en tres partes y en el runner,
+    # cada una debería quedar bien bajo 30.
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: base de datos
+            run: pnpm --filter @sisrep/db exec vitest run --no-file-parallelism
+          - part: API 1/3
+            run: pnpm --filter @sisrep/api exec vitest run --config vitest.int.config.ts --no-file-parallelism --shard=1/3
+          - part: API 2/3
+            run: pnpm --filter @sisrep/api exec vitest run --config vitest.int.config.ts --no-file-parallelism --shard=2/3
+          - part: API 3/3
+            run: pnpm --filter @sisrep/api exec vitest run --config vitest.int.config.ts --no-file-parallelism --shard=3/3
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
@@ -55,11 +69,10 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:packages
-      # Testcontainers usa el Docker del runner (ADR-002).
-      - run: pnpm test:int
+      # Testcontainers usa el Docker del runner (ADR-002). CI=true: las suites no se omiten.
+      - run: ${{ matrix.run }}
         env:
-          # 300 s para que arranque cada PostgreSQL (120 s por defecto): con varios archivos en
-          # paralelo, el runner levanta varios a la vez. Solo alarga una falla, no una corrida sana.
+          # 300 s para que arranque cada PostgreSQL (120 s por defecto). Solo alarga una falla.
           SISREP_TEST_DB_STARTUP_MS: '300000'
 
   e2e:
@@ -90,6 +103,54 @@ jobs:
             apps/web/playwright-report/
             apps/web/test-results/
           retention-days: 3
+
+  e2e-single-origin:
+    # PD-19: como en Render, la API en NODE_ENV=production sirve también la web compilada, en un solo
+    # origen. Corre todos los E2E más single-origin.spec.ts (cookie __Secure-, recarga, CSRF).
+    name: E2E con la web servida desde la API (producción)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @sisrep/api... build
+      - run: pnpm --filter @sisrep/web build
+      - run: scripts/e2e-db.sh "$GITHUB_ENV"
+      - run: pnpm --filter @sisrep/web exec playwright install --with-deps chromium
+      - run: pnpm --filter @sisrep/web e2e
+        env:
+          E2E_SINGLE_ORIGIN: '1'
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-un-origen-informe-y-trazas
+          path: |
+            apps/web/playwright-report/
+            apps/web/test-results/
+          retention-days: 3
+
+  api-image:
+    # La imagen que construye Render (render.yaml): la API con la web adentro, las migraciones y el
+    # bootstrap. Se construye y se revisa que tenga lo que el pre-despliegue y WEB_ROOT necesitan.
+    name: Imagen de la API para Render
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build --file apps/api/Dockerfile --tag sisrep-api:ci .
+      - name: Contenido de la imagen
+        run: >
+          docker run --rm --entrypoint sh sisrep-api:ci -c
+          'test -f /app/apps/web/dist/index.html &&
+          test -f /app/packages/db/dist/cli/bootstrap.js &&
+          test -f /app/packages/db/dist/cli/migrate.js &&
+          ls /app/packages/db/migrations/*.sql > /dev/null &&
+          test "$(id -u)" != 0'
 
   search-performance:
     name: Rendimiento del buscador (50.000 productos, p95 < 300 ms)
