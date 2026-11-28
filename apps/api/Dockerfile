@@ -1,5 +1,8 @@
 # syntax=docker/dockerfile:1
-# Imagen de la API para desarrollo y demostración. La de producción llega en la Fase 5.
+# Imagen de la API: desarrollo, demostración y Render. En Render (render.yaml) esta misma imagen sirve
+# también la web compilada, con WEB_ROOT=/app/apps/web/dist: un solo origen (PD-19). En
+# docker-compose no se fija WEB_ROOT y la web la sirve Caddy. Lleva además las migraciones y el
+# bootstrap de roles, que en Render corren en el pre-despliegue (PD-18).
 #
 # Capas (docs/informes/post-demo.md §1): las dependencias de producción se instalan en su propia
 # etapa, que solo se rehace si cambian el lockfile o un package.json. La imagen final copia esas
@@ -32,6 +35,15 @@ COPY packages packages
 COPY apps/api apps/api
 RUN pnpm --filter "@sisrep/api..." build
 
+# La web compilada (Vite). Sus dependencias no van a la imagen final: solo dist/.
+FROM base AS web
+COPY apps/web/package.json apps/web/
+RUN --mount=type=cache,id=sisrep-pnpm-store,target=/pnpm/store \
+    pnpm install --frozen-lockfile --store-dir /pnpm/store --filter "@sisrep/web..."
+COPY packages/shared packages/shared
+COPY apps/web apps/web
+RUN pnpm --filter "@sisrep/web..." build
+
 FROM node:24-alpine
 ENV NODE_ENV=production
 # Hilos de libuv: argon2id corre ahí (R-03). Fijo para que el límite de verificaciones de 0B.9 se
@@ -42,7 +54,9 @@ WORKDIR /app
 COPY --from=prod-deps /app /app
 COPY --from=build /app/packages/shared/dist packages/shared/dist
 COPY --from=build /app/packages/db/dist packages/db/dist
+COPY --from=build /app/packages/db/migrations packages/db/migrations
 COPY --from=build /app/apps/api/dist apps/api/dist
+COPY --from=web /app/apps/web/dist apps/web/dist
 USER node
 WORKDIR /app/apps/api
 EXPOSE 3000
