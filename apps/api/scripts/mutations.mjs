@@ -6,6 +6,7 @@
 //
 //   node scripts/mutations.mjs              (desde apps/api; todas)
 //   node scripts/mutations.mjs A-M01 B-M5   (solo esas)
+//   node scripts/mutations.mjs --suite=int-sales | --list-integration-suites (scripts/mutation-select.mjs)
 //
 // Las de integración necesitan Docker (PostgreSQL con Testcontainers). Sale con código 1 si alguna
 // mutación que no está marcada como "sobrevive por diseño" sobrevive.
@@ -13,6 +14,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { parseSelection } from './mutation-select.mjs';
 
 const ROOT = resolve('../..');
 const API = resolve('.');
@@ -2158,8 +2160,19 @@ function runSuite(name) {
   return { status: result.status, failed };
 }
 
-const wanted = process.argv.slice(2);
-const chosen = MUTATIONS.filter((m) => wanted.length === 0 || wanted.includes(m.id));
+let selection;
+try {
+  selection = parseSelection(process.argv.slice(2), MUTATIONS, SUITES);
+} catch (error) {
+  console.error(error.message);
+  process.exit(2);
+}
+if (selection.list) {
+  // Para la matriz del job nocturno (PD-22): sin correr nada.
+  console.log(JSON.stringify(selection.list));
+  process.exit(0);
+}
+const { chosen } = selection;
 // Sin Docker, las mutaciones que se juzgan con suites de Testcontainers no se aplican: sus tests se
 // omitirían y la mutación "sobreviviría" sin que nada la haya juzgado. Quedan como OMITIDA.
 const { dockerForTests } = await import('../../../packages/db/src/testing/docker-status.ts');
