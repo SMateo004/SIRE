@@ -175,6 +175,56 @@ pnpm --filter @sisrep/web dev
 
 La web queda en http://localhost:5173 y la API, en http://localhost:3000.
 
+## Desarrollo sin Docker
+
+Con una **PostgreSQL 17 remota de desarrollo** (por ejemplo, una base de prueba en Render u otro proveedor) o instalada en la PC. Hace falta:
+- un usuario que pueda crear roles y sea dueño de la base: el que da el proveedor o, en una PC, el superusuario `postgres`;
+- las extensiones `pg_trgm`, `unaccent` y `pgcrypto` (los proveedores administrados las traen; en una PC vienen con PostgreSQL o con `postgresql-contrib`).
+
+**Nunca uses la base de producción para desarrollar:** el seed se niega si hay otra organización, pero las migraciones y el bootstrap no.
+
+**1. Variables.** En `.env`, con la URL que da el proveedor (con `?sslmode=require` si es remota):
+
+```bash
+NODE_ENV=development
+DATABASE_ADMIN_URL=postgres://USUARIO:CLAVE@HOST:5432/BASE?sslmode=require
+APP_RW_PASSWORD=una-clave-para-app_rw
+```
+
+Con eso alcanza (PD-18):
+- las migraciones entran con `DATABASE_ADMIN_URL` y pasan a `app_owner`;
+- la API y los comandos arman la URL de `app_rw` con `APP_RW_PASSWORD`;
+- no hacen falta `DATABASE_URL` ni `MIGRATION_DATABASE_URL`. Si las escribes, mandan ellas.
+
+**2. Roles, migraciones y datos.** `--confirm-host` hace falta porque el host no es local:
+
+```bash
+pnpm db:bootstrap -- --confirm-host
+pnpm db:migrate -- --confirm-host
+pnpm db:seed:demo -- --yes-dev-seed
+```
+
+- `db:bootstrap` crea los roles `app_owner` y `app_rw`, como hace el compose con `infra/postgres/init`. Se puede correr otra vez: no duplica nada y vuelve a fijar la contraseña de `app_rw`.
+- **Con una base en la PC:** las mismas variables con `localhost`, sin `sslmode` y sin `--confirm-host`. Si quieres que `app_owner` también pueda entrar directo, agrega `APP_OWNER_PASSWORD`.
+
+**3. Servidores:** el paso 4 de «Desarrollo con Node».
+
+**Qué tests necesitan Docker.** Los de integración y los de rendimiento levantan PostgreSQL con Testcontainers. **Sin Docker se omiten, sin fallar**, con un mensaje que dice qué se omitió y por qué. Corren en el CI.
+- Hay Docker si `SISREP_DOCKER=on`, en el CI (`CI=true`), con `DOCKER_HOST` o, en Linux o Mac, si existe el socket de Docker.
+- En Windows, solo con `SISREP_DOCKER=on`: la detección no abre la tubería de Docker.
+- `SISREP_DOCKER=off` las omite siempre.
+
+| Comando | Archivos | ¿Docker? |
+|---|---|---|
+| `pnpm test` | `*.test.ts` de la web, la API, `packages/db` y `packages/shared` | No |
+| `pnpm test:int` | `*.int.test.ts` de la API y de `packages/db` (Testcontainers) | Sí |
+| `pnpm test:perf` | `packages/db/src/testing/*.perf.test.ts` (Testcontainers) | Sí |
+| `pnpm --filter @sisrep/web e2e` | `apps/web/e2e/*.spec.ts`: levantan la API y la web; la base es la de `DATABASE_URL` | No, con una base propia (abajo) |
+| `scripts/e2e-db.sh` | Prepara la base de los E2E en un contenedor | Sí |
+| `node scripts/mutations.mjs` | Las mutaciones de las suites `int-*` usan Testcontainers; sin Docker quedan «OMITIDA (sin Docker)» y no se aplican | Según la suite |
+
+**E2E sin Docker:** en una base aparte (el seed de desarrollo no convive con el de demostración), `pnpm db:bootstrap`, `pnpm db:migrate` y `pnpm db:seed -- --yes-dev-seed`, con `DATABASE_URL` apuntando a esa base. Después, `pnpm --filter @sisrep/web e2e`.
+
 ## Tests
 
 Son los mismos comandos que corre el CI (`.github/workflows/ci.yml`), en el mismo orden:
@@ -190,6 +240,20 @@ pnpm build
 pnpm verify:dist          # ningún build lleva helpers de test
 pnpm test:int             # integración con PostgreSQL real: requiere Docker
 ```
+
+El CI corre la integración en serie, como la regresión local, repartida en cuatro jobs (PD-20):
+
+```bash
+pnpm --filter @sisrep/db exec vitest run --no-file-parallelism
+pnpm --filter @sisrep/api exec vitest run --config vitest.int.config.ts --no-file-parallelism --shard=1/3   # y 2/3, 3/3
+```
+
+- **E2E con la web servida desde la API**, como en Render (`docs/despliegue.md`): la API en producción sirve `apps/web/dist` en un solo origen. Corre en el CI (job `e2e-single-origin`); a mano, con la base de los E2E lista:
+
+  ```bash
+  pnpm --filter @sisrep/api... build && pnpm --filter @sisrep/web build
+  E2E_SINGLE_ORIGIN=1 pnpm --filter @sisrep/web e2e
+  ```
 
 - **E2E** (Playwright contra la API real, con una base desechable):
 
