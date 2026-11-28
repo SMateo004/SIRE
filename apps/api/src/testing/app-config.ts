@@ -11,6 +11,7 @@ export function testAppConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     logLevel: 'silent',
     databaseUrl: 'postgres://app_rw:x@127.0.0.1:1/sisrep',
     trustProxy: false,
+    webRoot: null,
     auth: {
       signingKey: null,
       allowEphemeralKey: true,

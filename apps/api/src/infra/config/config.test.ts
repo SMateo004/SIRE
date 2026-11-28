@@ -40,6 +40,7 @@ describe('loadConfig', () => {
       logLevel: 'info',
       databaseUrl: VALID.DATABASE_URL,
       trustProxy: false,
+      webRoot: null,
       auth: {
         signingKey: null,
         allowEphemeralKey: true,
@@ -190,7 +191,7 @@ describe('loadConfig', () => {
       }
     });
 
-    // PD-17: en Render la API es un servicio privado y el proxy no tiene IP fija.
+    // PD-17: en Render, el balanceador delante de la API no tiene IP publicada.
     it('TRUST_PROXY=hops:N confía en los N proxies más cercanos', () => {
       expect(loadConfig({ ...VALID, TRUST_PROXY: 'hops:2' }).trustProxy).toBe(2);
       expect(loadConfig({ ...VALID, TRUST_PROXY: 'hops:1' }).trustProxy).toBe(1);

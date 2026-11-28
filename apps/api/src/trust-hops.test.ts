@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { trustHops } from './app.js';
 
 // PD-17: con hops:N, request.ip es la dirección que dejó el N-ésimo proxy de confianza. En Render:
-// cliente → balanceador → Caddy → API, con hops:2.
+// cliente → balanceador → API, con hops:1 (y hops:2 si hubiera otro proxy delante).
 async function ipWith(
   trustProxy: boolean | ((address: string, hop: number) => boolean),
   xff?: string,

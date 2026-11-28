@@ -30,11 +30,14 @@ const envSchema = z
     JWT_PREVIOUS_PUBLIC_KEY: z.string().min(1).optional(),
     JWT_PREVIOUS_KEY_ID: KEY_ID.optional(),
     AUTH_ALLOWED_ORIGINS: z.string().min(1).optional(),
+    // Carpeta de la web compilada (apps/web/dist). Con ella, la API sirve también la web: un solo
+    // origen sin proxy, como en Render (PD-19). Sin ella, la sirve Caddy (docker-compose) o Vite.
+    WEB_ROOT: z.string().min(1).optional(),
     // Proxy de confianza (Caddy): "false" o las IP exactas del proxy, separadas por coma. Nunca
     // "true" ni rangos: solo el X-Forwarded-For que agrega nuestro proxy cuenta, y una petición que
     // llega directo a la API con un X-Forwarded-For inventado conserva su IP real (ADR-005 §4).
     // "hops:N" (1 a 3) confía en los N proxies más cercanos sin conocer su IP. Solo donde la API no
-    // recibe tráfico directo, como un servicio privado de Render detrás de Caddy (PD-17).
+    // recibe tráfico que esquive ese proxy, como un servicio web de Render detrás de su balanceador (PD-17).
     TRUST_PROXY: z.string().min(1).default('false'),
     // 2FA (ADR-020 §3, ADR-025): 32 bytes en base64, cada una con su id y, al rotar, la anterior.
     MFA_ENCRYPTION_KEY: z.string().min(1).optional(),
@@ -138,6 +141,8 @@ export interface AppConfig {
   databaseUrl: string;
   // false, las IP exactas del proxy o cuántos proxies de confianza (hops:N).
   trustProxy: false | string[] | number;
+  // Carpeta de la web que sirve la API, o null.
+  webRoot: string | null;
   auth: AuthConfig;
   mfa: MfaKeysConfig;
 }
@@ -167,6 +172,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     logLevel: e.LOG_LEVEL,
     databaseUrl: e.DATABASE_URL,
     trustProxy: parseTrustProxy(e.TRUST_PROXY)!,
+    webRoot: e.WEB_ROOT ?? null,
     auth: {
       signingKey:
         e.JWT_PRIVATE_KEY && e.JWT_KEY_ID
