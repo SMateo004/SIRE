@@ -2159,7 +2159,19 @@ function runSuite(name) {
 }
 
 const wanted = process.argv.slice(2);
-const selected = MUTATIONS.filter((m) => wanted.length === 0 || wanted.includes(m.id));
+const chosen = MUTATIONS.filter((m) => wanted.length === 0 || wanted.includes(m.id));
+// Sin Docker, las mutaciones que se juzgan con suites de Testcontainers no se aplican: sus tests se
+// omitirían y la mutación "sobreviviría" sin que nada la haya juzgado. Quedan como OMITIDA.
+const { dockerForTests } = await import('../../../packages/db/src/testing/docker-status.ts');
+const docker = dockerForTests();
+const needsDocker = (m) => m.suites.some((s) => SUITES[s].integration);
+const omitted = docker.available ? [] : chosen.filter(needsDocker);
+const selected = chosen.filter((m) => !omitted.includes(m));
+if (omitted.length > 0) {
+  console.error(
+    `Sin Docker (${docker.reason}): se omiten ${omitted.length} mutaciones de integración. Corren con SISREP_DOCKER=on o en el CI.`,
+  );
+}
 
 // Línea de base: con el código intacto, cada suite que se va a usar pasa.
 for (const name of new Set(selected.flatMap((m) => m.suites))) {
@@ -2171,7 +2183,7 @@ for (const name of new Set(selected.flatMap((m) => m.suites))) {
   }
 }
 
-const rows = [];
+const rows = omitted.map((m) => ({ ...m, outcome: 'OMITIDA (sin Docker)', failed: [] }));
 for (const mutation of selected) {
   if (!mutation.file) {
     rows.push({ ...mutation, outcome: mutation.expect, failed: [] });
@@ -2232,6 +2244,7 @@ for (const row of rows) {
 const expected = (r) =>
   r.outcome === 'MUERTA' ||
   r.outcome === r.expect ||
+  r.outcome === 'OMITIDA (sin Docker)' ||
   r.expect === 'VER NOTA' ||
   (r.expect === 'SOBREVIVE POR DISEÑO' && r.outcome === 'SOBREVIVE');
 const unexpected = rows.filter((r) => !expected(r));

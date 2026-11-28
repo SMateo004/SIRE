@@ -16,10 +16,12 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --config vitest.unit.config.ts",
     "test:int": "vitest run",
     "test:perf": "vitest run --config vitest.perf.config.ts --silent=false",
     "migrate": "node --env-file-if-exists=../../.env dist/cli/migrate.js",
     "db:reset": "node --env-file-if-exists=../../.env dist/cli/reset.js",
+    "bootstrap": "node --env-file-if-exists=../../.env dist/cli/bootstrap.js",
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
