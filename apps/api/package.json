@@ -22,11 +22,11 @@
     "create-user": "node --env-file-if-exists=../../.env dist/cli/create-user.js"
   },
   "dependencies": {
-    "@fastify/cookie": "11.1.3",
-    "@fastify/rate-limit": "11.2.1",
-    "@nestjs/common": "12.2.0",
-    "@nestjs/core": "12.2.0",
-    "@nestjs/platform-fastify": "12.2.0",
+    "@fastify/cookie": "11.1.5",
+    "@fastify/rate-limit": "11.2.2",
+    "@nestjs/common": "12.4.2",
+    "@nestjs/core": "12.4.2",
+    "@nestjs/platform-fastify": "12.4.2",
     "@node-rs/argon2": "2.2.2",
     "@sisrep/db": "workspace:*",
     "@sisrep/shared": "workspace:*",
@@ -36,21 +36,21 @@
     "@zxcvbn-ts/language-es-es": "4.1.2",
     "csv-parse": "7.0.3",
     "drizzle-orm": "0.45.4",
-    "fastify": "5.12.7",
+    "fastify": "5.12.8",
     "fflate": "0.8.3",
-    "jose": "6.2.12",
+    "jose": "6.2.17",
     "pino": "10.4.0",
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.2",
     "sax": "1.6.1",
-    "zod": "4.6.6"
+    "zod": "4.6.7"
   },
   "devDependencies": {
-    "@nestjs/testing": "12.2.0",
+    "@nestjs/testing": "12.4.2",
     "@types/node": "24.19.2",
     "@types/sax": "1.2.7",
-    "testcontainers": "12.2.0",
+    "testcontainers": "12.2.1",
     "typescript": "6.0.3",
-    "vitest": "5.0.3"
+    "vitest": "5.1.0"
   }
 }
