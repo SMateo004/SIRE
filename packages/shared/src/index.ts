@@ -2,6 +2,11 @@ export { BASE_CURRENCY, DEFAULT_LOCALE, DEFAULT_TIME_ZONE } from './locale.js';
 export {
   ACCESS_SCOPES,
   ADMIN_ROLE_KEY,
+  CATALOG_VIEWER_ROLE_NAME,
+  CUSTOMERS_ROLE_NAME,
+  PROVISIONAL_COMPANION_ROLES,
+  SELLER_ROLE_NAME,
+  WAREHOUSE_ROLE_NAME,
   DEFAULT_ROLE_PERMISSIONS,
   PROVISIONAL_ROLES,
   PERMISSION_KEYS,
@@ -38,4 +43,26 @@ export {
   type CatalogSearchResponse,
   type ProductEquivalentsResponse,
 } from './catalog-search.js';
-export { roundDecimalHalfEven } from './money.js';
+export {
+  addDecimals,
+  allocateExtraCosts,
+  AMOUNT_DECIMALS,
+  averageAfterReversal,
+  formatDecimal,
+  realUnitCosts,
+  UNIT_COST_DECIMALS,
+  weightedAverageCost,
+  type AllocationMethod,
+  type CostLine,
+  type ExtraCost,
+  type StockPosition,
+} from './costing.js';
+export {
+  MONEY_PLACES,
+  money,
+  MoneyDecimal,
+  type MoneyValue,
+  parseMoney,
+  roundDecimalHalfUp,
+  toMoneyText,
+} from './money.js';

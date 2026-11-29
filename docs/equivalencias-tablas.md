@@ -30,25 +30,30 @@ Estado: **creada** = existe en las migraciones 0000–0003; **planificada** = no
 | vehiculo | `vehicle` | creada (0013) | 4 |
 | producto_compatibilidad | `product_compatibility` | creada (0013) | 4 |
 | producto_equivalencia (y su vista en los dos sentidos) | `product_equivalence`, `product_equivalence_view` | creadas (0013) | 4 |
-| lote de importación / errores | `import_batch`, `import_error` | planificadas | 4 |
-| ubicacion | `location` | planificada | 5 |
-| producto_sucursal | `product_branch` | planificada | 5 |
-| stock_saldo | `stock_balance` | planificada | 5 |
-| movimiento_inventario | `stock_movement` | planificada | 5 |
+| lote de importación / filas / incidencias | `import_batch`, `import_batch_row`, `import_row_issue` | creadas (0021) | 4 |
+| trabajo del lote en segundo plano (aplicar o revertir) | `import_apply_job` | creada (0024); `kind` APPLY o REVERT (0025) | 4 |
+| ubicacion | `location` | creada (0014) | 5 |
+| producto_sucursal | `product_branch` | creada (0014) | 5 |
+| stock_saldo | `stock_balance` | creada (0014) | 5 |
+| movimiento_inventario | `stock_movement` (INVENTARIO_INICIAL = `INITIAL_STOCK`, desde 0021) | creada (0014) | 5 |
 | transferencia / transferencia_item / incidencia | `transfer`, `transfer_item`, `transfer_incident` | planificadas | 5 |
 | ajuste de stock | `stock_adjustment` | planificada | 5 |
 | proveedor | `supplier` | planificada | 5 |
 | tipo de cambio | `exchange_rate` | planificada | 5 |
 | compra / compra_item / compra_costo_adicional | `purchase`, `purchase_item`, `purchase_extra_cost` | planificadas | 5 |
 | costo vigente / historial de costo | `product_cost`, `cost_history` | planificadas | 5 |
-| regla_tributaria | `tax_rule` | planificada | 6 |
-| politica_margen | `margin_policy` | planificada | 6 |
-| precio_historial | `price_history` | planificada | 6 |
+| regla_tributaria | `tax_rule` (sin `valid_to`: el fin de una vigencia es el comienzo de la siguiente) | creada (0019) | 6 |
+| politica_margen | `margin_policy` | creada (0015) | 6 |
+| precio_historial | `price_history` (sin margen, V-19) | creada (0016) | 6 |
 | lote_precio / lote_precio_item | `price_batch`, `price_batch_item` | planificadas | 6 |
-| metodo de pago | `payment_method` | planificada | 6 |
-| venta / venta_item | `sale`, `sale_item` | planificadas | 6 |
-| pago de venta / autorización bajo margen | `sale_payment`, `sale_authorization` | planificadas | 6 |
-| anulación / devolucion / devolucion_item | `sale_void`, `sale_return`, `sale_return_item` | planificadas | 6 |
+| metodo de pago | `payment_method` (enum, no tabla) [SUPUESTO V-11] | creado (0015) | 6 |
+| venta / venta_item | `sale`, `sale_item` | creadas (0015) | 6 |
+| pago de venta | `sale_payment` | creada (0015) | 6 |
+| autorización bajo margen | columnas `authorization_method`, `authorization_reason` y `authorized_by_user_id` de `sale` (no tabla `sale_authorization`) | creadas (0015) | 6 |
+| anulación | columnas `void_reason`, `voided_by_user_id` y `voided_at` de `sale` (no tabla `sale_void`): una venta se anula una sola vez | creadas (0015) | 6 |
+| devolucion / devolucion_item | `sale_return` (con `refund_method` desde 0020), `sale_return_item` | creadas (0015) | 6 |
+| cierre_caja | `cash_close` (inmutable; una corrección apunta al cierre que reemplaza) | creada (0020) | 6 |
+| cotizacion / cotizacion_item | `quote`, `quote_item` | creadas (0015) | 6 |
 | cliente / cliente_vehiculo / cliente_interaccion | `customer`, `customer_vehicle`, `customer_interaction` | planificadas | v1.1 |
 
 ## Columnas con nombre propio en `CLAUDE.md`
@@ -78,6 +83,9 @@ Estado: **creada** = existe en las migraciones 0000–0003; **planificada** = no
 | SOLICITADA / ENVIADA / RECIBIDA / RECIBIDA_PARCIAL / CANCELADA | `REQUESTED` / `SENT` / `RECEIVED` / `PARTIALLY_RECEIVED` / `CANCELLED` |
 | BORRADOR / CONFIRMADA / ANULADA (compra) | `DRAFT` / `CONFIRMED` / `VOIDED` |
 | COMPLETADA / ANULADA (venta) | `COMPLETED` / `VOIDED` |
+| ABIERTA / CONVERTIDA (cotización) | `OPEN` / `CONVERTED` |
+| EFECTIVO / QR / TRANSFERENCIA / TARJETA (método de pago) | `CASH` / `QR` / `TRANSFER` / `CARD` |
+| SESIÓN (método de autorización bajo margen; PIN en la etapa 2) | `SESSION` |
 | EN_TRÁNSITO (ubicación virtual) | `IN_TRANSIT` |
 | REUBICACION (tipo de movimiento) | `RELOCATION` |
 | INTERNO / OEM / PROVEEDOR / EAN / OTRO | `INTERNAL` / `OEM` / `SUPPLIER` / `EAN` / `OTHER` |

@@ -30,6 +30,9 @@ export async function startTestDatabase(): Promise<TestDatabase> {
     .withCopyFilesToContainer([
       { source: initScript, target: '/docker-entrypoint-initdb.d/10-roles.sh', mode: 0o755 },
     ])
+    // Con Docker lento (Docker Desktop recién arrancado en Windows), el initdb solo puede pasar los
+    // 120 s por defecto. SISREP_TEST_DB_STARTUP_MS lo alarga en local; CI no lo usa.
+    .withStartupTimeout(Number(process.env.SISREP_TEST_DB_STARTUP_MS ?? 120_000))
     .start();
 
   const url = (role: TestRole) =>

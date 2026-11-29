@@ -17,21 +17,45 @@ const EXPECTED_TABLES = [
   'auth_session',
   'branch',
   'brand',
+  'cash_close',
   'category',
+  'cost_history',
   'idempotency_key',
+  'import_apply_job',
+  'import_batch',
+  'import_batch_row',
+  'import_row_issue',
+  'location',
   'login_attempt',
+  'margin_policy',
   'mfa_attempt',
   'notification',
   'organization',
   'organization_setting',
   'permission',
+  'price_history',
   'product',
+  'product_branch',
   'product_code',
   'product_compatibility',
+  'product_cost',
   'product_equivalence',
+  'purchase',
+  'purchase_extra_cost',
+  'purchase_item',
+  'quote',
+  'quote_item',
   'refresh_token',
   'role',
   'role_permission',
+  'sale',
+  'sale_item',
+  'sale_payment',
+  'sale_return',
+  'sale_return_item',
+  'stock_balance',
+  'stock_movement',
+  'tax_rule',
   'unit',
   'user_mfa',
   'user_mfa_recovery_code',
@@ -317,7 +341,7 @@ describe('esquema base (migraciones 0000–0004)', () => {
       f = await withClient(db, 'app_rw', insertRbacFixture);
     });
 
-    it('siembra los 49 permisos con su alcance', async () => {
+    it('siembra los permisos con su alcance (49 de 0003, caja.cerrar de 0020 e importacion.revertir de 0023)', async () => {
       const rows = await withClient(db, 'app_rw', async (c) => {
         const r = await c.query<{ scope: string; n: string }>(
           'select scope, count(*) as n from permission group by scope order by scope',
@@ -325,8 +349,8 @@ describe('esquema base (migraciones 0000–0004)', () => {
         return r.rows;
       });
       expect(rows).toEqual([
-        { scope: 'ORGANIZATION', n: '30' },
-        { scope: 'BRANCH', n: '19' },
+        { scope: 'ORGANIZATION', n: '31' },
+        { scope: 'BRANCH', n: '20' },
       ]);
     });
 
@@ -458,10 +482,14 @@ describe('esquema base (migraciones 0000–0004)', () => {
       return r.rows;
     });
     // Vendedor llega con 0 permisos por 0003 y recibe los suyos en 0012, que además crea Almacenista.
+    // runMigrations sigue hasta la última: desde 0017, producto.ver y cliente.gestionar llegan por los
+    // roles de organización "Consulta de catálogo" y "Clientes", que no son de sistema.
     expect(roles).toEqual([
-      { name: 'Admin', scope: 'ORGANIZATION', system_key: 'ADMIN', permissions: 49 },
-      { name: 'Almacenista', scope: 'BRANCH', system_key: null, permissions: 5 },
-      { name: 'Vendedor', scope: 'BRANCH', system_key: null, permissions: 5 },
+      { name: 'Admin', scope: 'ORGANIZATION', system_key: 'ADMIN', permissions: 51 },
+      { name: 'Almacenista', scope: 'BRANCH', system_key: null, permissions: 4 },
+      { name: 'Clientes', scope: 'ORGANIZATION', system_key: null, permissions: 1 },
+      { name: 'Consulta de catálogo', scope: 'ORGANIZATION', system_key: null, permissions: 1 },
+      { name: 'Vendedor', scope: 'BRANCH', system_key: null, permissions: 3 },
     ]);
   });
 
@@ -522,35 +550,40 @@ describe('esquema base (migraciones 0000–0004)', () => {
             [organizationId, name],
           )
         ).rows.map((row) => row.permission_key);
-      const seller = [
-        'cliente.gestionar',
-        'producto.ver',
-        'stock.ver',
-        'stock.ver_otras_sucursales',
-        'venta.crear',
-      ];
+      // Estado final de la cadena (runMigrations llega hasta la última). 0012 deja lo aprobado en
+      // B6-21; desde 0017, producto.ver y cliente.gestionar (de organización) ya no están en los
+      // roles de sucursal sino en "Consulta de catálogo" y "Clientes".
+      const seller = ['stock.ver', 'stock.ver_otras_sucursales', 'venta.crear'];
       const warehouse = [
         'compra.recepcionar',
-        'producto.ver',
         'stock.reubicar',
         'stock.ver',
         'stock.ver_otras_sucursales',
       ];
 
-      expect(await permissionsOf(orgA, 'vendedor')).toEqual(seller);
-      expect(await permissionsOf(orgA, 'almacenista')).toEqual(warehouse);
-      expect(await permissionsOf(orgB, 'vendedor')).toEqual(seller);
-      expect(await permissionsOf(orgB, 'almacenista')).toEqual(warehouse);
+      for (const org of [orgA, orgB]) {
+        expect(await permissionsOf(org, 'vendedor')).toEqual(seller);
+        expect(await permissionsOf(org, 'almacenista')).toEqual(warehouse);
+        expect(await permissionsOf(org, 'consulta de catálogo')).toEqual(['producto.ver']);
+        expect(await permissionsOf(org, 'clientes')).toEqual(['cliente.gestionar']);
+      }
 
-      const { rows: roles } = await c.query<{ id: string; scope: string; provisional: boolean }>(
-        'select id, scope, provisional from role where organization_id = $1 order by name',
-        [orgA],
+      const { rows: roles } = await c.query<{
+        id: string;
+        name: string;
+        scope: string;
+        provisional: boolean;
+      }>('select id, name, scope, provisional from role where organization_id = $1', [orgA]);
+      const byName = Object.fromEntries(
+        roles.map((r) => [r.name.toLowerCase(), [r.scope, r.provisional]]),
       );
-      expect(roles.map((r) => [r.scope, r.provisional])).toEqual([
-        ['BRANCH', true],
-        ['BRANCH', false],
-        ['BRANCH', true],
-      ]);
+      expect(byName).toEqual({
+        almacenista: ['BRANCH', true],
+        cajero: ['BRANCH', false],
+        clientes: ['ORGANIZATION', true],
+        'consulta de catálogo': ['ORGANIZATION', true],
+        vendedor: ['BRANCH', true],
+      });
       expect(roles.map((r) => r.id)).toEqual(expect.arrayContaining([sellerId, otherId]));
 
       // Un rol que no es de los dos conserva lo suyo.
@@ -560,12 +593,13 @@ describe('esquema base (migraciones 0000–0004)', () => {
       );
       expect(other).toEqual([{ permission_key: 'transferencia.solicitar' }]);
 
-      // ADR-006 §4: quien perdió permisos ve el cambio desde el siguiente request.
+      // ADR-006 §4: quien perdió permisos ve el cambio desde el siguiente request. Sube en 0012 y
+      // otra vez en 0017, que le asigna sus roles de organización.
       const { rows: users } = await c.query<{ perm_version: number }>(
         'select perm_version from app_user where id = $1',
         [userId],
       );
-      expect(users[0]!.perm_version).toBe(2);
+      expect(users[0]!.perm_version).toBe(3);
     });
   });
 

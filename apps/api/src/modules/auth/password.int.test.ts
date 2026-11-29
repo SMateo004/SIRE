@@ -329,7 +329,9 @@ describe('cambio y reset de contraseña (ADR-024)', () => {
       }
       // Con full, la ruta nueva responde.
       expect((await get('/api/v1/meta-probe', await tokenWithScope('full'))).statusCode).toBe(200);
-    });
+      // Tiempo propio: recorre cada ruta protegida con cada alcance y crea una sesión por ruta, así que
+      // tarda en proporción a la cantidad de rutas. Las 11 del catálogo lo llevaron sobre los 30 s.
+    }, 120_000);
 
     it('5. /auth/me: 403 con password_change, 200 con full', async () => {
       expect(

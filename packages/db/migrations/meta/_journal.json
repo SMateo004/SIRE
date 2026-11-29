@@ -99,6 +99,90 @@
       "when": 1794276142702,
       "tag": "0013_catalog",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1794916551826,
+      "tag": "0014_inventory_purchasing",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1794967613092,
+      "tag": "0015_sales",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1794981479349,
+      "tag": "0016_pricing",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1795091790541,
+      "tag": "0017_provisional_companion_roles",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1795107196898,
+      "tag": "0018_catalog_names_ci",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1795376146092,
+      "tag": "0019_tax_rule",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1795381179938,
+      "tag": "0020_cash_close",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1795388078044,
+      "tag": "0021_import_batch",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1795396931350,
+      "tag": "0022_import_new_locations",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1795440178455,
+      "tag": "0023_import_endpoints_revert",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1795520658842,
+      "tag": "0024_import_apply_job",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1795571317341,
+      "tag": "0025_import_job_kind",
+      "breakpoints": true
     }
   ]
 }

@@ -13,7 +13,7 @@ import {
 } from '@nestjs/common';
 import { RouteConfig } from '@nestjs/platform-fastify';
 import { type Database } from '@sisrep/db';
-import { TOKEN_SCOPES } from '@sisrep/shared';
+import { PERMISSIONS, TOKEN_SCOPES } from '@sisrep/shared';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { z } from 'zod';
 import { APP_CONFIG, type AppConfig } from '../../../infra/config/index.js';
@@ -27,7 +27,12 @@ import {
   ZodPipe,
 } from '../../../infra/http/index.js';
 import { ApiDoc } from '../../../infra/openapi/index.js';
-import { accessibleBranchIdByCode, accessibleBranchIds } from './account-state.js';
+import { PermissionService } from '../../access/index.js';
+import {
+  accessibleBranchIdByCode,
+  accessibleBranches,
+  accessibleBranchIds,
+} from './account-state.js';
 import type { RequestAuth } from './auth.guard.js';
 import { LoginService } from './login.service.js';
 import { PasswordService } from './password.service.js';
@@ -70,6 +75,7 @@ export class AuthController {
     private readonly logins: LoginService,
     private readonly sessions: SessionService,
     private readonly passwords: PasswordService,
+    private readonly permissions: PermissionService,
   ) {}
 
   @Post('login')
@@ -247,7 +253,18 @@ export class AuthController {
       activeBranchId: branchId,
       accessibleBranchIds: await accessibleBranchIds(this.db, account),
       scope,
+      branches: await accessibleBranches(this.db, account),
+      permissions: await this.effectivePermissions(account, branchId),
     };
+  }
+
+  private async effectivePermissions(account: RequestAuth['account'], branchId: string | null) {
+    const keys: string[] = [];
+    for (const p of PERMISSIONS) {
+      const where = p.scope === 'BRANCH' ? branchId : null;
+      if (await this.permissions.has(account, p.key, where)) keys.push(p.key);
+    }
+    return keys;
   }
 
   @Post('active-branch')

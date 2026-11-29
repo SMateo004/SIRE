@@ -18,7 +18,7 @@
    | Categoría | Acciones (0B) |
    |---|---|
    | `security` | `auth.login_succeeded`, `auth.locked`, `auth.unlocked`, `auth.suspicious_attempts`, `auth.refresh_reuse_detected`, `auth.logout_all`, `auth.password_changed`, `auth.password_reset`, `mfa.enrolled`, `mfa.recovery_codes_regenerated`, `mfa.reset`, `pin.set`, `pin.locked`, `pin.unlocked`, `pin.authorization_granted`, `station.registered`, `station.revoked`, `user.bootstrap_admin`, `user.admin_created` |
-   | `domain` | `user.created`, `user.updated`, `user.deactivated`, `user.reactivated`, `role.created`, `role.updated`, `role.permissions_changed`, `role.assigned`, `role.unassigned`, `setting.changed` |
+   | `domain` | `user.created`, `user.updated`, `user.deactivated`, `user.reactivated`, `role.created`, `role.updated`, `role.permissions_changed`, `role.assigned`, `role.unassigned`, `setting.changed`, `stock.adjusted`, `purchase.created`, `sale.created`, `sale.below_margin_authorized`, `sale.voided`, `sale.returned`, `quote.created`, `quote.converted`, `price.changed` |
 
 5. **Volumen:** los intentos de login fallidos normales van a `login_attempt`, no a la auditoría. La auditoría registra los hechos que alguien tiene que poder revisar: bloqueo, desbloqueo, intentos sospechosos sobre ADMIN y reutilización de refresh.
 6. **Lectura:** `GET /audit-events` con `auditoria.ver`, filtros por fecha, actor, entidad y acción, paginación por cursor y orden descendente por fecha. Exportar (`auditoria.exportar`) y el visor llegan en el HITO 7.

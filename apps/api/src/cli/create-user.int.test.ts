@@ -50,11 +50,17 @@ describe('create-user', () => {
     expect(user!.status).toBe('PENDING_PASSWORD_CHANGE');
     expect(Number(user!.hours)).toBe(72);
     await expect(hasher.verify(user!.password_hash, result.temporaryPassword)).resolves.toBe(true);
+    // El Vendedor recibe además sus roles de organización, sin sucursal (2026-11-19).
     expect(
-      await q('select role_id, branch_id from user_role_assignment where user_id = $1', [
-        result.userId,
-      ]),
-    ).toEqual([{ role_id: DEV_SEED.roles[1].id, branch_id: DEV_SEED.branches[1].id }]);
+      await q(
+        'select role_id, branch_id from user_role_assignment where user_id = $1 order by role_id',
+        [result.userId],
+      ),
+    ).toEqual([
+      { role_id: DEV_SEED.roles[1].id, branch_id: DEV_SEED.branches[1].id },
+      { role_id: DEV_SEED.roles[3].id, branch_id: null },
+      { role_id: DEV_SEED.roles[4].id, branch_id: null },
+    ]);
   });
 
   it('audita user.created y role.assigned como acción de sistema, sin secretos', async () => {
@@ -69,7 +75,12 @@ describe('create-user', () => {
        from audit_event where entity_id = $1 order by action`,
       [result.userId],
     );
-    expect(rows.map((r) => r.action)).toEqual(['role.assigned', 'user.created']);
+    expect(rows.map((r) => r.action)).toEqual([
+      'role.assigned',
+      'role.assigned',
+      'role.assigned',
+      'user.created',
+    ]);
     for (const row of rows) {
       expect(row.actor_user_id).toBeNull();
       expect(row.request_id).toBe('cli:create-user');

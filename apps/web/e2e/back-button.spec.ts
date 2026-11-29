@@ -10,7 +10,11 @@ async function expectBackStaysHome(page: Page) {
   for (let press = 0; press < 3; press++) {
     await page.goBack();
     await expectHome(page);
-    await expect(page.getByRole('listitem')).toHaveCount(0);
+    // Ningún código de recuperación a la vista. Los enlaces del menú de Inicio también son ítems de
+    // lista, pero llevan un enlace adentro.
+    await expect(page.getByRole('listitem').filter({ hasNot: page.getByRole('link') })).toHaveCount(
+      0,
+    );
     await expect(page.getByRole('dialog')).toHaveCount(0);
   }
 }

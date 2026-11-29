@@ -1,6 +1,6 @@
 import { appUser, branch, type Database, organization, role, userRoleAssignment } from '@sisrep/db';
-import { ADMIN_ROLE_KEY } from '@sisrep/shared';
-import { and, eq, ne, sql } from 'drizzle-orm';
+import { ADMIN_ROLE_KEY, PROVISIONAL_COMPANION_ROLES } from '@sisrep/shared';
+import { and, eq, inArray, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { recordAuditEvent, systemAuditContext } from '../infra/audit/index.js';
 import { generateTemporaryPassword, PasswordHasher } from '../infra/crypto/index.js';
@@ -82,6 +82,7 @@ export async function createUser(
         name: role.name,
         scope: role.scope,
         systemKey: role.systemKey,
+        provisional: role.provisional,
       })
       .from(role)
       .where(
@@ -179,6 +180,43 @@ export async function createUser(
       },
       context,
     );
+    // Vendedor y Almacenista llevan además sus roles de organización (producto.ver y, el Vendedor,
+    // cliente.gestionar): un rol de sucursal no otorga permisos de organización (ADR-006 §4).
+    const companionNames = target.provisional
+      ? (PROVISIONAL_COMPANION_ROLES[target.name] ?? [])
+      : [];
+    if (companionNames.length > 0) {
+      const companions = await tx
+        .select({ id: role.id })
+        .from(role)
+        .where(
+          and(
+            eq(role.organizationId, organizationId),
+            eq(role.scope, 'ORGANIZATION'),
+            eq(role.provisional, true),
+            inArray(
+              sql`lower(${role.name})`,
+              companionNames.map((name) => name.toLowerCase()),
+            ),
+          ),
+        );
+      for (const companion of companions) {
+        await tx
+          .insert(userRoleAssignment)
+          .values({ userId, roleId: companion.id, branchId: null });
+        await recordAuditEvent(
+          tx,
+          {
+            action: 'role.assigned',
+            entityType: 'user_role_assignment',
+            entityId: userId,
+            after: { userId, roleId: companion.id, branchId: null },
+            reason: `Acompaña al rol ${target.name} (create-user)`,
+          },
+          context,
+        );
+      }
+    }
     if (isAdmin) {
       await recordAuditEvent(
         tx,

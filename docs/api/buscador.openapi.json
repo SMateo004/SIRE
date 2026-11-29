@@ -3,7 +3,7 @@
   "info": {
     "title": "SIS REP API: buscador del catálogo",
     "version": "0.1.0",
-    "description": "Contrato propuesto (ADR-027). Los endpoints todavía no existen. Los campos de precio y stock se llenan cuando lleguen los HITOS 5 y 6."
+    "description": "Contrato del buscador (ADR-027). `margin` viaja nulo por ahora [SUPUESTO MW-3], y `detectedVehicle`, nulo: no se detecta el vehículo en el texto."
   },
   "security": [
     {
@@ -285,6 +285,11 @@
                                 "additionalProperties": {
                                   "type": ["string", "number", "boolean"]
                                 }
+                              },
+                              "match": {
+                                "type": "string",
+                                "enum": ["EXACT", "PARTIAL"],
+                                "description": "PARTIAL: va debajo de las exactas (ADR-027 §8)."
                               }
                             },
                             "required": [
@@ -300,7 +305,8 @@
                               "compatibility",
                               "stock",
                               "hasEquivalents",
-                              "attributes"
+                              "attributes",
+                              "match"
                             ],
                             "additionalProperties": false
                           }
@@ -634,6 +640,11 @@
                                   }
                                 ],
                                 "description": "Fracción del precio según ADR-015. Requiere producto.ver_costo."
+                              },
+                              "match": {
+                                "type": "string",
+                                "enum": ["EXACT", "PARTIAL"],
+                                "description": "PARTIAL: va debajo de las exactas (ADR-027 §8)."
                               }
                             },
                             "required": [
@@ -651,7 +662,8 @@
                               "hasEquivalents",
                               "attributes",
                               "realCost",
-                              "margin"
+                              "margin",
+                              "match"
                             ],
                             "additionalProperties": false
                           }

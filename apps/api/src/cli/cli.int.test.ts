@@ -56,7 +56,7 @@ describe('seed de desarrollo y create-admin', () => {
   it('la base tiene exactamente el catálogo de permisos de @sisrep/shared', async () => {
     const { rows } = await conn.pool.query<{ key: string }>('select key from permission');
     expect(sorted(rows.map((r) => r.key))).toEqual(sorted(PERMISSION_KEYS));
-    expect(PERMISSION_KEYS).toHaveLength(49);
+    expect(PERMISSION_KEYS).toHaveLength(51);
   });
 
   describe('seedDev', () => {
@@ -78,7 +78,7 @@ describe('seed de desarrollo y create-admin', () => {
       expect(await count('select count(*) as n from organization')).toBe(0);
     });
 
-    it('crea central + 3 sucursales, 3 roles con sus permisos, 3 usuarios y los ajustes técnicos', async () => {
+    it('crea central + 3 sucursales, 5 roles con sus permisos, 3 usuarios y los ajustes técnicos', async () => {
       const result = await seedDev(conn.db, { nodeEnv: 'test', allow: true }, hasher);
       expect(result.createdUsers).toEqual(['admin', 'vendedor1', 'almacen1']);
       expect(result.generatedPassword).toHaveLength(20);
@@ -86,14 +86,17 @@ describe('seed de desarrollo y create-admin', () => {
         organizations: 1,
         branches: 4,
         centrals: 1,
-        roles: 3,
+        roles: 5,
         systemRoles: 1,
         users: 3,
-        // admin: una sin sucursal (ORGANIZATION); vendedor1 y almacen1: una en su sucursal.
-        assignments: 3,
+        // admin: una sin sucursal (ORGANIZATION); vendedor1 y almacen1: una en su sucursal, más sus
+        // roles de organización (vendedor1: catálogo y clientes; almacen1: catálogo).
+        assignments: 6,
         settings: 3,
+        // ADMIN tiene una fila por permiso del catálogo.
         rolePermissions:
-          49 + DEFAULT_ROLE_PERMISSIONS.seller.length + DEFAULT_ROLE_PERMISSIONS.warehouse.length,
+          PERMISSION_KEYS.length +
+          Object.values(DEFAULT_ROLE_PERMISSIONS).reduce((total, keys) => total + keys.length, 0),
       });
       const { rows } = await conn.pool.query<{ password_hash: string }>(
         "select password_hash from app_user where username = 'vendedor1'",
@@ -115,11 +118,14 @@ describe('seed de desarrollo y create-admin', () => {
          join app_user u on u.id = a.user_id
          join role r on r.id = a.role_id
          left join branch b on b.id = a.branch_id
-         order by u.username`,
+         order by u.username, r.scope, r.name`,
       );
       expect(rows).toEqual([
         { username: 'admin', scope: 'ORGANIZATION', branch: null },
+        { username: 'almacen1', scope: 'ORGANIZATION', branch: null },
         { username: 'almacen1', scope: 'BRANCH', branch: 'CEN' },
+        { username: 'vendedor1', scope: 'ORGANIZATION', branch: null },
+        { username: 'vendedor1', scope: 'ORGANIZATION', branch: null },
         { username: 'vendedor1', scope: 'BRANCH', branch: 'SC1' },
       ]);
     });
@@ -196,10 +202,16 @@ describe('seed de desarrollo y create-admin', () => {
       expect(rows.map((r) => [r.name, r.scope, r.provisional])).toEqual([
         ['Admin', 'ORGANIZATION', false],
         ['Almacenista', 'BRANCH', true],
+        ['Clientes', 'ORGANIZATION', true],
+        ['Consulta de catálogo', 'ORGANIZATION', true],
         ['Vendedor', 'BRANCH', true],
       ]);
       expect(await permissionsOf(rows[1]!.id)).toEqual(sorted(DEFAULT_ROLE_PERMISSIONS.warehouse));
-      expect(await permissionsOf(rows[2]!.id)).toEqual(sorted(DEFAULT_ROLE_PERMISSIONS.seller));
+      expect(await permissionsOf(rows[2]!.id)).toEqual(sorted(DEFAULT_ROLE_PERMISSIONS.customers));
+      expect(await permissionsOf(rows[3]!.id)).toEqual(
+        sorted(DEFAULT_ROLE_PERMISSIONS.catalogViewer),
+      );
+      expect(await permissionsOf(rows[4]!.id)).toEqual(sorted(DEFAULT_ROLE_PERMISSIONS.seller));
     });
 
     it('crea organización, central, rol Admin y un admin pendiente de cambiar la contraseña', async () => {

@@ -9,6 +9,8 @@ type RequestOptions<T> = {
   schema: z.ZodType<T>;
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
+  /** Un archivo como cuerpo crudo (el importador), en lugar de JSON. */
+  file?: { data: Blob; contentType: string };
   signal?: AbortSignal;
 };
 
@@ -23,9 +25,10 @@ async function send(path: string, init: RequestInit): Promise<Response> {
 }
 
 export async function apiRequest<T>(path: string, options: RequestOptions<T>): Promise<T> {
-  const { schema, method = 'GET', body, signal } = options;
+  const { schema, method = 'GET', body, file, signal } = options;
   const headers: Record<string, string> = {};
-  if (body !== undefined) headers['content-type'] = 'application/json';
+  if (file) headers['content-type'] = file.contentType;
+  else if (body !== undefined) headers['content-type'] = 'application/json';
   const token = getAccessToken();
   if (token !== null) headers['authorization'] = `Bearer ${token}`;
 
@@ -33,7 +36,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions<T>): P
     method,
     headers,
     credentials: 'same-origin',
-    ...(body !== undefined && { body: JSON.stringify(body) }),
+    ...(file ? { body: file.data } : body !== undefined && { body: JSON.stringify(body) }),
     ...(signal && { signal }),
   });
   if (!response.ok) throw await errorFromResponse(response);

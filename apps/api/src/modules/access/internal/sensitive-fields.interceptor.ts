@@ -49,10 +49,18 @@ export class SensitiveFieldsInterceptor implements NestInterceptor {
   ): Promise<Set<string>> {
     const hidden = new Set<string>();
     for (const rule of rules) {
-      if (!account || !(await this.permissions.has(account, rule.permission))) {
+      if (!account || !(await this.hasAny(account, [rule.permission].flat()))) {
         rule.fields.forEach((field) => hidden.add(field));
       }
     }
     return hidden;
+  }
+
+  private async hasAny(
+    account: PermissionSubject,
+    keys: readonly SensitiveFieldRule['permission'][],
+  ): Promise<boolean> {
+    for (const key of keys.flat()) if (await this.permissions.has(account, key)) return true;
+    return false;
   }
 }

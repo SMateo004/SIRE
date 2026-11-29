@@ -7,8 +7,8 @@ import {
 import { z } from 'zod';
 import { errorResponseSchema } from '../http/index.js';
 
-// Contrato del buscador publicado antes de existir el endpoint. Cuando se implemente, el controlador
-// usa estos mismos esquemas y OpenApiBuilder pasa a generar estas rutas.
+// Contrato del buscador. El controlador (catalog/internal/search.controller.ts) usa estos mismos
+// esquemas.
 type JsonSchema = Record<string, unknown>;
 
 function schemaOf(schema: z.ZodType, io: 'input' | 'output'): JsonSchema {
@@ -54,7 +54,7 @@ export function buildCatalogSearchContract(): JsonSchema {
       title: 'SIS REP API: buscador del catálogo',
       version: '0.1.0',
       description:
-        'Contrato propuesto (ADR-027). Los endpoints todavía no existen. Los campos de precio y stock se llenan cuando lleguen los HITOS 5 y 6.',
+        'Contrato del buscador (ADR-027). `margin` viaja nulo por ahora [SUPUESTO MW-3], y `detectedVehicle`, nulo: no se detecta el vehículo en el texto.',
     },
     security: [{ bearerAuth: [] }],
     components: {

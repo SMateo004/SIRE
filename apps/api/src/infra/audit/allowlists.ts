@@ -34,6 +34,60 @@ export const AUDIT_ALLOWLISTS = defineAuditAllowlists({
   workstation: ['branchId', 'name', 'active', 'revokedAt'],
   organization_setting: ['key', 'value'],
   auth_session: ['activeBranchId', 'workstationId', 'revokedReason'],
+  // Inventario y compras: sin costos, porque la auditoría la ve quien tiene auditoria.ver, que no
+  // implica producto.ver_costo.
+  stock_movement: ['type', 'productId', 'branchId', 'quantity', 'location', 'stockAfter'],
+  purchase: [
+    'branchId',
+    'status',
+    'itemCount',
+    'extraCostCount',
+    'supplierName',
+    'supplierDocument',
+  ],
+  sale: ['number', 'total', 'belowMinimum', 'physicalInvoiceNumber', 'status'],
+  sale_return: ['saleId', 'refundTotal', 'refundMethod'],
+  cash_close: [
+    'branchId',
+    'businessDate',
+    'expectedCash',
+    'countedCash',
+    'difference',
+    'supersedesId',
+  ],
+  quote: ['number', 'total', 'saleId', 'saleNumber'],
+  product_price: ['productId', 'price', 'priceStatus'],
+  // Catálogo (2026-11-19). Los códigos van como "TIPO:valor" en una lista: "code" a secas es un
+  // nombre prohibido de la lista de secretos, y un código de repuesto no es un secreto.
+  product: [
+    'sku',
+    'name',
+    'categoryId',
+    'brandId',
+    'unitId',
+    'status',
+    'attributes',
+    'codes',
+    'locations',
+  ],
+  category: ['name', 'parentId'],
+  brand: ['name'],
+  margin_policy: ['level', 'productId', 'categoryId', 'minMargin'],
+  tax_rule: ['iva', 'it', 'validFrom'],
+  import_batch: [
+    'fileName',
+    'status',
+    'rowCount',
+    'errorCount',
+    'warningCount',
+    'acceptedLocations',
+    'cancelledMovements',
+    'discontinuedProducts',
+    'createdProducts',
+    'skippedRows',
+    'units',
+    'movements',
+  ],
 });
 
 export type AuditEntityType = keyof typeof AUDIT_ALLOWLISTS;

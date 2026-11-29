@@ -39,6 +39,7 @@ export const PERMISSIONS = [
   { key: 'compatibilidad.gestionar', module: 'catalogo', scope: O, description: 'Gestionar compatibilidades producto–vehículo' },
   { key: 'equivalencia.gestionar', module: 'catalogo', scope: O, description: 'Gestionar equivalencias entre productos' },
   { key: 'importacion.ejecutar', module: 'catalogo', scope: O, description: 'Ejecutar importaciones masivas' },
+  { key: 'importacion.revertir', module: 'catalogo', scope: O, description: 'Revertir un lote de importación aplicado' },
   // Costos y precios
   { key: 'producto.ver_costo', module: 'costos', scope: O, description: 'Ver costos de productos' },
   { key: 'margen.ver', module: 'costos', scope: O, description: 'Ver márgenes' },
@@ -72,6 +73,7 @@ export const PERMISSIONS = [
   { key: 'venta.anular', module: 'ventas', scope: S, description: 'Anular ventas' },
   { key: 'venta.devolver', module: 'ventas', scope: S, description: 'Registrar devoluciones' },
   { key: 'venta.factura_fisica.editar', module: 'ventas', scope: S, description: 'Cambiar un número de factura física ya registrado' },
+  { key: 'caja.cerrar', module: 'ventas', scope: S, description: 'Registrar y corregir el cierre de caja del día' },
   // Clientes
   { key: 'cliente.gestionar', module: 'clientes', scope: O, description: 'Gestionar clientes' },
   // Auditoría y reportes
@@ -89,36 +91,55 @@ export const ADMIN_ROLE_KEY = 'ADMIN';
 
 // Roles por defecto (ADR-006 §5). Vendedor y Almacenista son provisionales hasta E-28 y el admin
 // los puede editar. Admin recibe siempre el catálogo completo.
+//
+// Un rol de sucursal no otorga permisos de organización (ADR-006 §4). Hasta el 2026-11-19, Vendedor
+// y Almacenista traían producto.ver (y Vendedor, cliente.gestionar), que son de organización, y no
+// podían usarlos. Ahora esos permisos van en dos roles de organización que acompañan a los de
+// sucursal: "Consulta de catálogo" a los dos y "Clientes" al Vendedor. Lo que cada uno puede hacer es
+// lo aprobado en B6-21; solo cambia por qué rol llega cada permiso.
 export const DEFAULT_ROLE_PERMISSIONS = {
-  seller: [
-    'producto.ver',
-    'stock.ver',
-    'stock.ver_otras_sucursales',
-    'venta.crear',
-    // [SUPUESTO] ADR-006: los documentos no dicen si el vendedor gestiona clientes.
-    'cliente.gestionar',
-  ],
-  warehouse: [
-    'producto.ver',
-    'stock.ver',
-    'stock.ver_otras_sucursales',
-    'stock.reubicar',
-    'compra.recepcionar',
-  ],
+  seller: ['stock.ver', 'stock.ver_otras_sucursales', 'venta.crear'],
+  warehouse: ['stock.ver', 'stock.ver_otras_sucursales', 'stock.reubicar', 'compra.recepcionar'],
+  catalogViewer: ['producto.ver'],
+  // [SUPUESTO] ADR-006: los documentos no dicen si el vendedor gestiona clientes.
+  customers: ['cliente.gestionar'],
 } as const satisfies Record<string, readonly PermissionKey[]>;
 
-// Los dos roles con los que nace cada organización (migración 0012, create-admin, seed).
+export const SELLER_ROLE_NAME = 'Vendedor';
+export const WAREHOUSE_ROLE_NAME = 'Almacenista';
+export const CATALOG_VIEWER_ROLE_NAME = 'Consulta de catálogo';
+export const CUSTOMERS_ROLE_NAME = 'Clientes';
+
+// Los roles con los que nace cada organización (migraciones 0012 y 0017, create-admin, seed).
 export const PROVISIONAL_ROLES = [
   {
-    name: 'Vendedor',
+    name: SELLER_ROLE_NAME,
     description: 'Provisional hasta confirmar E-28.',
     scope: 'BRANCH',
     permissions: DEFAULT_ROLE_PERMISSIONS.seller,
   },
   {
-    name: 'Almacenista',
+    name: WAREHOUSE_ROLE_NAME,
     description: 'Provisional hasta confirmar E-28.',
     scope: 'BRANCH',
     permissions: DEFAULT_ROLE_PERMISSIONS.warehouse,
   },
+  {
+    name: CATALOG_VIEWER_ROLE_NAME,
+    description: 'Provisional: ver el catálogo. Acompaña a Vendedor y Almacenista.',
+    scope: 'ORGANIZATION',
+    permissions: DEFAULT_ROLE_PERMISSIONS.catalogViewer,
+  },
+  {
+    name: CUSTOMERS_ROLE_NAME,
+    description: 'Provisional: gestionar clientes. Acompaña al Vendedor.',
+    scope: 'ORGANIZATION',
+    permissions: DEFAULT_ROLE_PERMISSIONS.customers,
+  },
 ] as const;
+
+/** Roles de organización que se asignan junto con cada rol provisional de sucursal. */
+export const PROVISIONAL_COMPANION_ROLES: Readonly<Record<string, readonly string[]>> = {
+  [SELLER_ROLE_NAME]: [CATALOG_VIEWER_ROLE_NAME, CUSTOMERS_ROLE_NAME],
+  [WAREHOUSE_ROLE_NAME]: [CATALOG_VIEWER_ROLE_NAME],
+};

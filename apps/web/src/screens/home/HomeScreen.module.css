@@ -16,3 +16,18 @@
   font-weight: var(--weight-strong);
   line-height: var(--leading-tight);
 }
+
+.links {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.link {
+  display: flex;
+  min-height: var(--size-target);
+  align-items: center;
+  color: var(--color-accent);
+}

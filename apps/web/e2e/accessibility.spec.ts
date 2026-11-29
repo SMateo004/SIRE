@@ -1,25 +1,12 @@
 import { randomBytes } from 'node:crypto';
-import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { ADMIN, resetAdmin } from './support/admin';
+import { expectNoAxeViolations } from './support/axe';
 import { expectHome, signOutFromHome, startEnrollment } from './support/flows';
 import { freshTotp } from './support/totp';
 
 // Esperar un paso de TOTP nuevo puede tomar hasta 30 s por cada uso.
 test.setTimeout(150_000);
-
-const WCAG_AA = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
-
-/** Sin fallos AA de axe. El mensaje lista cada regla con sus elementos. */
-async function expectNoAxeViolations(page: Page, where: string) {
-  // Sin transiciones en curso: a mitad de una, axe mide un color intermedio que nadie ve fijo.
-  await page.waitForFunction(() => document.getAnimations().length === 0);
-  const { violations } = await new AxeBuilder({ page }).withTags(WCAG_AA).analyze();
-  const summary = violations.map(
-    (v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
-  );
-  expect(summary, `axe en ${where}`).toEqual([]);
-}
 
 /** Llega al control solo con Tab, como alguien sin mouse, y deja el foco en él. */
 async function tabTo(page: Page, target: Locator) {

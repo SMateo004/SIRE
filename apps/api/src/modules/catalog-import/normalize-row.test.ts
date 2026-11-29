@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildXlsx, csvLine, utf8, type CellSpec } from '../../testing/xlsx-builder.js';
 import { normalizeProductRow, PRODUCT_COLUMNS, readImportFile } from './index.js';
 
-// IMP-06: normalización de celdas (docs/plan-importador.md, Q-5 con 4 decimales mitad al par).
+// IMP-06: normalización de celdas (docs/plan-importador.md, Q-5 con 4 decimales; mitad hacia arriba desde C-6, 2026-11-18).
 
 const HEADERS = PRODUCT_COLUMNS.map((c) => c.header);
 
@@ -21,14 +21,14 @@ const normalizedXlsx = (rows: CellSpec[][]) =>
 describe('IMP-06: normalización', () => {
   it.each([
     ['4.5599999999999996', '4.5600'],
-    ['1.23445', '1.2344'],
+    ['1.23445', '1.2345'],
     ['1.23455', '1.2346'],
-    ['1.23465', '1.2346'],
-    ['0.00005', '0.0000'],
+    ['1.23465', '1.2347'],
+    ['0.00005', '0.0001'],
     ['0.00015', '0.0002'],
     ['1.5E-3', '0.0015'],
     ['12', '12.0000'],
-  ])('el costo %s se guarda como %s (4 decimales, mitad al par)', (raw, expected) => {
+  ])('el costo %s se guarda como %s (4 decimales, mitad hacia arriba, C-6)', (raw, expected) => {
     const [row] = normalizedXlsx([rowWith({ 9: { raw: `<c r="J2"><v>${raw}</v></c>` } })]);
     expect(row!.unitCost).toBe(expected);
     expect(row!.unitCostRaw).toBe(raw);

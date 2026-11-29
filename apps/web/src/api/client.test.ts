@@ -99,6 +99,19 @@ describe('errores normalizados', () => {
 });
 
 describe('apiRequest', () => {
+  it('un archivo viaja crudo, con su tipo de contenido y sin JSON', async () => {
+    const fetchMock = stubResponse(new Response(JSON.stringify({ ok: true }), { status: 201 }));
+    const data = new Blob(['a,b']);
+    await apiRequest('/importaciones', {
+      method: 'POST',
+      file: { data, contentType: 'text/csv' },
+      schema,
+    });
+    const init = fetchMock.mock.calls[0]![1]!;
+    expect(init.body).toBe(data);
+    expect((init.headers as Record<string, string>)['content-type']).toBe('text/csv');
+  });
+
   it('devuelve la respuesta validada', async () => {
     stubResponse(new Response(JSON.stringify({ ok: true, extra: 1 })));
 

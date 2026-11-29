@@ -22,6 +22,7 @@ const item = {
   stock: [],
   hasEquivalents: false,
   attributes: {},
+  match: 'EXACT',
 };
 const response = (view: string, items: object[]) => ({
   view,

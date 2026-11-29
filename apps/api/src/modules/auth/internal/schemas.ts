@@ -49,6 +49,10 @@ export const meResponse = z.object({
   activeBranchId: z.uuid().nullable(),
   accessibleBranchIds: z.array(z.uuid()),
   scope: z.enum(TOKEN_SCOPES),
+  // Para que la web muestre lo que se puede hacer. Quien hace cumplir los permisos es la API
+  // (ADR-005): esta lista solo ordena la interfaz. Los de sucursal, en la sucursal activa.
+  branches: z.array(z.object({ id: z.uuid(), code: z.string(), name: z.string() })),
+  permissions: z.array(z.string()),
 });
 
 export const sessionsResponse = z.object({

@@ -1,0 +1,16 @@
+.screen {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.total {
+  font-size: var(--text-lg);
+  font-weight: var(--weight-strong);
+  text-align: right;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}

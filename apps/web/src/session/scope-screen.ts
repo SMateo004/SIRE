@@ -15,3 +15,16 @@ export type ScreenPath = (typeof PATH_BY_SCOPE)[TokenScope] | typeof LOGIN_PATH;
 export function screenForScope(scope: TokenScope | null): ScreenPath {
   return scope === null ? LOGIN_PATH : PATH_BY_SCOPE[scope];
 }
+
+/**
+ * Si el alcance puede estar en esa ruta. Con la sesión completa, Inicio y las pantallas del
+ * mostrador (`counterPaths`); cualquier otro alcance, solo su pantalla.
+ */
+export function isAllowedPath(
+  scope: TokenScope | null,
+  path: string,
+  counterPaths: readonly string[],
+): boolean {
+  if (scope === 'full' && counterPaths.includes(path)) return true;
+  return screenForScope(scope) === path;
+}

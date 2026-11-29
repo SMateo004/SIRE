@@ -19,3 +19,16 @@ export {
 } from './internal/normalize-row.js';
 export { readImportFile, type ParsedImportFile } from './internal/read-import-file.js';
 export type { CellKind, RawCell, SheetRow } from './internal/sheet.js';
+export { CatalogImportModule } from './internal/catalog-import.module.js';
+export {
+  type AppliedSummary,
+  type BatchSummary,
+  type BatchView,
+  ImportBatchService,
+} from './internal/import-batch.service.js';
+export {
+  normalizeImportCode,
+  type RowIssue,
+  validateProductRows,
+} from './internal/validate-rows.js';
+export { IMPORT_FILE_CONTENT_TYPES } from './internal/import.controller.js';

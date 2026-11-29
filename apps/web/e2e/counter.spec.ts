@@ -1,0 +1,245 @@
+import { randomBytes } from 'node:crypto';
+import { expect, test, type Page } from '@playwright/test';
+import { resetPassword } from './support/admin';
+import { expectNoAxeViolations } from './support/axe';
+import { addStockRows, makeEquivalent, setMarginRules } from './support/db';
+import { setUpAdmin, signIn } from './support/flows';
+import { freshTotp } from './support/totp';
+
+// Flujo completo de mostrador contra la API real (W-29): alta de productos y precio, compra con
+// flete y costo real, búsqueda con equivalentes y parecidos, venta por teclado, venta bajo el margen
+// bloqueada para el vendedor, cotización imprimible y conversión autorizada por el ADMIN. axe en cada
+// pantalla. Esperar un TOTP nuevo puede tomar hasta 30 s por cada uso.
+test.setTimeout(600_000);
+
+const SELLER = 'vendedor1';
+const s = randomBytes(3).toString('hex');
+const PAD_A = `Pastilla delantera Kalmar ${s}`;
+const PAD_B = `Pastilla delantera Ventrix ${s}`;
+const DISC = `Disco de freno Kalmar ${s}`;
+const ROWS = `Paginado ${s}`;
+
+async function goTo(page: Page, screen: string) {
+  await page
+    .getByRole('navigation', { name: 'Mostrador' })
+    .getByRole('link', { name: screen })
+    .click();
+  await expect(page.getByRole('heading', { level: 1, name: screen })).toBeVisible();
+  await expect(page.getByRole('main')).not.toHaveAttribute('aria-busy', 'true');
+}
+
+async function chooseBranch(page: Page, code: string) {
+  await page.getByLabel('Sucursal activa').selectOption(code);
+  await expect(page.getByLabel('Sucursal activa')).toHaveValue(code);
+}
+
+/** Como en el mostrador: escribir, Enter busca, Enter agrega la primera opción. */
+async function pick(page: Page, combobox: string, text: string) {
+  const box = page.getByRole('combobox', { name: combobox });
+  await box.fill(text);
+  await box.press('Enter');
+  await expect(page.getByRole('listbox', { name: combobox })).toBeVisible();
+  await box.press('Enter');
+}
+
+async function createProduct(
+  page: Page,
+  name: string,
+  location: string,
+  price: string,
+  oem?: string,
+) {
+  await goTo(page, 'Productos');
+  await page.getByLabel('Nombre', { exact: true }).fill(name);
+  if (oem) {
+    await page.getByRole('button', { name: 'Agregar código' }).click();
+    await page.getByLabel('Tipo del código 1').selectOption('OEM');
+    await page.getByLabel('Código 1', { exact: true }).fill(oem);
+  }
+  await page.getByLabel('Ubicación en Sucursal 1').fill(location);
+  await page.getByRole('button', { name: 'Crear producto' }).click();
+  await expect(page.getByText(/^Producto creado: /)).toBeVisible();
+  const priceForm = page.getByRole('form', { name: 'Precio de venta' });
+  await priceForm.getByLabel('Precio nuevo (Bs)').fill(price);
+  await priceForm.getByRole('button', { name: 'Aprobar precio' }).click();
+  await expect(priceForm.getByText(`Precio vigente: Bs ${price},00.`)).toBeVisible();
+}
+
+test('mostrador: productos, compra, búsqueda, venta, cotización y autorización, sin fallos de axe', async ({
+  page,
+}) => {
+  // Margen mínimo global del 20 % e interruptor encendido: bajo el mínimo hace falta autorizar.
+  setMarginRules('0.2', true);
+  let adminPassword = '';
+  let adminKey = '';
+  let quoteNumber = '';
+
+  await test.step('ADMIN: alta de tres productos con precio en Sucursal 1', async () => {
+    ({ password: adminPassword, key: adminKey } = await setUpAdmin(page));
+    await goTo(page, 'Productos');
+    await chooseBranch(page, 'SC1');
+    await createProduct(page, PAD_A, 'E-1', '100', `KAL-${s}`);
+    await expectNoAxeViolations(page, 'la edición del producto');
+    await createProduct(page, PAD_B, 'E-2', '100');
+    // Precio por debajo del costo: venderlo queda bajo el margen mínimo.
+    await createProduct(page, DISC, 'E-3', '30');
+    makeEquivalent(PAD_A, PAD_B, 'IDENTICAL');
+    addStockRows('SC1', ROWS, 105);
+  });
+
+  await test.step('ADMIN: compra con flete y costo real, con vista previa', async () => {
+    await goTo(page, 'Compra');
+    await expect(page.getByText('Ingresa en Sucursal 1.')).toBeVisible();
+    await pick(page, 'Agregar repuesto a la compra', PAD_A);
+    await pick(page, 'Agregar repuesto a la compra', DISC);
+    await page.getByLabel(`Cantidad de ${PAD_A}`).fill('10');
+    await page.getByLabel(`Costo unitario de ${PAD_A} (Bs)`).fill('40');
+    await page.getByLabel(`Cantidad de ${DISC}`).fill('5');
+    await page.getByLabel(`Costo unitario de ${DISC} (Bs)`).fill('40');
+    await page.getByRole('button', { name: 'Agregar costo adicional' }).click();
+    await page.getByLabel('Importe del costo adicional 1 (Bs)').fill('2.00');
+    // Flete de 2,00 por valor entre 400 y 200: 1,33 y 0,67 (el centavo va al mayor resto).
+    const lines = page.getByRole('table', { name: 'Líneas de la compra' });
+    await expect(lines.getByText('Bs 40,1330')).toBeVisible();
+    await expect(lines.getByText('Bs 40,1340')).toBeVisible();
+    await expectNoAxeViolations(page, 'la compra con vista previa');
+    await page.getByRole('button', { name: 'Registrar compra' }).click();
+    const done = page.getByRole('list', { name: 'Costo real por unidad' });
+    await expect(done.getByRole('listitem')).toHaveText([
+      `${PAD_A}: Bs 40,1330`,
+      `${DISC}: Bs 40,1340`,
+    ]);
+  });
+
+  await test.step('ADMIN: búsqueda con costo, equivalentes con stock y parecidos', async () => {
+    await goTo(page, 'Buscar repuestos');
+    const box = page.getByLabel('Buscar por código, nombre o vehículo');
+    await box.fill(`pastilla delantera ${s}`);
+    await box.press('Enter');
+    const found = page.getByRole('list', { name: 'Coincidencias' });
+    const a = found.getByRole('article', { name: PAD_A });
+    await expect(a.getByText('Costo real: Bs 40,13')).toBeVisible();
+    await expect(a.getByRole('row', { name: /Sucursal 1/ })).toHaveText('Sucursal 110E-1');
+    const b = found.getByRole('article', { name: PAD_B });
+    await expect(b.getByText('Sin stock en ninguna sucursal')).toBeVisible();
+    await b.getByRole('button', { name: 'Ver equivalentes con stock' }).click();
+    const equivalents = b.getByRole('list', { name: 'Equivalentes con stock' });
+    await expect(equivalents.getByRole('article', { name: PAD_A })).toContainText(
+      'Sucursal 1: 10 · E-1',
+    );
+    await expectNoAxeViolations(page, 'la búsqueda con equivalentes');
+
+    // Por código OEM, con otros separadores.
+    await box.fill(`kal ${s}`);
+    await box.press('Enter');
+    // La primera tarjeta con ese nombre (la búsqueda anterior también lo mostraba como equivalente).
+    await expect(found.getByRole('article', { name: PAD_A }).first()).toContainText(`OEM KAL-${s}`);
+
+    // Con un error de tipeo no hay exactas: los dos aparecen como parecidos.
+    await box.fill(`pastila delantera ${s}`);
+    await box.press('Enter');
+    const partial = page.getByRole('list', { name: 'Parecidos' });
+    await expect(partial.getByRole('article', { name: PAD_A })).toBeVisible();
+    await expect(partial.getByRole('article', { name: PAD_B })).toBeVisible();
+    await page.getByRole('button', { name: 'Salir' }).click();
+    await expect(page).toHaveURL(/\/entrar$/);
+  });
+
+  await test.step('vendedor: primera entrada y venta por teclado', async () => {
+    const temporary = resetPassword(SELLER);
+    const password = `frase ficticia ${randomBytes(9).toString('base64url')} de prueba`;
+    await signIn(page, temporary, SELLER);
+    await page.getByLabel('Contraseña actual').fill(temporary);
+    await page.getByLabel('Contraseña nueva', { exact: true }).fill(password);
+    await page.getByLabel('Repite la contraseña nueva').fill(password);
+    await page.getByRole('button', { name: 'Cambiar contraseña' }).click();
+    await expect(page.getByRole('heading', { name: 'Inicio' })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Mostrador' })).not.toContainText('Compra');
+
+    await goTo(page, 'Venta rápida');
+    // El foco ya está en el cuadro: se vende sin tocar el mouse.
+    const box = page.getByRole('combobox', { name: 'Agregar repuesto' });
+    await expect(box).toBeFocused();
+    await page.keyboard.type(PAD_A.toLowerCase());
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('listbox', { name: 'Agregar repuesto' })).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('table', { name: 'Líneas de la venta' })).toContainText(PAD_A);
+    await expectNoAxeViolations(page, 'la venta con una línea');
+    await page.keyboard.press('F9');
+    await expect(page.getByText(/^Venta N\.º \d+ registrada\. Cambio: Bs 0,00\.$/)).toBeVisible();
+  });
+
+  await test.step('vendedor: bajo el margen se bloquea y queda como cotización imprimible', async () => {
+    await pick(page, 'Agregar repuesto', `disco de freno ${s}`);
+    await page.keyboard.press('F9');
+    await expect(page.getByText(/necesita la autorización de un administrador/)).toBeVisible();
+    await page.getByRole('button', { name: 'Guardar como cotización' }).click();
+    await expect(page).toHaveURL(/\/cotizacion\?id=/);
+    const doc = page.getByRole('article', { name: /^Cotización N\.º \d+$/ });
+    await expect(doc).toContainText(DISC);
+    await expect(doc).toContainText('Total: Bs 30,00');
+    quoteNumber = /\d+/.exec((await doc.getByRole('heading').textContent()) ?? '')![0];
+    await expectNoAxeViolations(page, 'la cotización');
+    await page.evaluate(() => {
+      const w = window as unknown as { printed: number };
+      w.printed = 0;
+      window.print = () => {
+        w.printed += 1;
+      };
+    });
+    await page.getByRole('button', { name: 'Imprimir' }).click();
+    expect(await page.evaluate(() => (window as unknown as { printed: number }).printed)).toBe(1);
+  });
+
+  await test.step('vendedor: sin costos y stock recorriendo todas las páginas', async () => {
+    await goTo(page, 'Buscar repuestos');
+    const box = page.getByLabel('Buscar por código, nombre o vehículo');
+    await box.fill(PAD_A.toLowerCase());
+    await box.press('Enter');
+    await expect(page.getByRole('article', { name: PAD_A })).toBeVisible();
+    await expect(page.getByText(/Costo real/)).toHaveCount(0);
+
+    await goTo(page, 'Stock por sucursal');
+    const table = page.getByRole('table', { name: 'Stock por sucursal' });
+    await expect(table.getByRole('row').nth(1)).toBeVisible();
+    // Cada "Cargar más" sigue el nextCursor de la página anterior hasta que no queda ninguno.
+    let pages = 1;
+    const more = page.getByRole('button', { name: 'Cargar más' });
+    while (await more.isVisible()) {
+      const before = await table.getByRole('row').count();
+      await more.click();
+      await expect.poll(() => table.getByRole('row').count()).toBeGreaterThan(before);
+      pages += 1;
+    }
+    await expect(page.getByText(/^Se mostraron todas las filas \(\d+\)\.$/)).toBeVisible();
+    expect(pages).toBeGreaterThan(1);
+    const names = await table.getByRole('row').filter({ hasText: ROWS }).allTextContents();
+    expect(names).toHaveLength(105);
+    expect(new Set(names).size).toBe(105);
+    await expectNoAxeViolations(page, 'el stock por sucursal');
+    await page.getByRole('button', { name: 'Salir' }).click();
+    await expect(page).toHaveURL(/\/entrar$/);
+  });
+
+  await test.step('ADMIN: convierte la cotización con el motivo de la autorización', async () => {
+    await signIn(page, adminPassword);
+    await page.getByLabel('Código de 6 dígitos').fill(await freshTotp(adminKey));
+    await page.getByRole('button', { name: 'Verificar' }).click();
+    await expect(page.getByRole('heading', { name: 'Inicio' })).toBeVisible();
+    await goTo(page, 'Cotización');
+    await chooseBranch(page, 'SC1');
+    await page
+      .getByRole('list', { name: 'Cotizaciones de la sucursal' })
+      .getByRole('button', { name: `Abrir N.º ${quoteNumber}` })
+      .click();
+    await page.getByRole('button', { name: 'Convertir en venta' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Autorizar venta bajo el margen' });
+    await expect(dialog).toBeVisible();
+    await expectNoAxeViolations(page, 'el diálogo de autorización');
+    await dialog.getByLabel('Motivo').fill('Cliente frecuente, autorizado en mostrador');
+    await dialog.getByRole('button', { name: 'Autorizar y cobrar' }).click();
+    await expect(page.getByText(/quedó bajo el margen mínimo\. Queda registrada/)).toBeVisible();
+    await expect(page.getByText('Ya se convirtió en venta.')).toBeVisible();
+  });
+});
