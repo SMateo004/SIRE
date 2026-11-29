@@ -54,3 +54,8 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+.compatible {
+  color: var(--color-success);
+  font-weight: var(--weight-strong);
+}

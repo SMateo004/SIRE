@@ -6,8 +6,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { requestContext } from '../../infra/http/index.js';
 import { StockService } from '../inventory/index.js';
 import { SC1, useIdorFixture } from '../../testing/idor-fixture.js';
-import { csvLine, utf8 } from '../../testing/xlsx-builder.js';
-import { PRODUCT_COLUMNS } from './internal/columns.js';
+import { buildXlsx, csvLine, utf8 } from '../../testing/xlsx-builder.js';
+import { COMPATIBILITY_COLUMNS, PRODUCT_COLUMNS } from './internal/columns.js';
 import {
   type AppliedSummary,
   IMPORT_APPLY_CHUNK,
@@ -110,7 +110,7 @@ describe('importador: lote, validación en seco y aplicación a stock inicial', 
   const applyWith = async (
     actor: ImportActor,
     batchId: string,
-    options: typeof accept,
+    options: typeof accept & { acceptVehicles?: string[] },
   ): Promise<AppliedSummary> => {
     await as(actor, () => service.acceptLocations(actor, batchId, options.acceptLocations)).catch(
       () => undefined,
@@ -180,11 +180,30 @@ describe('importador: lote, validación en seco y aplicación a stock inicial', 
       newBrands: [{ name: 'Marca Importada', rows: 2 }],
       newCategories: [{ name: 'Categoría Importada', rows: 2 }],
       newLocations: [{ name: 'IMP-1', rows: 2 }],
+      newVehicles: [],
       canApply: true,
     });
     expect(await as(noCost, () => service.summary(noCost, batch.id))).not.toHaveProperty(
       'totalCost',
     );
+  });
+
+  it('resumen de un lote con errores: una cantidad o un costo ilegible cuenta como 0, sin 500', async () => {
+    // Así llega una primera carga real (demo del piloto): «2,5» con coma y un costo en texto.
+    const batch = await dryRun([
+      product('E-1'),
+      product('E-2', { quantity: '2,5' }),
+      product('E-3', { quantity: '3', unitCost: 'a consultar' }),
+    ]);
+    expect(batch.status).toBe('WITH_ERRORS');
+    expect(await as(admin, () => service.summary(admin, batch.id))).toMatchObject({
+      status: 'WITH_ERRORS',
+      newProducts: 3,
+      units: 8,
+      // Solo E-1: 5 × 12,50
+      totalCost: '62.50',
+      canApply: false,
+    });
   });
 
   it('marcas o categorías nuevas sin aceptar: no se aplica nada', async () => {
@@ -387,6 +406,92 @@ describe('importador: lote, validación en seco y aplicación a stock inicial', 
       movements: 1,
     });
     expect(await f.q("select 1 from product where name = 'Otra vez S-1'")).toEqual([]);
+  });
+
+  // PD-14: hoja Compatibilidad. Un vehículo que no existe se lista y aplicar exige aceptarlo.
+  it('compatibilidad: lista los vehículos nuevos, exige aceptarlos y los vincula a los productos creados', async () => {
+    const workbook = (products: Row[], fits: (string | number | null)[][]) =>
+      buildXlsx([
+        {
+          name: 'Productos',
+          rows: [
+            PRODUCT_COLUMNS.map((c) => c.header),
+            ...products.map((r) => PRODUCT_COLUMNS.map((c) => r[c.key] ?? null)),
+          ],
+        },
+        { name: 'Compatibilidad', rows: [COMPATIBILITY_COLUMNS.map((c) => c.header), ...fits] },
+      ]);
+    const upload = (bytes: Uint8Array) =>
+      as(admin, () =>
+        service.dryRun(admin, { bytes, fileName: `compat-${++run}.xlsx`, branchId: SC1.id }),
+      );
+    const batch = await upload(
+      workbook(
+        [product('VH-1', NO_CATALOG), product('VH-2', { ...NO_CATALOG, oem: 'OEM-VH-2' })],
+        [
+          ['VH-1', 'Toyota', 'Corolla', 2008, 2013, 'Motor 1.8'],
+          ['vh 1', 'TOYOTA', 'corolla', 2008, 2013, null],
+          ['OEM-VH-2', 'Toyota', 'Hilux', 2016, null, null],
+        ],
+      ),
+    );
+    expect(batch).toMatchObject({
+      status: 'VALIDATED',
+      errorCount: 0,
+      newVehicles: [
+        { name: 'Toyota Corolla 2008-2013', rows: 1 },
+        { name: 'Toyota Hilux 2016', rows: 1 },
+      ],
+    });
+    expect(await as(admin, () => service.summary(admin, batch.id))).toMatchObject({
+      newVehicles: batch.newVehicles,
+    });
+
+    await expect(
+      applyWith(admin, batch.id, { ...accept, acceptVehicles: ['Toyota Corolla 2008-2013'] }),
+    ).rejects.toMatchObject({ code: 'IMPORT_NEW_VEHICLES_NOT_ACCEPTED', status: 409 });
+    expect(await batchProducts(batch.id)).toEqual([]);
+    expect(await f.q("select 1 from vehicle where model = 'Corolla'")).toEqual([]);
+
+    await applyWith(admin, batch.id, {
+      ...accept,
+      acceptVehicles: ['toyota corolla 2008-2013', 'Toyota  Hilux 2016'],
+    });
+    const linked = await f.q<{ sku: string; vehicle: string; years: string; notes: string | null }>(
+      `select p.sku, v.make || ' ' || v.model || ' ' || v.generation as vehicle,
+              v.year_from || '-' || v.year_to as years, pc.notes
+       from product_compatibility pc join product p on p.id = pc.product_id
+       join vehicle v on v.id = pc.vehicle_id
+       join import_batch_row r on r.product_id = p.id
+       where r.batch_id = $1 order by p.sku`,
+      [batch.id],
+    );
+    expect(linked).toEqual([
+      { sku: 'VH-1', vehicle: 'Toyota Corolla 2008-2013', years: '2008-2013', notes: 'Motor 1.8' },
+      { sku: 'VH-2', vehicle: 'Toyota Hilux 2016', years: '2016-2016', notes: null },
+    ]);
+
+    // Otro lote con el mismo vehículo: ya existe, no hay nada que aceptar.
+    const again = await upload(
+      workbook([product('VH-3', NO_CATALOG)], [['VH-3', 'toyota', 'COROLLA', 2008, 2013, null]]),
+    );
+    expect(again.newVehicles).toEqual([]);
+    await applyWith(admin, again.id, accept);
+
+    // Un producto que ya existe se omite, y sus vehículos no se cargan: el reporte lo avisa.
+    const existing = await upload(
+      workbook([product('VH-1', NO_CATALOG)], [['VH-1', 'Toyota', 'Hilux', 2005, 2015, null]]),
+    );
+    expect(existing.newVehicles).toEqual([]);
+    expect(existing.issues.map((i) => i.code)).toEqual([
+      'EXISTING_PRODUCT',
+      'COMPATIBILITY_NOT_IMPORTED',
+    ]);
+    expect(
+      await f.q<{ n: string }>(
+        "select count(*)::text as n from vehicle where lower(model) = 'corolla'",
+      ),
+    ).toEqual([{ n: '1' }]);
   });
 
   it('la base no deja borrar lotes ni editar incidencias a la aplicación (app_rw)', async () => {

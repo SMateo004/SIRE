@@ -14,7 +14,10 @@ import {
   saleOutcome,
   screensFor,
   canRevertImport,
+  canReturnSale,
+  canVoidSale,
   importContentType,
+  returnableByLine,
   splitMatches,
   totalStock,
 } from './rules';
@@ -100,6 +103,40 @@ describe('pantallas del mostrador según permisos', () => {
     expect(canSeeCost(SELLER)).toBe(false);
     expect(canSeeCost([...SELLER, 'compra.registrar_costo', 'margen.ver'])).toBe(false);
     expect(canSeeCost(ADMIN)).toBe(true);
+  });
+});
+
+describe('anular o devolver', () => {
+  it('la pantalla pide venta.crear y además venta.anular o venta.devolver', () => {
+    const paths = (p: string[]) => screensFor(p).map((s) => s.path);
+    expect(paths(SELLER)).not.toContain('/ventas');
+    expect(paths([...SELLER, 'venta.anular'])).toContain('/ventas');
+    expect(paths([...SELLER, 'venta.devolver'])).toContain('/ventas');
+    // Sin venta.crear no se puede buscar la venta por su número.
+    expect(paths(['venta.anular', 'venta.devolver'])).not.toContain('/ventas');
+    expect(canVoidSale(['venta.anular'])).toBe(true);
+    expect(canVoidSale(['venta.devolver'])).toBe(false);
+    expect(canReturnSale(['venta.devolver'])).toBe(true);
+    expect(canReturnSale(['venta.anular'])).toBe(false);
+  });
+
+  it('lo que queda por devolver resta todas las devoluciones de cada línea', () => {
+    const sale = {
+      lines: [
+        { id: 'l1', quantity: 4 },
+        { id: 'l2', quantity: 1 },
+      ],
+      returns: [
+        { items: [{ saleItemId: 'l1', quantity: 1 }] },
+        {
+          items: [
+            { saleItemId: 'l1', quantity: 2 },
+            { saleItemId: 'l2', quantity: 1 },
+          ],
+        },
+      ],
+    };
+    expect(Object.fromEntries(returnableByLine(sale))).toEqual({ l1: 1, l2: 0 });
   });
 });
 

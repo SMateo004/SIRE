@@ -11,6 +11,9 @@ import { StockService } from '../inventory/index.js';
 import { PRODUCT_COLUMNS } from './internal/columns.js';
 import { IMPORT_REVERT_CHUNK, ImportBatchService } from './internal/import-batch.service.js';
 
+/** Lo que se espera a que un trabajo de importación llegue a un estado (testTimeout es 120 s). */
+const JOB_WAIT_MS = 60_000;
+
 type Row = Partial<Record<(typeof PRODUCT_COLUMNS)[number]['key'], string | undefined>>;
 
 const csv = (rows: Row[]) =>
@@ -65,7 +68,8 @@ describe('importador: reversión en segundo plano', () => {
     return res.json<{ id: string }>().id;
   };
   async function waitFor(path: string, done: (job: Job) => boolean) {
-    for (let i = 0; i < 200; i++) {
+    // Con plazo y no con vueltas contadas: en CI, con otros archivos en paralelo, cada consulta tarda más.
+    for (const deadline = Date.now() + JOB_WAIT_MS; Date.now() < deadline;) {
       const res = await f.get(path, admin);
       expect(res.statusCode, res.body).toBe(200);
       const job = res.json<Job>();

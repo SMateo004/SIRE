@@ -35,6 +35,11 @@ export function ProductCard({ item, showCost, children }: ProductCardProps) {
           .filter(Boolean)
           .join(' · ')}
       </p>
+      {item.compatibility.status === 'COMPATIBLE' && (
+        <p className={styles.compatible}>
+          {item.compatibility.notes ? `Compatible · ${item.compatibility.notes}` : 'Compatible'}
+        </p>
+      )}
       {showCost && realCost != null && (
         <p className={styles.meta}>Costo real: {formatBs(realCost)}</p>
       )}

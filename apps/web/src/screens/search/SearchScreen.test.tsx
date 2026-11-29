@@ -67,6 +67,59 @@ describe('buscar repuestos', () => {
     expect(api.requests('GET', '/catalog/search')[0]!.path).toBe('/catalog/search?q=bujia+kalmar');
   });
 
+  it('con un vehículo en el texto: lo dice arriba y marca cada repuesto compatible con sus notas', async () => {
+    const fits = {
+      ...item({ name: 'Filtro de aceite Corolla' }),
+      compatibility: { status: 'COMPATIBLE' as const, notes: 'Motor 1.8' },
+    };
+    const plain = {
+      ...item({ name: 'Filtro alternativo' }),
+      compatibility: { status: 'COMPATIBLE' as const, notes: null },
+    };
+    const body = searchBody([fits, plain]);
+    stubApi({
+      'GET /auth/me': () => json(meBody(SELLER_PERMISSIONS)),
+      'GET /catalog/search': () =>
+        json({
+          ...body,
+          query: {
+            ...body.query,
+            detectedVehicle: { make: 'Toyota', model: 'Corolla', year: 2010 },
+          },
+        }),
+    });
+    await openScreen('/buscar', 'Buscar repuestos');
+    searchFor('corolla 2010 filtro aceite');
+    expect(
+      await screen.findByText(
+        'Vehículo: Toyota Corolla 2010. Se muestran solo los repuestos compatibles.',
+      ),
+    ).toBeTruthy();
+    const list = screen.getByRole('list', { name: 'Coincidencias' });
+    expect(
+      within(within(list).getByRole('article', { name: 'Filtro de aceite Corolla' })).getByText(
+        'Compatible · Motor 1.8',
+      ),
+    ).toBeTruthy();
+    expect(
+      within(within(list).getByRole('article', { name: 'Filtro alternativo' })).getByText(
+        'Compatible',
+      ),
+    ).toBeTruthy();
+  });
+
+  it('sin vehículo reconocido no hay aviso ni marca de compatible', async () => {
+    stubApi({
+      'GET /auth/me': () => json(meBody(SELLER_PERMISSIONS)),
+      'GET /catalog/search': () => json(searchBody([item({ name: 'Bujía iridio' })])),
+    });
+    await openScreen('/buscar', 'Buscar repuestos');
+    searchFor('bujia');
+    await screen.findByRole('list', { name: 'Coincidencias' });
+    expect(screen.queryByText(/^Vehículo:/)).toBeNull();
+    expect(screen.queryByText(/^Compatible/)).toBeNull();
+  });
+
   it('el costo real solo aparece con producto.ver_costo', async () => {
     stubApi({
       'GET /auth/me': () => json(meBody(ADMIN_PERMISSIONS)),

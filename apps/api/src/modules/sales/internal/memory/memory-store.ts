@@ -192,6 +192,11 @@ export class MemorySalesStore implements SalesUnitOfWork {
           s().sales.push(record);
           return Promise.resolve(structuredClone(record));
         },
+        idByNumber: (organizationId, number) =>
+          Promise.resolve(
+            s().sales.find((x) => x.number === number && x.organizationId === organizationId)?.id ??
+              null,
+          ),
         find: (organizationId, id) => {
           const found = s().sales.find((x) => x.id === id && x.organizationId === organizationId);
           return Promise.resolve(found ? structuredClone(found) : null);

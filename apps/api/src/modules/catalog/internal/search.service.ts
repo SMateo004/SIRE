@@ -103,6 +103,52 @@ export function decodeSearchCursor(text: string): number | null {
   }
 }
 
+/** Texto en minúsculas, sin tildes ni signos: palabras separadas por un espacio. */
+export function foldSearchText(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+const YEAR_WORD = /^(19|20)\d{2}$/;
+
+/** Arreglo literal de PostgreSQL para ids que vienen de la base o de un uuid ya validado. */
+const pgUuidArray = (ids: readonly string[]) => `{${ids.join(',')}}`;
+
+/** Vehículo reconocido en el texto (PD-15): sus rangos, el año y el resto del texto. */
+export interface DetectedVehicle {
+  make: string;
+  model: string;
+  year: number | null;
+  vehicleIds: string[];
+  rest: string;
+}
+
+/**
+ * Quita del texto (ya plegado) el modelo, la marca y el año. Puro: la base solo dice qué modelos
+ * existen.
+ */
+export function restWithoutVehicle(
+  folded: string,
+  vehicle: { make: string; model: string },
+  year: number | null,
+): string {
+  const words = folded.split(' ').filter(Boolean);
+  const model = foldSearchText(vehicle.model).split(' ');
+  const make = new Set(foldSearchText(vehicle.make).split(' '));
+  const at = words.findIndex((_, i) => model.every((m, j) => words[i + j] === m));
+  const kept = words.filter(
+    (word, i) =>
+      !(at >= 0 && i >= at && i < at + model.length) &&
+      !make.has(word) &&
+      !(year !== null && word === String(year)),
+  );
+  return kept.join(' ');
+}
+
 export function fuzzyWords(term: string): string[] {
   const words = term
     .trim()
@@ -133,16 +179,26 @@ export class SearchService {
     const limit = query.limit ?? SEARCH_LIMIT_DEFAULT;
     const offset = query.cursor === undefined ? 0 : decodeSearchCursor(query.cursor);
     if (offset === null) throw invalidSearchCursor();
-    const compat = this.compatibilityColumns(query);
+    // PD-15: sin un vehículo elegido, se busca uno conocido dentro del texto («corolla 2010 ...»).
+    const detected = query.vehicleId ? null : await this.detectVehicle(organizationId, query.q);
+    const fitting = query.vehicleId
+      ? { vehicleIds: [query.vehicleId], year: query.year ?? null }
+      : detected
+        ? { vehicleIds: detected.vehicleIds, year: detected.year }
+        : null;
+    const compat = this.compatibilityColumns(fitting);
+    const detectedVehicle = detected
+      ? { make: detected.make, model: detected.model, year: detected.year }
+      : null;
 
-    if (/\d/.test(query.q)) {
-      const byCode = await this.byCode(organizationId, query, limit, compat);
+    if (!detected && /\d/.test(query.q)) {
+      const byCode = await this.byCode(organizationId, query, limit, compat, fitting);
       if (byCode.rows.length > 0) {
         return {
           view: viewView(viewer),
           items: withMatch(
             byCode.rows,
-            await this.items(organizationId, viewer, byCode.rows, query),
+            await this.items(organizationId, viewer, byCode.rows, fitting !== null),
           ),
           query: {
             raw: query.q,
@@ -156,16 +212,24 @@ export class SearchService {
       }
     }
 
-    const filters = this.filters(query);
-    const words = fuzzyWords(query.q);
+    const filters = this.filters(query, fitting);
+    // Con un vehículo reconocido, el texto que queda es lo que se busca en el nombre.
+    const text = detected ? detected.rest : query.q;
+    const words = fuzzyWords(text);
     const fuzzy = sql.join(
       words.map((w) => sql`lower(immutable_unaccent(${w}::text)) <% p.name_search`),
       sql` and `,
     );
-    const textQuery = sql`plainto_tsquery('spanish', immutable_unaccent(${query.q}))`;
-    const trigram = sql`word_similarity(lower(immutable_unaccent(${query.q})), p.name_search)`;
+    const textQuery = sql`plainto_tsquery('spanish', immutable_unaccent(${text}))`;
+    const trigram = sql`word_similarity(lower(immutable_unaccent(${text})), p.name_search)`;
+    // Solo el vehículo («corolla 2010»): todo lo compatible, sin condición de texto ni parciales.
+    const onlyVehicle = text.trim() === '';
+    const matchesText = onlyVehicle ? sql`` : sql`and p.name_tsv @@ ${textQuery}`;
+    const score = onlyVehicle
+      ? sql`0::real`
+      : sql`greatest(${trigram}, ts_rank(p.name_tsv, ${textQuery}))`;
     const partials =
-      offset === 0
+      offset === 0 && !onlyVehicle
         ? sql`union all (
             select p.id, ${trigram} as score, true as partial from product p
             where p.organization_id = ${organizationId} and p.status = 'ACTIVE'
@@ -186,10 +250,10 @@ export class SearchService {
       }>(sql`
         with exact as materialized (
           select p.id, p.brand_id, p.category_id,
-                 greatest(${trigram}, ts_rank(p.name_tsv, ${textQuery})) as score
+                 ${score} as score
           from product p
           where p.organization_id = ${organizationId} and p.status = 'ACTIVE'
-            and p.name_tsv @@ ${textQuery} ${filters}
+            ${matchesText} ${filters}
         ),
         page as (
           (select id, score, false as partial from exact order by score desc, id
@@ -223,8 +287,8 @@ export class SearchService {
     const rows = [...exact.slice(0, limit), ...all.filter((r) => r.partial)];
     return {
       view: viewView(viewer),
-      items: withMatch(rows, await this.items(organizationId, viewer, rows, query)),
-      query: { raw: query.q, mode: 'TEXT' as const, normalizedCode: null, detectedVehicle: null },
+      items: withMatch(rows, await this.items(organizationId, viewer, rows, fitting !== null)),
+      query: { raw: query.q, mode: 'TEXT' as const, normalizedCode: null, detectedVehicle },
       facets: row.facets ?? { brands: [], categories: [], attributes: [] },
       nextCursor: more ? encodeSearchCursor(offset + limit) : null,
     };
@@ -262,6 +326,7 @@ export class SearchService {
     query: CatalogSearchQuery,
     limit: number,
     compat: { columns: SQL },
+    fitting: { vehicleIds: string[]; year: number | null } | null,
   ): Promise<{ rows: MatchRow[]; normalized: string }> {
     const result = await this.db.execute<MatchRow & { normalized: string }>(sql`
       with codes as (
@@ -275,14 +340,17 @@ export class SearchService {
       select ${PRODUCT_COLUMNS}, not m.is_exact as partial, m.type as code_type, m.code,
              normalize_code(${query.q}) as normalized, ${compat.columns}
       from codes m join product p on p.id = m.product_id ${PRODUCT_JOINS}
-      where true ${this.filters(query)}
+      where true ${this.filters(query, fitting)}
       order by m.is_exact desc, m.normalized_code, p.id
       limit ${limit}`);
     const normalized = result.rows[0]?.normalized ?? '';
     return { rows: result.rows, normalized };
   }
 
-  private filters(query: CatalogSearchQuery): SQL {
+  private filters(
+    query: CatalogSearchQuery,
+    fitting: { vehicleIds: string[]; year: number | null } | null,
+  ): SQL {
     const parts: SQL[] = [];
     if (query.brandId) parts.push(sql`and p.brand_id = ${query.brandId}`);
     if (query.categoryId) parts.push(sql`and p.category_id = ${query.categoryId}`);
@@ -290,24 +358,61 @@ export class SearchService {
       const at = pair.indexOf(':');
       parts.push(sql`and p.attributes ->> ${pair.slice(0, at)} = ${pair.slice(at + 1)}`);
     }
-    if (query.vehicleId) {
+    if (fitting) {
       parts.push(sql`and exists (
         select 1 from product_compatibility pc join vehicle v on v.id = pc.vehicle_id
         where pc.organization_id = p.organization_id and pc.product_id = p.id
-          and pc.vehicle_id = ${query.vehicleId}
-          ${query.year === undefined ? sql`` : sql`and ${query.year}::smallint between v.year_from and v.year_to`})`);
+          and pc.vehicle_id = any(${pgUuidArray(fitting.vehicleIds)}::uuid[])
+          ${fitting.year === null ? sql`` : sql`and ${fitting.year}::smallint between v.year_from and v.year_to`})`);
     }
     return parts.length === 0 ? sql`` : sql.join(parts, sql` `);
   }
 
-  // Con vehículo, todo resultado es compatible (el filtro lo exige) y trae sus notas.
-  private compatibilityColumns(query: CatalogSearchQuery): { columns: SQL } {
-    if (!query.vehicleId) {
+  // Con vehículo, todo resultado es compatible (el filtro lo exige) y trae las notas del rango que
+  // corresponde (el del año, si lo hay).
+  private compatibilityColumns(fitting: { vehicleIds: string[]; year: number | null } | null): {
+    columns: SQL;
+  } {
+    if (!fitting) {
       return { columns: sql`null::boolean as compatible, null::text as compatibility_notes` };
     }
     return {
       columns: sql`true as compatible, (select pc.notes from product_compatibility pc
-        where pc.product_id = p.id and pc.vehicle_id = ${query.vehicleId}) as compatibility_notes`,
+        join vehicle v on v.id = pc.vehicle_id
+        where pc.product_id = p.id and pc.vehicle_id = any(${pgUuidArray(fitting.vehicleIds)}::uuid[])
+          ${fitting.year === null ? sql`` : sql`and ${fitting.year}::smallint between v.year_from and v.year_to`}
+        order by v.year_from limit 1) as compatibility_notes`,
+    };
+  }
+
+  /**
+   * PD-15: el modelo más largo que aparece entero en el texto, con todos sus rangos de años. Las
+   * palabras de su marca y un año de 4 cifras también se reconocen. Sin modelo, nada.
+   */
+  private async detectVehicle(organizationId: string, q: string): Promise<DetectedVehicle | null> {
+    const folded = foldSearchText(q);
+    if (folded === '') return null;
+    const result = await this.db.execute<{ id: string; make: string; model: string }>(sql`
+      select v.id, v.make, v.model
+      from vehicle v
+      where v.organization_id = ${organizationId}
+        and ${` ${folded} `} like '% ' || trim(regexp_replace(lower(immutable_unaccent(v.model)), '[^a-z0-9]+', ' ', 'g')) || ' %'`);
+    if (result.rows.length === 0) return null;
+    const keyOf = (r: { make: string; model: string }) =>
+      `${foldSearchText(r.make)}|${foldSearchText(r.model)}`;
+    const best = [...result.rows].sort(
+      (a, b) =>
+        foldSearchText(b.model).length - foldSearchText(a.model).length ||
+        keyOf(a).localeCompare(keyOf(b)),
+    )[0]!;
+    const year = folded.split(' ').find((word) => YEAR_WORD.test(word));
+    const yearNumber = year === undefined ? null : Number(year);
+    return {
+      make: best.make,
+      model: best.model,
+      year: yearNumber,
+      vehicleIds: result.rows.filter((r) => keyOf(r) === keyOf(best)).map((r) => r.id),
+      rest: restWithoutVehicle(folded, best, yearNumber),
     };
   }
 
@@ -315,7 +420,7 @@ export class SearchService {
     organizationId: string,
     viewer: SearchViewer,
     rows: readonly MatchRow[],
-    query?: CatalogSearchQuery,
+    withVehicle = false,
   ): Promise<ProductItemView[]> {
     const ids = rows.map((r) => r.id);
     const visible = await this.visibleBranches(organizationId, viewer);
@@ -336,7 +441,7 @@ export class SearchService {
         priceStatus: r.price_status,
         price: price === undefined ? null : roundDecimalHalfUp(price, 2),
         matchedCode: r.code_type ? { type: r.code_type, code: r.code! } : null,
-        compatibility: query?.vehicleId
+        compatibility: withVehicle
           ? { status: 'COMPATIBLE', notes: r.compatibility_notes }
           : { status: 'NOT_EVALUATED', notes: null },
         stock: own.map((s) => ({

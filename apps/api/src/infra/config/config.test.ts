@@ -40,6 +40,7 @@ describe('loadConfig', () => {
       logLevel: 'info',
       databaseUrl: VALID.DATABASE_URL,
       trustProxy: false,
+      webRoot: null,
       auth: {
         signingKey: null,
         allowEphemeralKey: true,
@@ -53,6 +54,35 @@ describe('loadConfig', () => {
   it('falla si falta DATABASE_URL', () => {
     expect(() => loadConfig({})).toThrow(ConfigError);
     expect(() => loadConfig({})).toThrow(/DATABASE_URL: es obligatoria/);
+  });
+
+  // PD-18: en Render, la URL de app_rw se arma con la del administrador de la base y la contraseña
+  // de app_rw, sin copiarla a mano.
+  it('sin DATABASE_URL, la arma con DATABASE_ADMIN_URL y APP_RW_PASSWORD como app_rw', () => {
+    const admin = `postgresql://render_admin:${randomBytes(9).toString('hex')}@dpg-x-a:5432/sisrep?sslmode=require`;
+    const password = `p/w@${randomBytes(6).toString('hex')}`;
+    const config = loadConfig({
+      NODE_ENV: 'development',
+      DATABASE_ADMIN_URL: admin,
+      APP_RW_PASSWORD: password,
+    });
+    const url = new URL(config.databaseUrl);
+    expect(url.username).toBe('app_rw');
+    expect(decodeURIComponent(url.password)).toBe(password);
+    expect(url.host).toBe('dpg-x-a:5432');
+    expect(url.pathname).toBe('/sisrep');
+    expect(url.searchParams.get('sslmode')).toBe('require');
+    // Con DATABASE_URL escrita, manda esa.
+    expect(
+      loadConfig({ ...VALID, DATABASE_ADMIN_URL: admin, APP_RW_PASSWORD: password }).databaseUrl,
+    ).toBe(VALID.DATABASE_URL);
+    // Una sola de las dos no alcanza.
+    expect(issuesOf({ NODE_ENV: 'development', DATABASE_ADMIN_URL: admin })).toMatch(
+      /^DATABASE_URL:/m,
+    );
+    expect(
+      loadCliConfig({ DATABASE_ADMIN_URL: admin, APP_RW_PASSWORD: password }).databaseUrl,
+    ).toBe(config.databaseUrl);
   });
 
   it('reporta todas las variables inválidas juntas', () => {
@@ -146,10 +176,25 @@ describe('loadConfig', () => {
       expect(issuesOf({ ...VALID, AUTH_ALLOWED_ORIGINS: 'https://sis.example.bo/' })).toMatch(
         /^AUTH_ALLOWED_ORIGINS:/m,
       );
-      // Solo false o IP exactas: ni "true", ni rangos, ni nombres.
-      for (const value of ['true', '10.0.0.0/8', '172.28.0.10/32', 'caddy', '1']) {
+      // Solo false, IP exactas o hops:N: ni "true", ni rangos, ni nombres, ni un número suelto.
+      for (const value of [
+        'true',
+        '10.0.0.0/8',
+        '172.28.0.10/32',
+        'caddy',
+        '1',
+        'hops:0',
+        'hops:4',
+        'hops:1,127.0.0.1',
+      ]) {
         expect(issuesOf({ ...VALID, TRUST_PROXY: value })).toMatch(/^TRUST_PROXY:/m);
       }
+    });
+
+    // PD-17: en Render, el balanceador delante de la API no tiene IP publicada.
+    it('TRUST_PROXY=hops:N confía en los N proxies más cercanos', () => {
+      expect(loadConfig({ ...VALID, TRUST_PROXY: 'hops:2' }).trustProxy).toBe(2);
+      expect(loadConfig({ ...VALID, TRUST_PROXY: 'hops:1' }).trustProxy).toBe(1);
     });
   });
 });

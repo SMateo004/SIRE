@@ -13,6 +13,7 @@ export type CounterPath =
   | '/productos'
   | '/stock'
   | '/caja'
+  | '/ventas'
   | '/configuracion'
   | '/importacion';
 
@@ -21,7 +22,10 @@ export interface CounterScreen {
   title: string;
 }
 
-type Need = { all: readonly string[] } | { any: readonly string[] };
+type Need =
+  | { all: readonly string[] }
+  | { any: readonly string[] }
+  | { all: readonly string[]; any: readonly string[] };
 
 const SCREENS: readonly (CounterScreen & { need: Need })[] = [
   { path: '/buscar', title: 'Buscar repuestos', need: { all: ['producto.ver'] } },
@@ -37,6 +41,12 @@ const SCREENS: readonly (CounterScreen & { need: Need })[] = [
   { path: '/stock', title: 'Stock por sucursal', need: { all: ['stock.ver'] } },
   // Solo lectura: ventas del día y cierre de caja.
   { path: '/caja', title: 'Caja del día', need: { all: ['reporte.ver'] } },
+  // Encontrar la venta pide venta.crear en su sucursal (GET /ventas?numero=, PD-13).
+  {
+    path: '/ventas',
+    title: 'Anular o devolver',
+    need: { all: ['venta.crear'], any: ['venta.anular', 'venta.devolver'] },
+  },
   {
     path: '/configuracion',
     title: 'Configuración',
@@ -51,9 +61,8 @@ export const COUNTER_TITLES = Object.fromEntries(SCREENS.map((s) => [s.path, s.t
 >;
 
 const meets = (permissions: readonly string[], need: Need) =>
-  'all' in need
-    ? need.all.every((p) => permissions.includes(p))
-    : need.any.some((p) => permissions.includes(p));
+  ('all' in need ? need.all.every((p) => permissions.includes(p)) : true) &&
+  ('any' in need ? need.any.some((p) => permissions.includes(p)) : true);
 
 /** Las pantallas que el usuario puede usar, en el orden del menú. */
 export function screensFor(permissions: readonly string[]): CounterScreen[] {
@@ -92,6 +101,33 @@ export function boliviaLocalToIso(value: string): string | null {
 /** Cerrar la caja pide caja.cerrar (de sucursal: la API lo vuelve a exigir en la sucursal del cierre). */
 export function canCloseCash(permissions: readonly string[]): boolean {
   return permissions.includes('caja.cerrar');
+}
+
+export function canVoidSale(permissions: readonly string[]): boolean {
+  return permissions.includes('venta.anular');
+}
+
+export function canReturnSale(permissions: readonly string[]): boolean {
+  return permissions.includes('venta.devolver');
+}
+
+/**
+ * Lo que queda por devolver de cada línea: lo vendido menos lo ya devuelto. Solo ordena la pantalla;
+ * la API vuelve a comprobarlo (RETURN_EXCEEDS_SOLD).
+ */
+export function returnableByLine(sale: {
+  lines: readonly { id: string; quantity: number }[];
+  returns: readonly { items: readonly { saleItemId: string; quantity: number }[] }[];
+}): Map<string, number> {
+  const returned = new Map<string, number>();
+  for (const ret of sale.returns) {
+    for (const item of ret.items) {
+      returned.set(item.saleItemId, (returned.get(item.saleItemId) ?? 0) + item.quantity);
+    }
+  }
+  return new Map(
+    sale.lines.map((line) => [line.id, Math.max(0, line.quantity - (returned.get(line.id) ?? 0))]),
+  );
 }
 
 /**

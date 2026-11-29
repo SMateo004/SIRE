@@ -46,6 +46,7 @@ const batch = (over: Record<string, unknown> = {}) => ({
     { name: 'A-1', rows: 2 },
     { name: 'B-2', rows: 1 },
   ],
+  newVehicles: [{ name: 'Toyota Corolla 2008-2013', rows: 2 }],
   acceptedLocations: [],
   createdAt: '2026-11-23T14:00:00.000Z',
   appliedAt: null,
@@ -219,6 +220,11 @@ describe('pantalla de importación', () => {
     });
 
     fireEvent.click(within(panel).getByLabelText('Marca Nueva (2 filas)'));
+    // Los vehículos nuevos de la hoja Compatibilidad se aceptan igual que las marcas (PD-14).
+    expect(
+      within(panel).getByRole('group', { name: 'Vehículos nuevos que se crearán' }),
+    ).toBeTruthy();
+    fireEvent.click(within(panel).getByLabelText('Toyota Corolla 2008-2013 (2 filas)'));
     fireEvent.click(apply);
     // En cola y después corriendo: el progreso se ve y no se puede pedir otra vez.
     expect(await within(panel).findByText('Aplicando el lote: 0 de 3 filas.')).toBeTruthy();
@@ -248,6 +254,7 @@ describe('pantalla de importación', () => {
     expect(api.requests('POST', `/importaciones/${ID}/aplicar`)[0]!.body).toEqual({
       acceptBrands: ['Marca Nueva'],
       acceptCategories: [],
+      acceptVehicles: ['Toyota Corolla 2008-2013'],
     });
     // Terminado, se deja de consultar.
     const asked = api.requests('GET', `/importaciones/${ID}/aplicacion`).length;

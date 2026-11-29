@@ -33,7 +33,18 @@ export async function startTestDatabase(): Promise<TestDatabase> {
     // Con Docker lento (Docker Desktop recién arrancado en Windows), el initdb solo puede pasar los
     // 120 s por defecto. SISREP_TEST_DB_STARTUP_MS lo alarga en local; CI no lo usa.
     .withStartupTimeout(Number(process.env.SISREP_TEST_DB_STARTUP_MS ?? 120_000))
-    .start();
+    .start()
+    .catch((error: unknown) => {
+      // Sin Docker, Testcontainers solo dice "Could not find a working container runtime strategy".
+      if (String(error).includes('container runtime')) {
+        throw new Error(
+          'Este test levanta PostgreSQL con Testcontainers y necesita Docker corriendo. Sin Docker, ' +
+            'corre solo los unitarios (pnpm test); ver README, «Desarrollo sin Docker».',
+          { cause: error },
+        );
+      }
+      throw error;
+    });
 
   const url = (role: TestRole) =>
     `postgres://${role}:${TEST_PASSWORDS[role]}@${container.getHost()}:${container.getPort()}/${container.getDatabase()}`;

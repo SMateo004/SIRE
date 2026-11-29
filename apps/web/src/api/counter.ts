@@ -118,6 +118,68 @@ export interface SaleInput {
 export const createSale = (input: SaleInput) =>
   authedRequest('/ventas', { method: 'POST', body: input, schema: saleSchema });
 
+// Una venta con sus devoluciones, para anularla o devolverla (GET /ventas?numero=).
+const saleDetailSchema = z.object({
+  id: z.string(),
+  number: z.number(),
+  status: z.enum(['COMPLETED', 'VOIDED']),
+  branchId: z.string(),
+  createdAt: z.string(),
+  totals,
+  payment: z.object({ method: z.enum(PAYMENT_METHODS), amount: z.string(), change: z.string() }),
+  voided: z.object({ reason: z.string(), at: z.string() }).nullable(),
+  lines: z.array(
+    z.object({
+      id: z.string(),
+      productId: z.string(),
+      sku: z.string(),
+      name: z.string(),
+      quantity: z.number(),
+      locationId: z.string(),
+      unitPrice: z.string(),
+      net: z.string(),
+    }),
+  ),
+  returns: z.array(
+    z.object({
+      id: z.string(),
+      reason: z.string(),
+      createdAt: z.string(),
+      refundTotal: z.string(),
+      refundMethod: z.enum(PAYMENT_METHODS),
+      items: z.array(z.object({ saleItemId: z.string(), quantity: z.number() })),
+    }),
+  ),
+});
+export type SaleDetail = z.infer<typeof saleDetailSchema>;
+
+export const fetchSaleByNumber = (number: number) =>
+  authedRequest(`/ventas?numero=${encodeURIComponent(String(number))}`, {
+    schema: saleDetailSchema,
+  });
+
+export const voidSale = (id: string, reason: string) =>
+  authedRequest(`/ventas/${encodeURIComponent(id)}/anular`, {
+    method: 'POST',
+    body: { reason },
+    schema: saleDetailSchema,
+  });
+
+export interface ReturnInput {
+  items: { saleItemId: string; quantity: number }[];
+  reason: string;
+  branchId: string;
+  locationId: string;
+  refundMethod: PaymentMethod;
+}
+
+export const returnSale = (id: string, input: ReturnInput) =>
+  authedRequest(`/ventas/${encodeURIComponent(id)}/devolver`, {
+    method: 'POST',
+    body: input,
+    schema: saleDetailSchema,
+  });
+
 const quoteSchema = z.object({
   id: z.string(),
   number: z.number(),

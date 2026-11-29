@@ -426,6 +426,30 @@ describe('ventas contra PostgreSQL y el kardex real', () => {
     ).rejects.toMatchObject({ code: 'QUOTE_NOT_OPEN' });
   });
 
+  it('una cotización del vendedor convertida por el admin queda a nombre del vendedor (PD-12) y se encuentra por su número', async () => {
+    const quote = await quotes.create(seller(), {
+      lines: [{ productId: ids.filter, quantity: 1 }],
+    });
+    const { sale } = await quotes.convert(admin(), quote.id, {
+      payment: { method: 'CASH', amount: '100' },
+    });
+    const [row] = (
+      await owner.pool.query<{ seller_user_id: string; session_user_id: string }>(
+        'select seller_user_id, session_user_id from sale where id = $1',
+        [sale.id],
+      )
+    ).rows;
+    expect(row).toEqual({ seller_user_id: seller().userId, session_user_id: admin().userId });
+    expect((await sales.getByNumber(seller(), sale.number)).sale.id).toBe(sale.id);
+    // El número es único en la base, pero la búsqueda filtra por organización.
+    await expect(
+      sales.getByNumber(
+        { ...seller(), organizationId: '0193a000-0000-7000-8000-00000000ffff' },
+        sale.number,
+      ),
+    ).rejects.toMatchObject({ code: 'SALE_NOT_FOUND' });
+  });
+
   it('sin precio aprobado (F13) el producto no se vende: 409, no 503', async () => {
     const real = new SalesService(
       new PostgresSalesUnitOfWork(rw.db, stockService, postgresCatalog),

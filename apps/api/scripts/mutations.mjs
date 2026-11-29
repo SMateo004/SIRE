@@ -6,6 +6,7 @@
 //
 //   node scripts/mutations.mjs              (desde apps/api; todas)
 //   node scripts/mutations.mjs A-M01 B-M5   (solo esas)
+//   node scripts/mutations.mjs --suite=int-sales | --list-integration-suites (scripts/mutation-select.mjs)
 //
 // Las de integración necesitan Docker (PostgreSQL con Testcontainers). Sale con código 1 si alguna
 // mutación que no está marcada como "sobrevive por diseño" sobrevive.
@@ -13,6 +14,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { parseSelection } from './mutation-select.mjs';
 
 const ROOT = resolve('../..');
 const API = resolve('.');
@@ -171,6 +173,15 @@ const SUITES = {
     cwd: API,
     args: ['vitest', 'run', 'src/modules/catalog-import/validate-rows.test.ts'],
   },
+  'importer-compat': {
+    cwd: API,
+    args: [
+      'vitest',
+      'run',
+      'src/modules/catalog-import/compatibility-rows.test.ts',
+      'src/modules/catalog-import/demo-file.test.ts',
+    ],
+  },
   'int-import': {
     cwd: API,
     args: [
@@ -213,6 +224,12 @@ const SUITES = {
       'vitest.int.config.ts',
       'src/modules/catalog-import/import-revert-job.int.test.ts',
     ],
+    integration: true,
+  },
+  'api-db-pool': { cwd: API, args: ['vitest', 'run', 'src/infra/database'] },
+  'int-seed-demo': {
+    cwd: API,
+    args: ['vitest', 'run', '--config', 'vitest.int.config.ts', 'src/cli/seed-demo.int.test.ts'],
     integration: true,
   },
   'int-import-http': {
@@ -1082,8 +1099,8 @@ const MUTATIONS = [
     'S-05',
     'Parciales en todas las páginas, no solo en la primera',
     `${CATALOG}/search.service.ts`,
-    '      offset === 0\n',
-    '      true\n',
+    '      offset === 0 && !onlyVehicle\n',
+    '      true && !onlyVehicle\n',
     ['int-search'],
   ),
   M(
@@ -1476,8 +1493,8 @@ const MUTATIONS = [
     'IM-07',
     'Las marcas y categorías nuevas se crean sin aceptarlas',
     `${IMPORTER}/import-batch.service.ts`,
-    '    if (notAccepted.length > 0) {',
-    '    if (false) {',
+    "    if (notAccepted.length > 0) {\n      throw fail(\n        HttpStatus.CONFLICT,\n        kind === 'brand'",
+    "    if (false) {\n      throw fail(\n        HttpStatus.CONFLICT,\n        kind === 'brand'",
     ['int-import'],
   ),
   M(
@@ -1975,6 +1992,134 @@ const MUTATIONS = [
     '      if (false) setValue(next);',
     ['web'],
   ),
+  M(
+    'SD-01',
+    'El seed de demostración vuelve a crear los productos que ya existen',
+    'apps/api/src/cli/seed-demo-core.ts',
+    '      if (existing.has(sku)) continue;\n',
+    '',
+    ['int-seed-demo'],
+  ),
+  M(
+    'SD-02',
+    'El seed de demostración fija precios por debajo del margen mínimo',
+    'apps/api/src/cli/seed-demo-core.ts',
+    'BigInt(Math.round(Number(minMargin) * 100)) + 8n;',
+    'BigInt(Math.round(Number(minMargin) * 100)) - 8n;',
+    ['int-seed-demo'],
+  ),
+  M(
+    'DB-01',
+    'El pool de la API vuelve a esperar una conexión solo lo que espera el chequeo de salud',
+    'apps/api/src/infra/database/database.module.ts',
+    'connectionTimeoutMillis: POOL_CONNECT_TIMEOUT_MS',
+    'connectionTimeoutMillis: HEALTH_TIMEOUT_MS',
+    ['api-db-pool'],
+  ),
+  M(
+    'C-M22',
+    'El resumen de un lote con errores vuelve a multiplicar la cantidad ilegible',
+    `${IMPORTER}/validate-rows.ts`,
+    "return quantity && QUANTITY.test(quantity) ? quantity : '0';",
+    "return quantity ?? '0';",
+    ['int-import'],
+  ),
+  M(
+    'B-M22',
+    'La venta convertida desde una cotización vuelve a quedar a nombre de quien la convierte',
+    `${SALES}/quotes.service.ts`,
+    '        sellerUserId: quote.sellerUserId,\n',
+    '',
+    ['sales'],
+  ),
+  M(
+    'B-M23',
+    'La venta ignora el autor que le pasa la conversión',
+    `${SALES}/sales.service.ts`,
+    'sellerUserId: options.sellerUserId ?? actor.userId,',
+    'sellerUserId: actor.userId,',
+    ['sales'],
+  ),
+  M(
+    'B-M24',
+    'Buscar una venta por número no pide venta.crear en su sucursal',
+    `${SALES}/sales.service.ts`,
+    "if (!sale || !(await actor.can('venta.crear', sale.branchId))) throw saleNotFound();\n      return { sale, returns: await ports.sales.returnsOf(actor.organizationId, sale.id) };",
+    'if (!sale) throw saleNotFound();\n      return { sale, returns: await ports.sales.returnsOf(actor.organizationId, sale.id) };',
+    ['sales'],
+  ),
+  M(
+    'C-M23',
+    'Un código de la hoja Compatibilidad que tienen varios productos se asigna al primero',
+    `${IMPORTER}/compatibility-rows.ts`,
+    'if (owners.size > 1) {',
+    'if (false) {',
+    ['importer-compat'],
+  ),
+  M(
+    'C-M24',
+    'Aplicar crea vehículos nuevos sin que se hayan aceptado',
+    `${IMPORTER}/import-batch.service.ts`,
+    "    if (notAccepted.length > 0) {\n      throw fail(\n        HttpStatus.CONFLICT,\n        'IMPORT_NEW_VEHICLES_NOT_ACCEPTED',",
+    "    if (false) {\n      throw fail(\n        HttpStatus.CONFLICT,\n        'IMPORT_NEW_VEHICLES_NOT_ACCEPTED',",
+    ['int-import'],
+  ),
+  M(
+    'C-M25',
+    'Aplicar no vincula los productos con sus vehículos',
+    `${IMPORTER}/import-batch.service.ts`,
+    'if (fits.length > 0) {',
+    'if (false) {',
+    ['int-import'],
+  ),
+  M(
+    'S-09',
+    'La búsqueda con vehículo ignora el año',
+    `${CATALOG}/search.service.ts`,
+    '${fitting.year === null ? sql`` : sql`and ${fitting.year}::smallint between v.year_from and v.year_to`})`);',
+    '${sql``})`);',
+    ['int-search'],
+  ),
+  M(
+    'S-10',
+    'La búsqueda no reconoce el vehículo en el texto',
+    `${CATALOG}/search.service.ts`,
+    'const detected = query.vehicleId ? null : await this.detectVehicle(organizationId, query.q);',
+    'const detected = null;',
+    ['int-search'],
+  ),
+  M(
+    'S-11',
+    'Con un vehículo reconocido, el modelo queda en el texto que se busca en el nombre',
+    `${CATALOG}/search.service.ts`,
+    '!(at >= 0 && i >= at && i < at + model.length) &&',
+    'true &&',
+    ['catalog'],
+  ),
+  M(
+    'W-41',
+    'La devolución manda la ubicación de la primera línea, no la de la devuelta',
+    `${WEB}/screens/reversal/ReversalScreen.tsx`,
+    'locationId: line.locationId,',
+    'locationId: sale.lines[0]!.locationId,',
+    ['web'],
+  ),
+  M(
+    'W-42',
+    'Anular la venta sin pasar por la confirmación',
+    `${WEB}/screens/reversal/ReversalScreen.tsx`,
+    '    setConfirming(true);\n  }',
+    '    void confirm();\n  }',
+    ['web'],
+  ),
+  M(
+    'W-43',
+    'La pantalla Anular o devolver aparece sin venta.anular ni venta.devolver',
+    RULES,
+    "('any' in need ? need.any.some((p) => permissions.includes(p)) : true)",
+    'true',
+    ['web'],
+  ),
 ];
 
 const reportDir = mkdtempSync(join(tmpdir(), 'mutaciones-'));
@@ -2015,8 +2160,31 @@ function runSuite(name) {
   return { status: result.status, failed };
 }
 
-const wanted = process.argv.slice(2);
-const selected = MUTATIONS.filter((m) => wanted.length === 0 || wanted.includes(m.id));
+let selection;
+try {
+  selection = parseSelection(process.argv.slice(2), MUTATIONS, SUITES);
+} catch (error) {
+  console.error(error.message);
+  process.exit(2);
+}
+if (selection.list) {
+  // Para la matriz del job nocturno (PD-22): sin correr nada.
+  console.log(JSON.stringify(selection.list));
+  process.exit(0);
+}
+const { chosen } = selection;
+// Sin Docker, las mutaciones que se juzgan con suites de Testcontainers no se aplican: sus tests se
+// omitirían y la mutación "sobreviviría" sin que nada la haya juzgado. Quedan como OMITIDA.
+const { dockerForTests } = await import('../../../packages/db/src/testing/docker-status.ts');
+const docker = dockerForTests();
+const needsDocker = (m) => m.suites.some((s) => SUITES[s].integration);
+const omitted = docker.available ? [] : chosen.filter(needsDocker);
+const selected = chosen.filter((m) => !omitted.includes(m));
+if (omitted.length > 0) {
+  console.error(
+    `Sin Docker (${docker.reason}): se omiten ${omitted.length} mutaciones de integración. Corren con SISREP_DOCKER=on o en el CI.`,
+  );
+}
 
 // Línea de base: con el código intacto, cada suite que se va a usar pasa.
 for (const name of new Set(selected.flatMap((m) => m.suites))) {
@@ -2028,7 +2196,7 @@ for (const name of new Set(selected.flatMap((m) => m.suites))) {
   }
 }
 
-const rows = [];
+const rows = omitted.map((m) => ({ ...m, outcome: 'OMITIDA (sin Docker)', failed: [] }));
 for (const mutation of selected) {
   if (!mutation.file) {
     rows.push({ ...mutation, outcome: mutation.expect, failed: [] });
@@ -2089,6 +2257,7 @@ for (const row of rows) {
 const expected = (r) =>
   r.outcome === 'MUERTA' ||
   r.outcome === r.expect ||
+  r.outcome === 'OMITIDA (sin Docker)' ||
   r.expect === 'VER NOTA' ||
   (r.expect === 'SOBREVIVE POR DISEÑO' && r.outcome === 'SOBREVIVE');
 const unexpected = rows.filter((r) => !expected(r));

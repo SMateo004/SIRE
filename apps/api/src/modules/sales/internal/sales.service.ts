@@ -38,6 +38,11 @@ export interface CompleteSaleOptions {
   physicalInvoiceNumber?: string | null | undefined;
   belowMarginAuthorization?: { reason: string } | undefined;
   quoteId?: string;
+  /**
+   * Autor de la venta cuando no es quien la registra: al convertir una cotización, quien la armó
+   * (D-06: la venta queda a nombre del vendedor). Solo lo fija el servicio, nunca el cliente HTTP.
+   */
+  sellerUserId?: string;
 }
 
 export interface ReturnInput {
@@ -114,7 +119,7 @@ export class SalesService {
     const sale = await ports.sales.insert({
       organizationId: org,
       branchId: actor.branchId,
-      sellerUserId: actor.userId,
+      sellerUserId: options.sellerUserId ?? actor.userId,
       sessionUserId: actor.userId,
       workstationId: null,
       customerId: null,
@@ -169,6 +174,16 @@ export class SalesService {
       const sale = await ports.sales.find(actor.organizationId, id);
       if (!sale || !(await actor.can('venta.crear', sale.branchId))) throw saleNotFound();
       return { sale, returns: await ports.sales.returnsOf(actor.organizationId, id) };
+    });
+  }
+
+  /** La venta con ese número, con las mismas reglas que get: venta.crear en su sucursal. */
+  getByNumber(actor: SalesActor, number: number): Promise<SaleDetail> {
+    return this.uow.run(auditContextOf(actor), async (ports) => {
+      const id = await ports.sales.idByNumber(actor.organizationId, number);
+      const sale = id ? await ports.sales.find(actor.organizationId, id) : null;
+      if (!sale || !(await actor.can('venta.crear', sale.branchId))) throw saleNotFound();
+      return { sale, returns: await ports.sales.returnsOf(actor.organizationId, sale.id) };
     });
   }
 

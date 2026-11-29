@@ -7,6 +7,7 @@ import {
   searchCatalog,
   type SearchItem,
 } from '../../api/counter';
+import type { CatalogSearchResponse } from '@sisrep/shared';
 import { ApiError } from '../../api/errors';
 import { formatQuantity } from '../../counter/format';
 import { canSeeCost, needsEquivalents, splitMatches, totalStock } from '../../counter/rules';
@@ -26,6 +27,7 @@ function Search({ me }: { me: Me }) {
   const [query, setQuery] = useState<string | null>(null);
   const [items, setItems] = useState<SearchItem[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [vehicle, setVehicle] = useState<DetectedVehicle | null>(null);
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState('');
   const pending = useRef<AbortController | null>(null);
@@ -43,6 +45,7 @@ function Search({ me }: { me: Me }) {
       setQuery(q);
       setItems((before) => (cursor ? [...before, ...page.items] : page.items));
       setNextCursor(page.nextCursor);
+      setVehicle(page.query.detectedVehicle);
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') return;
       setNotice(error instanceof ApiError ? error.message : 'No se pudo buscar.');
@@ -74,6 +77,11 @@ function Search({ me }: { me: Me }) {
         </Button>
       </form>
       <Notice tone="danger">{notice}</Notice>
+      {vehicle && query !== null && (
+        <p role="status" className={styles.vehicle}>
+          {`Vehículo: ${vehicleText(vehicle)}. Se muestran solo los repuestos compatibles.`}
+        </p>
+      )}
       {query !== null && items.length === 0 && !loading && (
         <p role="status">No hay productos para «{query}».</p>
       )}
@@ -96,6 +104,12 @@ function Search({ me }: { me: Me }) {
     </div>
   );
 }
+
+type DetectedVehicle = NonNullable<CatalogSearchResponse['query']['detectedVehicle']>;
+
+/** «Toyota Corolla 2010», o sin año si no se escribió. */
+export const vehicleText = (v: DetectedVehicle) =>
+  [v.make, v.model, v.year ?? undefined].filter((part) => part !== undefined).join(' ');
 
 function ResultList(props: {
   label: string;
