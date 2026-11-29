@@ -1,15 +1,22 @@
-name: Mutaciones de integración (nocturno)
+name: Mutaciones de integración (manual)
 
 # PD-22: las mutaciones que se juzgan con suites de Testcontainers no corren en el CI de cada PR (son
-# unas 140 y cada una levanta PostgreSQL). Aquí corren de noche, repartidas por suite: un job por la
+# unas 140 y cada una levanta PostgreSQL). Aquí corren a pedido, repartidas por suite: un job por la
 # primera suite de integración de cada mutación, así ninguna corre dos veces. Un job falla si alguna
 # mutación sobrevive sin estar marcada "sobrevive por diseño" (scripts/mutations.mjs).
+#
+# Costo estimado de una corrida completa [ESTIMACIÓN, sin medir en GitHub]:
+# - Por mutación, entre 2 y 5 minutos de runner: levantar PostgreSQL, migrar y correr su suite.
+# - Unas 140 mutaciones: de 280 a 700 minutos.
+# - Más la preparación de cada uno de los 20 jobs (instalar, compilar y la línea de base de su
+#   suite): unos 5 minutos por job, 100 minutos.
+# - En total, de unos 400 a 800 minutos de runner Linux por corrida. Con 3 jobs a la vez, de 2,5 a 5
+#   horas de reloj.
+# Medir el primer run (la duración de cada job sale en el resumen) y corregir estos números.
 
 on:
-  schedule:
-    # 03:00 en Bolivia (UTC-4).
-    - cron: '0 7 * * *'
-  # Corrida manual (Actions → Mutaciones de integración → Run workflow).
+  # Solo a mano (Actions → Mutaciones de integración → Run workflow), sin horario: cada corrida
+  # consume los minutos de arriba.
   workflow_dispatch:
 
 permissions:
@@ -45,7 +52,7 @@ jobs:
     timeout-minutes: 180
     strategy:
       fail-fast: false
-      max-parallel: 5
+      max-parallel: 3
       matrix:
         suite: ${{ fromJSON(needs.suites.outputs.list) }}
     steps:
