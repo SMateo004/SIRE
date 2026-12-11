@@ -1,6 +1,12 @@
 import { TOKEN_SCOPES, type TokenScope } from '@sisrep/shared';
 import { z } from 'zod';
-import { clearAccessToken, setAccessToken } from './access-token';
+import {
+  clearAccessToken,
+  getSessionKind,
+  getSupportStore,
+  type SessionKind,
+  setAccessToken,
+} from './access-token';
 
 const CHANNEL_NAME = 'sisrep-session';
 const REFRESH_LOCK = 'sisrep-refresh';
@@ -15,10 +21,13 @@ const message = z.discriminatedUnion('type', [
     from: z.string(),
     accessToken: z.string(),
     scope: z.enum(TOKEN_SCOPES),
+    kind: z.enum(['store', 'platform']).default('store'),
   }),
   z.object({ type: z.literal('signed-out'), from: z.string() }),
 ]);
-type Notice = { type: 'renewed'; accessToken: string; scope: TokenScope } | { type: 'signed-out' };
+type Notice =
+  | { type: 'renewed'; accessToken: string; scope: TokenScope; kind: SessionKind }
+  | { type: 'signed-out' };
 
 // Un solo canal por pestaña, para avisar y para escuchar: una instancia no recibe lo que envía.
 let channel: BroadcastChannel | null = null;
@@ -40,8 +49,14 @@ function broadcast(notice: Notice): void {
   sessionChannel().postMessage({ ...notice, from: TAB_ID });
 }
 
-export function announceRenewal(accessToken: string, scope: TokenScope): void {
-  broadcast({ type: 'renewed', accessToken, scope });
+export function announceRenewal(
+  accessToken: string,
+  scope: TokenScope,
+  kind: SessionKind = getSessionKind(),
+): void {
+  // El token de soporte es solo de esta pestaña.
+  if (getSupportStore() !== null) return;
+  broadcast({ type: 'renewed', accessToken, scope, kind });
 }
 
 export function announceSignOut(): void {
@@ -57,8 +72,11 @@ export function listenToOtherTabs(): () => void {
   listening.onmessage = (event: MessageEvent<unknown>) => {
     const parsed = message.safeParse(event.data);
     if (!parsed.success || parsed.data.from === TAB_ID) return;
-    if (parsed.data.type === 'renewed') setAccessToken(parsed.data.accessToken, parsed.data.scope);
-    else clearAccessToken();
+    if (parsed.data.type === 'signed-out') clearAccessToken();
+    // En soporte, la pestaña no cambia de identidad porque otra renueve la de plataforma.
+    else if (getSupportStore() === null) {
+      setAccessToken(parsed.data.accessToken, parsed.data.scope, parsed.data.kind);
+    }
   };
   return () => {
     listening.close();

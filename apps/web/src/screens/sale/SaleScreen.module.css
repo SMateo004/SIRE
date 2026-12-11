@@ -1,16 +1,93 @@
+/* Venta rápida: armar a la izquierda, cobrar a la derecha. Desde 64 rem de ancho (1366 y 1920, y también
+   1366 con zoom al 125 %) son dos columnas y «Cobrar (F9)» queda a la vista sin desplazarse. Más angosto
+   (zoom al 150 %), una debajo de otra y el panel de cobro se queda pegado al borde inferior: con 10
+   líneas «Cobrar» sigue a la vista (OLEADA 5, prueba a11y-completo). */
+/* En una columna es flex y no grid: el «sticky» de un elemento de cuadrícula solo se mueve dentro de su
+   propia celda, el de un elemento flex, dentro de todo el contenedor. */
 .screen {
-  display: grid;
-  gap: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  /* Lugar para la barra de cobro fija. */
+  padding-bottom: 12rem;
 }
 
+@media (min-width: 64rem) {
+  .screen {
+    display: grid;
+    align-items: start;
+    padding-bottom: 0;
+    grid-template-columns: minmax(0, 1fr) var(--size-charge-column);
+  }
+
+  .charge {
+    position: sticky;
+    inset: var(--space-4) auto auto;
+    z-index: auto;
+    grid-template-columns: none;
+    align-items: stretch;
+  }
+}
+
+.build {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-3);
+}
+
+.steps {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding-left: var(--space-6);
+}
+
+.charge {
+  /* Angosto (zoom alto): barra fija abajo, en horizontal, para que «Cobrar» no quede fuera de la pantalla
+     con muchas líneas; la cabecera sola ocupa más de la mitad de una ventana de 512 px. */
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 2;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: end;
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-raised);
+}
+
+/* Total en bloque oscuro: lo primero que se lee del cobro. */
 .total {
-  font-size: var(--text-lg);
+  display: grid;
+  justify-items: end;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-strong-bg);
+  color: var(--color-on-strong);
+  line-height: var(--leading-tight);
+}
+
+.totalLabel {
+  font-size: var(--text-sm);
   font-weight: var(--weight-strong);
-  text-align: right;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.totalAmount {
+  font-size: var(--text-total);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--weight-heavy);
 }
 
 .actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
+  display: grid;
+  gap: var(--space-2);
+}
+
+.chargeButton {
+  font-size: var(--text-lg);
 }

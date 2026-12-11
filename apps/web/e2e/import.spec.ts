@@ -90,13 +90,13 @@ test('importación: plantilla, reporte por fila, aplicar y revertir, sin fallos 
       page,
       csvFile(`errores-${s}.csv`, [row(`E2E-OK-${s}`), row(`E2E-MAL-${s}`, 'USD')]),
     );
-    await expect(panel.getByRole('status').first()).toHaveText(
-      'Con errores: corrige el archivo y súbelo de nuevo',
-    );
+    await expect(
+      panel.getByText('Con errores: corrige el archivo y súbelo de nuevo', { exact: true }),
+    ).toBeVisible();
     const report = panel.getByRole('table', { name: 'Incidencias por fila' });
     const bad = report.getByRole('row').filter({ hasText: 'Moneda' });
     await expect(bad).toHaveCount(1);
-    await expect(bad.getByRole('cell').first()).toHaveText('3');
+    await expect(bad.getByRole('cell', { name: '3', exact: true })).toBeVisible();
     await expect(panel.getByRole('button', { name: 'Aplicar lote' })).toHaveCount(0);
     await expectNoAxeViolations(page, 'el reporte con errores');
   });
@@ -104,7 +104,7 @@ test('importación: plantilla, reporte por fila, aplicar y revertir, sin fallos 
   await test.step('un archivo válido se acepta y se aplica', async () => {
     const name = `valido-${s}.csv`;
     const panel = await upload(page, csvFile(name, [row(`E2E-A-${s}`), row(`E2E-B-${s}`)]));
-    await expect(panel.getByRole('status').first()).toHaveText('Validado: listo para aplicar');
+    await expect(panel.getByText('Validado: listo para aplicar', { exact: true })).toBeVisible();
     const apply = panel.getByRole('button', { name: 'Aplicar lote' });
     await expect(apply).toBeDisabled();
     await panel.getByRole('checkbox', { name: `${LOCATION} (2 filas)` }).check();
@@ -114,10 +114,15 @@ test('importación: plantilla, reporte por fila, aplicar y revertir, sin fallos 
     await panel.getByRole('checkbox', { name: `${CATEGORY} (2 filas)` }).check();
     await expectNoAxeViolations(page, 'el lote validado');
     await apply.click();
+    // Aplicar crea productos y stock: se confirma en el diálogo.
+    await page
+      .getByRole('dialog', { name: '¿Aplicar el lote?' })
+      .getByRole('button', { name: 'Sí, aplicar' })
+      .click();
     await expect(
       panel.getByText('Lote aplicado: 2 productos y 2 movimientos de stock inicial.'),
     ).toBeVisible();
-    await expect(panel.getByRole('status').first()).toHaveText('Aplicado');
+    await expect(panel.getByText('Aplicado', { exact: true })).toBeVisible();
     await expectNoAxeViolations(page, 'el lote aplicado');
   });
 
@@ -128,8 +133,11 @@ test('importación: plantilla, reporte por fila, aplicar y revertir, sin fallos 
     expect(value, 'el lote aplicado está en la lista').toBeTruthy();
     await form.getByLabel('Lote que se revierte').selectOption(String(value));
     await form.getByLabel('Motivo de la reversión').fill('Carga de prueba E2E');
-    page.once('dialog', (dialog) => void dialog.accept());
     await form.getByRole('button', { name: 'Revertir lote' }).click();
+    // La confirmación es el diálogo común de la app (ConfirmDialog), ya no window.confirm.
+    const confirm = page.getByRole('dialog', { name: '¿Revertir el lote?' });
+    await expectNoAxeViolations(page, 'la confirmación de la reversión');
+    await confirm.getByRole('button', { name: 'Sí, revertir' }).click();
     await expect(
       form.getByText('Lote revertido: 2 movimientos anulados y 2 productos discontinuados.'),
     ).toBeVisible();

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isPositiveCostText, LOCATION_MAX_LENGTH } from '@sisrep/shared';
 
 // Todo en BOB (decisión 25). Cantidades enteras y costos con punto decimal, como texto (ADR-004).
 const QUANTITY = /^\d{1,11}$/;
@@ -16,8 +17,11 @@ export const purchaseBody = z.strictObject({
       z.strictObject({
         productId: z.uuid(),
         quantity: z.string().regex(QUANTITY, 'Cantidad entera').refine(notZero, 'Mayor que 0'),
-        unitCost: z.string().regex(UNIT_COST, 'Costo con punto decimal y hasta 4 decimales'),
-        location: z.string().trim().min(1).max(60).optional(),
+        unitCost: z
+          .string()
+          .regex(UNIT_COST, 'Costo con punto decimal y hasta 4 decimales')
+          .refine(isPositiveCostText, 'El costo unitario tiene que ser mayor que 0'),
+        location: z.string().trim().min(1).max(LOCATION_MAX_LENGTH).optional(),
       }),
     )
     .min(1)
@@ -51,7 +55,26 @@ export const purchaseItemResponse = z.object({
   realUnitCost: z.string().optional().describe('Solo con producto.ver_costo'),
 });
 
+const marginWarning = z.object({
+  productId: z.uuid(),
+  price: z.string().describe('Precio vigente'),
+  margin: z.string().describe('Margen con el costo promedio nuevo, como fracción del precio'),
+  minMargin: z.string(),
+  level: z.enum(['PRODUCT', 'CATEGORY', 'GLOBAL']),
+});
+
+/** El aviso de margen: solo con margen.ver. No bloquea la compra. */
+export const PURCHASE_MARGIN_FIELDS = ['marginWarnings', 'margin', 'minMargin'] as const;
+
+export const marginPreviewResponse = z.object({
+  marginWarnings: z.array(marginWarning).optional().describe('Solo con margen.ver'),
+});
+
 export const purchaseResponse = z.object({
+  marginWarnings: z
+    .array(marginWarning)
+    .optional()
+    .describe('Solo al registrar y con margen.ver: precios que quedan bajo el margen mínimo'),
   id: z.uuid(),
   branchId: z.uuid(),
   status: z.enum(['DRAFT', 'CONFIRMED', 'VOIDED']),

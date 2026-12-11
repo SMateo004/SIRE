@@ -10,6 +10,8 @@ export interface RequestContextStore {
   organizationId?: string;
   actorUserId?: string;
   branchId?: string;
+  // Admin de plataforma que está detrás de la petición (ADR-039): propio o en sesión de soporte.
+  platformAdminId?: string;
 }
 
 const storage = new AsyncLocalStorage<RequestContextStore>();

@@ -43,6 +43,7 @@ export const ADMIN_PERMISSIONS = [
   'compra.crear',
   'compra.registrar_costo',
   'compra.confirmar',
+  'compra.recepcionar',
   'venta.bajo_margen',
 ];
 
@@ -82,7 +83,8 @@ export function stubApi(routes: Record<string, Handler>) {
     const contentType = (init?.headers as Record<string, string> | undefined)?.['content-type'];
     const request = { method, path, body, contentType };
     seen.push(request);
-    if (path === '/auth/refresh') return fullSession();
+    // Por defecto hay sesión de tienda; un test puede responder el refresh a su manera.
+    if (path === '/auth/refresh' && !routes['POST /auth/refresh']) return fullSession();
     const key = Object.keys(routes)
       .filter((k) => {
         const [m, prefix] = k.split(' ');

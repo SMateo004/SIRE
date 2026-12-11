@@ -24,6 +24,7 @@ import {
   NO_INPUT,
   Public,
   Self,
+  SupportAllowed,
   ZodPipe,
 } from '../../../infra/http/index.js';
 import { ApiDoc } from '../../../infra/openapi/index.js';
@@ -36,7 +37,8 @@ import {
 import type { RequestAuth } from './auth.guard.js';
 import { LoginService } from './login.service.js';
 import { PasswordService } from './password.service.js';
-import { REFRESH_COOKIE, REFRESH_COOKIE_PATH } from './refresh-token.js';
+import { PlatformSessionService } from './platform-session.service.js';
+import { clearRefreshCookie, REFRESH_COOKIE, setRefreshCookie } from './refresh-token.js';
 import {
   activeBranchBody,
   type ChangePasswordBody,
@@ -76,6 +78,7 @@ export class AuthController {
     private readonly sessions: SessionService,
     private readonly passwords: PasswordService,
     private readonly permissions: PermissionService,
+    private readonly platformSessions: PlatformSessionService,
   ) {}
 
   @Post('login')
@@ -129,7 +132,11 @@ export class AuthController {
     const raw = request.cookies[REFRESH_COOKIE];
     if (!raw) throw new UnauthorizedException();
     try {
-      return this.respondWithTokens(reply, await this.sessions.refresh(raw));
+      // La cookie es la misma para las dos identidades: se mira de quién es el refresh.
+      const tokens = (await this.platformSessions.owns(raw))
+        ? await this.platformSessions.refresh(raw)
+        : await this.sessions.refresh(raw);
+      return this.respondWithTokens(reply, tokens);
     } catch (error) {
       if (!(error instanceof RefreshRejectedError)) throw error;
       this.clearRefreshCookie(reply);
@@ -183,6 +190,7 @@ export class AuthController {
   }
 
   @Post('logout')
+  @SupportAllowed()
   @Self(NO_INPUT)
   @AllowScopes(...TOKEN_SCOPES)
   @HttpCode(204)
@@ -195,8 +203,10 @@ export class AuthController {
     @Req() request: FastifyRequest,
     @Res({ passthrough: true }) reply: FastifyReply,
   ): Promise<void> {
-    await this.sessions.revoke(authOf(request).sessionId, 'LOGOUT');
-    this.clearRefreshCookie(reply);
+    const { sessionId, account } = authOf(request);
+    await this.sessions.revoke(sessionId, 'LOGOUT');
+    // La sesión de soporte no tiene refresh: la cookie del navegador es la de la plataforma.
+    if (!account.isSupport) this.clearRefreshCookie(reply);
   }
 
   @Post('logout-all')
@@ -238,6 +248,7 @@ export class AuthController {
 
   // ADR-024 §1: solo full. Los alcances restringidos solo cambian la contraseña o cierran sesión.
   @Get('me')
+  @SupportAllowed()
   @Self(NO_INPUT)
   @ApiDoc({
     summary: 'Usuario y sesión actuales',
@@ -268,6 +279,7 @@ export class AuthController {
   }
 
   @Post('active-branch')
+  @SupportAllowed()
   @Self({ body: activeBranchBody, query: EMPTY_INPUT })
   @HttpCode(200)
   @ApiDoc({
@@ -302,24 +314,12 @@ export class AuthController {
   }
 
   private respondWithTokens(reply: FastifyReply, tokens: IssuedTokens): TokenResponse {
-    if (tokens.refreshToken) {
-      void reply.setCookie(REFRESH_COOKIE, tokens.refreshToken, {
-        httpOnly: true,
-        secure: true,
-        sameSite: 'strict',
-        path: REFRESH_COOKIE_PATH,
-      });
-    }
+    if (tokens.refreshToken) setRefreshCookie(reply, tokens.refreshToken);
     return this.body(tokens);
   }
 
   private clearRefreshCookie(reply: FastifyReply): void {
-    void reply.clearCookie(REFRESH_COOKIE, {
-      httpOnly: true,
-      secure: true,
-      sameSite: 'strict',
-      path: REFRESH_COOKIE_PATH,
-    });
+    clearRefreshCookie(reply);
   }
 
   private body(tokens: IssuedTokens): TokenResponse {
@@ -328,6 +328,7 @@ export class AuthController {
       tokenType: 'Bearer',
       expiresIn: tokens.expiresIn,
       scope: tokens.scope,
+      kind: tokens.kind,
     };
   }
 }

@@ -1,3 +1,5 @@
+import { Idempotent } from '../../../infra/idempotency/index.js';
+import { LOCATION_MAX_LENGTH, REASON_MIN_LENGTH } from '@sisrep/shared';
 import {
   Body,
   Controller,
@@ -33,7 +35,11 @@ export const IMPORT_FILE_CONTENT_TYPES = [
 
 const uuid = z.uuid({ message: 'Identificador inválido' });
 const idParams = z.strictObject({ id: uuid });
-const reason = z.string().trim().min(1, 'El motivo es obligatorio').max(500);
+const reason = z
+  .string()
+  .trim()
+  .min(REASON_MIN_LENGTH, `El motivo es obligatorio: ${REASON_MIN_LENGTH} letras o más`)
+  .max(500);
 
 const uploadQuery = z.strictObject({
   archivo: z.string().trim().min(1, 'Falta el nombre del archivo').max(200),
@@ -46,13 +52,15 @@ const issuesQuery = z.strictObject({
   limite: z.coerce.number().int().min(1).max(500).default(100),
 });
 const acceptLocationsBody = z.strictObject({
-  locations: z.array(z.string().trim().min(1).max(100)).max(5000),
+  locations: z.array(z.string().trim().min(1).max(LOCATION_MAX_LENGTH)).max(5000),
 });
 const applyBody = z.strictObject({
   acceptBrands: z.array(z.string().trim().min(1).max(200)).max(5000).default([]),
   acceptCategories: z.array(z.string().trim().min(1).max(200)).max(5000).default([]),
+  // Vehículos nuevos de la hoja Compatibilidad, por nombre («Toyota Corolla 2008-2013», PD-14).
+  acceptVehicles: z.array(z.string().trim().min(1).max(300)).max(5000).default([]),
 });
-const revertBody = z.strictObject({ reason });
+export const revertBody = z.strictObject({ reason });
 
 const named = z.array(z.object({ name: z.string(), rows: z.number() }));
 const applied = z.object({
@@ -81,6 +89,7 @@ const batchHeader = z.object({
   newBrands: named,
   newCategories: named,
   newLocations: named,
+  newVehicles: named,
   acceptedLocations: z.array(z.string()),
   createdAt: z.string(),
   appliedAt: z.string().nullable(),
@@ -118,6 +127,7 @@ const batchDetail = batchHeader.extend({
     newBrands: named,
     newCategories: named,
     newLocations: named,
+    newVehicles: named,
     canApply: z.boolean(),
   }),
 });
@@ -240,6 +250,7 @@ export class ImportController {
   }
 
   @Post(':id/aplicar')
+  @Idempotent()
   @HttpCode(202)
   @RequirePermission('importacion.ejecutar')
   @ApiDoc({

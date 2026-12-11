@@ -77,3 +77,58 @@ export function addStockRows(branchCode: string, prefix: string, count: number) 
 export function addCategory(name: string) {
   sql(`insert into category (organization_id, name) select id, $1 from organization`, [name]);
 }
+
+/**
+ * Producto de catálogo con zona y precio aprobado, sin stock, como lo deja el importador. El alta
+ * guiada de la pantalla siempre carga stock inicial, así que un producto sin stock sale de aquí.
+ */
+export function addCatalogProduct(name: string, branchCode: string, zone: string, price: string) {
+  sql(
+    `insert into location (organization_id, branch_id, code)
+     select b.organization_id, b.id, $2 from branch b where b.code = $1
+     on conflict do nothing`,
+    [branchCode, zone],
+  );
+  sql(
+    `with p as (
+       insert into product (organization_id, name, price_status)
+       select id, $1, 'SELLABLE' from organization
+       returning id, organization_id
+     ), placed as (
+       insert into product_branch (organization_id, product_id, branch_id, location_id)
+       select p.organization_id, p.id, b.id, l.id
+       from p join branch b on b.code = $2 join location l on l.branch_id = b.id and l.code = $3
+     )
+     insert into price_history (organization_id, product_id, price, reason, approved_by_user_id)
+     select p.organization_id, p.id, $4, 'E2E: producto de catálogo sin stock',
+            (select id from app_user where username = 'admin')
+     from p`,
+    [name, branchCode, zone, price],
+  );
+}
+
+/**
+ * Stock inicial de un producto que ya tiene zona en la sucursal, con su costo (saldo y promedio),
+ * como lo dejaría el importador. La web no carga stock con costo fuera de una compra o del alta
+ * guiada. Solo para preparar datos.
+ */
+export function addStock(productName: string, branchCode: string, quantity: number, cost: string) {
+  sql(
+    `with target as (
+       select pb.organization_id, pb.product_id, pb.branch_id, pb.location_id
+       from product_branch pb
+       join product p on p.id = pb.product_id and p.name = $1
+       join branch b on b.id = pb.branch_id and b.code = $2
+     ), cost as (
+       insert into product_cost (organization_id, product_id, branch_id, average_cost)
+       select organization_id, product_id, branch_id, $4::numeric from target
+       on conflict (product_id, branch_id) do update set average_cost = excluded.average_cost
+     )
+     insert into stock_movement (organization_id, branch_id, product_id, location_id, type,
+                                 quantity, unit_cost, reason, user_id)
+     select organization_id, branch_id, product_id, location_id, 'INITIAL_STOCK', $3::numeric,
+            $4::numeric, 'E2E: stock inicial', (select id from app_user where username = 'admin')
+     from target`,
+    [productName, branchCode, quantity, cost],
+  );
+}

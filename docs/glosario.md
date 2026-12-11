@@ -1,0 +1,44 @@
+# Glosario
+
+Términos del negocio y del sistema, en orden alfabético. Las reglas completas están en `CLAUDE.md` (§3 reglas de negocio) y `FLUJOS.md`. En las pantallas se usa «ubicación» (no «zona») y «historial de movimientos» (no «kardex»).
+
+- **Alerta de margen:** aviso que da el sistema al vender cuando el precio deja un margen menor al mínimo aplicable; vender por debajo puede exigir autorización y queda registrado.
+- **Almacenista:** rol de empleado que recepciona compras y reubica productos; por defecto no vende ni ve costos.
+- **Anulación:** deja una venta completa marcada como anulada con un movimiento inverso, con motivo y permiso `venta.anular`; la venta nunca se borra y no se anula dos veces.
+- **Atributo:** característica de un repuesto (material, largo, lado…) que el administrador define sin tocar código.
+- **Auditoría:** registro inmutable de quién hizo qué y cuándo (ventas, ajustes, precios, permisos, reseteos).
+- **BOB:** bolivianos, la moneda principal del sistema; el dólar (USD) es solo de referencia.
+- **Cargas (tributarias):** IVA más IT (16 % en total, decisión D-04); son configuración versionada y cada venta congela las que aplicó.
+- **Central (almacén central):** el inventario principal (decisión D-03); de ahí se transfiere a las sucursales. En la pantalla Compra, la mercadería entra en la sucursal activa.
+- **Código interno (SKU):** el código propio de la tienda para un repuesto; si se deja vacío, lo genera el sistema.
+- **Compatibilidad:** relación entre un repuesto y los vehículos (marca, modelo, rango de años) donde sirve.
+- **Costo promedio (ponderado):** costo de un producto en una sucursal, recalculado como promedio ponderado cada vez que entra stock con costo.
+- **Costo real:** costo de compra más los costos de ingreso repartidos (flete, aduana, otros); es la base del margen.
+- **Costos adicionales:** flete, aduana u otros gastos de una compra que se reparten entre las unidades.
+- **Cotización:** documento con precios y validez que no es una factura; puede convertirse en venta.
+- **Descontinuado:** estado de un producto que ya no se vende ni se cotiza; su stock e historial no cambian.
+- **Devolución:** reposición de un repuesto vendido al stock, con motivo, forma de reintegro y permiso `venta.devolver`.
+- **Diferencia (de transferencia):** lo enviado que no llegó; queda en tránsito con su motivo hasta que el administrador la resuelve.
+- **EN_TRÁNSITO:** ubicación virtual de cada sucursal donde está la mercadería enviada y aún no recibida; no admite ventas.
+- **Equivalencia:** relación simétrica entre dos repuestos intercambiables, «idéntico» o «alternativo», que sirve para ofrecer otro cuando falta el pedido.
+- **Estación:** PC de mostrador registrada por el administrador, que varios vendedores pueden compartir (decisión D-06; no está construida en la web).
+- **F13:** flujo en que el dueño fija y aprueba el precio de venta una vez conocido el costo de importación.
+- **Factura física:** la factura se emite a mano fuera del sistema; la venta solo guarda su número opcional (`numero_factura_fisica`).
+- **IT:** Impuesto a las Transacciones; junto con el IVA forma las cargas.
+- **Importación:** carga masiva de productos y stock inicial desde Excel o CSV: se valida, se revisa el reporte, se aplica, y se puede revertir.
+- **Kardex:** historial inmutable de movimientos de inventario (entradas, salidas, transferencias, ajustes, ventas); el stock es su suma, nunca un número editable.
+- **Lote:** un archivo de importación subido, con su estado (validado, con errores, aplicado, revertido).
+- **Margen:** (precio × (1 − cargas) − costo real) / precio; fórmula de la lectura A de D-04, que debe confirmar el contador.
+- **Margen mínimo:** margen por debajo del cual se alerta; se resuelve por especificidad: producto, luego categoría, luego global.
+- **Movimiento:** registro inmutable del kardex con tipo, producto, sucursal, ubicación, cantidad, costo, motivo, usuario y fecha.
+- **OEM:** código del fabricante original de la pieza, usado para buscar equivalentes y por el cliente.
+- **PIN:** número de 6 dígitos con que un vendedor confirma sus ventas en una estación compartida (D-06); no está en la pantalla web hoy.
+- **Prorrateo:** reparto de los costos adicionales de una compra entre las unidades, «por valor» o «por unidad» en la pantalla.
+- **PRECIO_PENDIENTE:** estado de un producto con costo pero sin precio aprobado: aparece en la búsqueda («Precio pendiente») y no se puede vender.
+- **Reubicación:** cambio de la ubicación de un producto en una sucursal; es un movimiento con motivo y permiso `stock.reubicar`.
+- **Saldo (de stock):** cantidad de un producto por sucursal y ubicación, derivada de la suma de movimientos.
+- **Sucursal activa:** la sucursal desde la que trabaja el usuario; la venta descuenta stock de esa.
+- **Transferencia:** traslado de mercadería entre sucursales, con estados solicitada, enviada, recibida o recibida con diferencia.
+- **Ubicación (zona):** lugar físico del repuesto en una sucursal (pasillo/estante/nivel); cada producto tiene una sola por sucursal.
+- **VENDIBLE:** estado de un producto con precio aprobado, el único que entra en una venta.
+- **2FA (verificación en dos pasos):** código de 6 dígitos de una app autenticadora, obligatorio para el administrador; hay códigos de recuperación de un solo uso.

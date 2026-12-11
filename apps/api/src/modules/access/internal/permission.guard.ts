@@ -20,6 +20,8 @@ export class PermissionGuard implements CanActivate {
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const access = readRouteAccess(context.getHandler(), context.getClass() as RouteTarget);
     if (access?.kind === 'public') return true;
+    // Las de plataforma las resuelve entero AuthGuard (otra identidad, otro token).
+    if (access?.kind === 'platform') return true;
 
     const request = context.switchToHttp().getRequest<FastifyRequest>();
     const auth = request.auth;

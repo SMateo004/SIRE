@@ -56,7 +56,7 @@ describe('seed de desarrollo y create-admin', () => {
   it('la base tiene exactamente el catálogo de permisos de @sisrep/shared', async () => {
     const { rows } = await conn.pool.query<{ key: string }>('select key from permission');
     expect(sorted(rows.map((r) => r.key))).toEqual(sorted(PERMISSION_KEYS));
-    expect(PERMISSION_KEYS).toHaveLength(51);
+    expect(PERMISSION_KEYS).toHaveLength(53);
   });
 
   describe('seedDev', () => {

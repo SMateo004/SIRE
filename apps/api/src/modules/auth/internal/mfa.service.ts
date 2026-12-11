@@ -36,6 +36,7 @@ import { type AccountState, loadAccountState } from './account-state.js';
 import { AuthPolicyService } from './auth-policy.js';
 import type { RequestAuth } from './auth.guard.js';
 import { CredentialAttempts } from './credential-attempts.js';
+import { stepUpRequired } from './step-up.js';
 import { MfaAttempts, type MfaKind, type MfaPurpose, resetMfaCounters } from './mfa-attempts.js';
 import { type ClientMeta, type IssuedTokens, SessionService } from './session.service.js';
 
@@ -64,8 +65,7 @@ export const enrollSessionRequired = () =>
     'ENROLL_SESSION_REQUIRED',
     'El 2FA se activa desde la sesión en la que cambiaste tu contraseña temporal.',
   );
-export const stepUpRequired = () =>
-  new PublicHttpError(403, 'STEP_UP_REQUIRED', 'Confirma con tu código de autenticación.');
+export { stepUpRequired };
 
 // Llaves del 2FA. Sin llave configurada, solo en development o test, se genera una efímera.
 @Injectable()
@@ -132,7 +132,9 @@ export class MfaService {
       })
       .returning({ userId: userMfa.userId });
     if (!written) throw mfaAlreadyConfirmed();
-    return { otpauthUri: otpauthUri(secret, account.username) };
+    // Con el código de la tienda en el emisor: quien tiene cuentas en varias las distingue.
+    const issuer = `SIS REP (${account.organizationSlug})`;
+    return { otpauthUri: otpauthUri(secret, account.username, issuer) };
   }
 
   // Confirma el enrolamiento con un TOTP válido: fija confirmed_at, entrega los códigos de
@@ -248,6 +250,8 @@ export class MfaService {
 
   // ADR-025 §2: paso reciente. En el MVP, además, solo ADMIN (el 2FA es obligatorio solo para ADMIN).
   async requireStepUp(auth: RequestAuth): Promise<void> {
+    // El soporte entró con el 2FA de plataforma (ADR-039).
+    if (auth.account.isSupport) return;
     if (!auth.account.isAdmin) throw new ForbiddenException();
     const policy = await this.policies.get(auth.account.organizationId);
     // Con el reloj de la base, el mismo que fijó mfa_verified_at.
@@ -297,7 +301,9 @@ export class MfaService {
     if (!(await this.permissions.has(actor, 'usuario.gestionar'))) throw new ForbiddenException();
     await this.requireStepUp(auth);
     const target = await loadAccountState(this.db, targetId).catch(() => null);
-    if (!target || target.organizationId !== actor.organizationId) throw new NotFoundException();
+    if (!target || target.organizationId !== actor.organizationId || target.isSupport) {
+      throw new NotFoundException();
+    }
     if (target.id === actor.id) {
       throw new ConflictException('Tu propio 2FA se recupera con un código de recuperación.');
     }

@@ -61,6 +61,20 @@ function setUp(permissions: string[], routes: Record<string, Handler> = {}) {
         { ...FILTROS, minMargin: null },
       ]),
     'GET /configuracion/impuestos': () => json(DEFAULT_TAXES),
+    'GET /configuracion/reglas': () =>
+      json([
+        {
+          name: 'voidWindow',
+          label: 'Hasta cuándo se puede anular una venta',
+          value: 'ANY_DATE',
+          defaultValue: 'ANY_DATE',
+          isDefault: true,
+          options: [
+            { value: 'ANY_DATE', label: 'Una venta de cualquier fecha' },
+            { value: 'SAME_DAY', label: 'Solo una venta del día de hoy' },
+          ],
+        },
+      ]),
     'GET /configuracion/tipo-cambio': () => json({ currency: 'USD', rate: null, updatedAt: null }),
     ...routes,
   });
@@ -69,6 +83,26 @@ function setUp(permissions: string[], routes: Record<string, Handler> = {}) {
 const section = (name: string) => screen.findByRole('form', { name });
 
 describe('configuración del ADMIN', () => {
+  it('explica los tres niveles de margen y cuál manda, antes de los formularios', async () => {
+    setUp(ALL);
+    await openScreen('/configuracion', 'Configuración');
+    const guide = await screen.findByRole('region', { name: 'Cómo se elige el margen mínimo' });
+    const levels = within(guide)
+      .getAllByRole('listitem')
+      .map((li) => li.querySelector('strong')?.textContent);
+    expect(levels).toEqual([
+      'Margen propio del producto.',
+      'Margen de la categoría.',
+      'Margen global.',
+    ]);
+    expect(within(guide).getByText(/Manda el primero que exista/)).toBeTruthy();
+    // La guía va antes del margen global en la página.
+    const form = await section('Margen mínimo global');
+    expect(guide.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(form).getByText(/Nivel 3/)).toBeTruthy();
+    expect(within(await section('Margen mínimo por categoría')).getByText(/Nivel 2/)).toBeTruthy();
+  });
+
   it('margen global: muestra el vigente en % y guarda la tasa', async () => {
     const api = setUp(ALL, {
       'PUT /configuracion/margen-global': () =>
@@ -313,6 +347,48 @@ describe('configuración del ADMIN', () => {
     expect(await within(global).findByText('Guardado: 25 %.')).toBeTruthy();
     expect(api.requests('PUT', '/configuracion/margen-global')[0]!.body).toEqual({
       minMargin: '0.2500',
+    });
+  });
+});
+
+describe('reglas del negocio', () => {
+  it('muestra la regla con su valor por defecto y la cambia con motivo', async () => {
+    const api = setUp(ALL, {
+      'PUT /configuracion/reglas/voidWindow': () =>
+        json([
+          {
+            name: 'voidWindow',
+            label: 'Hasta cuándo se puede anular una venta',
+            value: 'SAME_DAY',
+            defaultValue: 'ANY_DATE',
+            isDefault: false,
+            options: [
+              { value: 'ANY_DATE', label: 'Una venta de cualquier fecha' },
+              { value: 'SAME_DAY', label: 'Solo una venta del día de hoy' },
+            ],
+          },
+        ]),
+    });
+    await openScreen('/configuracion', 'Configuración');
+    const form = await screen.findByRole('form', {
+      name: 'Hasta cuándo se puede anular una venta',
+    });
+    fireEvent.change(within(form).getByLabelText('Hasta cuándo se puede anular una venta'), {
+      target: { value: 'SAME_DAY' },
+    });
+    fireEvent.click(within(form).getByRole('button', { name: 'Guardar regla' }));
+    expect(await within(form).findByText('Escribe el motivo del cambio.')).toBeTruthy();
+    fireEvent.change(
+      within(form).getByLabelText('Motivo del cambio de «Hasta cuándo se puede anular una venta»'),
+      { target: { value: 'pedido del dueño' } },
+    );
+    fireEvent.click(within(form).getByRole('button', { name: 'Guardar regla' }));
+    await waitFor(() =>
+      expect(api.requests('PUT', '/configuracion/reglas/voidWindow')).toHaveLength(1),
+    );
+    expect(api.requests('PUT', '/configuracion/reglas/voidWindow')[0]!.body).toEqual({
+      value: 'SAME_DAY',
+      reason: 'pedido del dueño',
     });
   });
 });

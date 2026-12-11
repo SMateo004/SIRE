@@ -238,7 +238,8 @@ describe('autenticación (ADR-005)', () => {
 
     it('el tiempo de respuesta no revela si el usuario existe', async () => {
       const existing = await createSeller();
-      const N = 15;
+      // 31 pares: con otros archivos en paralelo (CI), 15 dejaban la mediana a merced de la carga.
+      const N = 31;
       const timed = async (username: string) => {
         const t0 = performance.now();
         const res = await login({ username, password: WRONG }, nextIp());
@@ -858,13 +859,13 @@ describe('autenticación (ADR-005)', () => {
   });
 
   describe('organización', () => {
-    it('con una sola se resuelve sola; con más de una, el login exige su slug', async () => {
+    it('con una sola se resuelve sola; con más de una y sin código, el 401 de siempre (ADR-039)', async () => {
       const user = await createSeller();
       await q("insert into organization (name, slug) values ('Otra tienda', 'otra')");
       try {
         const missing = await login({ username: user.username, password: PASSWORD }, nextIp());
-        expect(missing.statusCode).toBe(400);
-        expect(missing.json()).toMatchObject({ error: { code: 'ORGANIZATION_REQUIRED' } });
+        expect(missing.statusCode).toBe(401);
+        expect(missing.json()).toMatchObject({ error: { code: 'LOGIN_FAILED' } });
         const ok = await login(
           { username: user.username, password: PASSWORD, organization: 'demo' },
           nextIp(),

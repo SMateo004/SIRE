@@ -26,6 +26,24 @@ export interface SelfSchemas {
 
 export const NO_INPUT: SelfSchemas = { body: EMPTY_INPUT, query: EMPTY_INPUT };
 
+// Ruta de la plataforma (ADR-039): solo vale un token de plataforma, nunca uno de tienda. `stepUp`
+// exige además un TOTP reciente para todo lo que no sea lectura.
+export const PLATFORM_ROUTE = 'sisrep:platform-route';
+export interface PlatformRouteOptions {
+  scopes: readonly TokenScope[];
+  stepUp: boolean;
+}
+// Gestión: sesión completa y paso reciente para cambiar algo.
+export const PlatformRoute = () =>
+  SetMetadata(PLATFORM_ROUTE, { scopes: ['full'], stepUp: true } satisfies PlatformRouteOptions);
+// La cuenta propia del admin de plataforma: los alcances se declaran uno por uno.
+export const PlatformSelf = (...scopes: TokenScope[]) =>
+  SetMetadata(PLATFORM_ROUTE, { scopes, stepUp: false } satisfies PlatformRouteOptions);
+
+// Una ruta @Self que también puede usar una sesión de soporte (por defecto, ninguna).
+export const SUPPORT_ALLOWED = 'sisrep:support-allowed';
+export const SupportAllowed = () => SetMetadata(SUPPORT_ALLOWED, true);
+
 // La ruta actúa solo sobre la cuenta del token: exige sesión, no permiso, y @AllowScopes se sigue
 // comprobando. Los dos esquemas son obligatorios y estrictos: así no puede llegar un id ajeno.
 export const Self = (schemas: SelfSchemas) => SetMetadata(SELF_ROUTE, schemas);
@@ -78,6 +96,7 @@ export const SensitiveFields =
 
 export type RouteAccess =
   | { kind: 'public' }
+  | { kind: 'platform' }
   | { kind: 'self'; schemas: SelfSchemas }
   | ({ kind: 'permission' } & PermissionRequirement);
 
@@ -90,6 +109,7 @@ export class RouteAccessError extends Error {
 function declaredOn(target: object): RouteAccess[] {
   const found: RouteAccess[] = [];
   if (Reflect.getMetadata(PUBLIC_ROUTE, target)) found.push({ kind: 'public' });
+  if (Reflect.getMetadata(PLATFORM_ROUTE, target)) found.push({ kind: 'platform' });
   const schemas = Reflect.getMetadata(SELF_ROUTE, target) as SelfSchemas | undefined;
   if (schemas) found.push({ kind: 'self', schemas });
   const requirement = Reflect.getMetadata(REQUIRED_PERMISSION, target) as

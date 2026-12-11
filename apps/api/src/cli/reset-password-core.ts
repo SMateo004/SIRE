@@ -39,6 +39,7 @@ export async function resetPassword(
       and(
         eq(appUser.organizationId, organizationId),
         sql`lower(${appUser.username}) = lower(${input.username})`,
+        eq(appUser.isSupport, false),
       ),
     );
   if (!user) throw new ResetPasswordError(`El usuario "${input.username}" no existe.`);

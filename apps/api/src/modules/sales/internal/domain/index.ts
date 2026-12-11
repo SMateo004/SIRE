@@ -1,7 +1,7 @@
 // Dominio de ventas: funciones puras, sin base de datos ni NestJS.
 export { money, toMoneyText } from '@sisrep/shared';
 export { SaleRuleError, type SaleRuleCode } from './errors.js';
-export { lineMargin, resolveMinMargin, taxesOf } from './margin.js';
+export { lineMargin, priceForMargin, resolveMinMargin, taxesOf } from './margin.js';
 export {
   escapeHtml,
   formatBob,

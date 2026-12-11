@@ -1,5 +1,6 @@
-import { auditEvent, type Transaction } from '@sisrep/db';
-import { type AuditAction, auditCategoryOf } from '@sisrep/shared';
+import { auditEvent, platformAuditEvent, type Transaction } from '@sisrep/db';
+import { type AuditAction, auditCategoryOf, type PlatformAuditAction } from '@sisrep/shared';
+import { requestContext } from '../http/index.js';
 import type { AuditEntityType } from './allowlists.js';
 import { type AuditSnapshot, serializeAuditSnapshot } from './serialize.js';
 
@@ -11,6 +12,8 @@ export interface AuditContext {
   ip: string | null;
   userAgent: string | null;
   branchId?: string | null;
+  // Admin de plataforma detrás del cambio (ADR-039); si no se indica, el de la petición.
+  platformAdminId?: string | null;
 }
 
 export interface AuditEventInput {
@@ -43,7 +46,10 @@ export async function recordAuditEvent(
   event: AuditEventInput,
   context: AuditContext,
 ): Promise<void> {
+  const platformAdminId =
+    context.platformAdminId ?? requestContext.current()?.platformAdminId ?? null;
   await tx.insert(auditEvent).values({
+    platformAdminId,
     organizationId: context.organizationId,
     branchId: event.branchId ?? context.branchId ?? null,
     actorUserId: context.actorUserId,
@@ -58,5 +64,50 @@ export async function recordAuditEvent(
     requestId: context.requestId,
     ip: context.ip,
     userAgent: context.userAgent,
+  });
+  // Copia para la auditoría de plataforma: qué se hizo y sobre qué tienda, sin before/after.
+  if (platformAdminId) {
+    await tx.insert(platformAuditEvent).values({
+      platformAdminId,
+      organizationId: context.organizationId,
+      action: event.action,
+      entityType: event.entityType,
+      entityId: event.entityId,
+      reason: event.reason ?? null,
+      requestId: context.requestId,
+      ip: context.ip,
+      userAgent: context.userAgent,
+    });
+  }
+}
+
+export interface PlatformAuditInput {
+  action: PlatformAuditAction;
+  platformAdminId: string | null;
+  organizationId?: string | null;
+  entityType: string;
+  entityId: string;
+  // Nunca secretos: solo nombres, métodos y rutas.
+  details?: { username?: string; method?: string; route?: string } | null;
+  reason?: string | null;
+}
+
+// Eventos del admin de plataforma que no son de una tienda (su propia cuenta, el soporte).
+export async function recordPlatformEvent(
+  tx: Pick<Transaction, 'insert'>,
+  event: PlatformAuditInput,
+): Promise<void> {
+  const store = requestContext.current();
+  await tx.insert(platformAuditEvent).values({
+    platformAdminId: event.platformAdminId,
+    organizationId: event.organizationId ?? null,
+    action: event.action,
+    entityType: event.entityType,
+    entityId: event.entityId,
+    details: event.details ?? null,
+    reason: event.reason ?? null,
+    requestId: store?.requestId ?? 'cli',
+    ip: store?.ip ?? null,
+    userAgent: store?.userAgent ?? null,
   });
 }

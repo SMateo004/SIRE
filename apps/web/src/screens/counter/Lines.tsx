@@ -1,3 +1,4 @@
+import { RemoveButton } from '../../design/RemoveButton';
 import { money, MoneyDecimal } from '@sisrep/shared';
 import { useState } from 'react';
 import type { SearchItem } from '../../api/counter';
@@ -59,8 +60,8 @@ type LinesTableProps = {
 
 export function LinesTable({ caption, lines, onQuantity, onRemove }: LinesTableProps) {
   return (
-    <table className={styles.table}>
-      <caption className={styles.caption}>{caption}</caption>
+    <table className={styles.lines}>
+      <caption>{caption}</caption>
       <thead>
         <tr>
           <th scope="col">Repuesto</th>
@@ -100,14 +101,7 @@ export function LinesTable({ caption, lines, onQuantity, onRemove }: LinesTableP
               {item.price === null ? '—' : formatBs(money(item.price).times(quantity).toFixed(2))}
             </td>
             <td>
-              <button
-                type="button"
-                className={styles.remove}
-                aria-label={`Quitar ${item.name}`}
-                onClick={() => onRemove(item.id)}
-              >
-                Quitar
-              </button>
+              <RemoveButton aria-label={`Quitar ${item.name}`} onClick={() => onRemove(item.id)} />
             </td>
           </tr>
         ))}

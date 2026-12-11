@@ -1,0 +1,84 @@
+# Blueprint de Render (docs/despliegue.md). No lleva secretos: los que Render genera van con
+# generateValue y los que se escriben a mano, con sync: false (Render los pide al crear el Blueprint).
+#
+# Un solo servicio público (PD-19): la API, construida por Render desde apps/api/Dockerfile, sirve
+# también la web compilada (WEB_ROOT). La web y la API comparten origen, así la cookie
+# __Secure-sisrep_rt y el chequeo de origen de /auth funcionan sin CORS ni proxy. La base es
+# PostgreSQL 17 administrada por Render, solo con conexiones internas.
+#
+# Planes y región: el menor plan pago de cada recurso; el gratis no admite el comando de
+# pre-despliegue ni copias de la base, y apaga el servicio a los 15 minutos sin tráfico. Virginia es
+# la región de Render más cercana a Bolivia [SUPUESTO]. Los nombres de planes salen de la
+# documentación de Render y no se validaron contra una cuenta: revisarlos con el validador del
+# Blueprint antes del primer uso (pendiente, docs/despliegue.md).
+
+databases:
+  - name: sisrep-db
+    databaseName: sisrep
+    user: sisrep_admin
+    plan: 0.1c-256mb
+    region: virginia
+    postgresMajorVersion: '17'
+    # Solo conexiones internas. Para una copia o una restauración desde una PC, agregar la IP propia
+    # en el panel y quitarla al terminar (docs/despliegue.md).
+    ipAllowList: []
+
+services:
+  - type: web
+    name: sisrep
+    runtime: docker
+    region: virginia
+    plan: 0.5c-512mb
+    # Una instancia: los trabajos del importador corren en el proceso (MW-20, MW-21).
+    numInstances: 1
+    dockerContext: .
+    dockerfilePath: ./apps/api/Dockerfile
+    # Despliega cuando el CI pasa en la rama conectada.
+    autoDeployTrigger: checksPass
+    # Verifica la API y la base: un despliegue nuevo no recibe tráfico hasta que responde 200.
+    healthCheckPath: /health/ready
+    # Antes de cada despliegue: roles (idempotente) y migraciones como app_owner (PD-18). Si falla, el
+    # despliegue se cancela y sigue la versión anterior. --confirm-host: el host de la base no es local.
+    preDeployCommand: >-
+      node /app/packages/db/dist/cli/bootstrap.js --confirm-host &&
+      node /app/packages/db/dist/cli/migrate.js --confirm-host
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: LOG_LEVEL
+        value: info
+      - key: UV_THREADPOOL_SIZE
+        value: '4'
+      # La web compilada que va en la imagen: la API la sirve en el mismo origen (PD-19).
+      - key: WEB_ROOT
+        value: /app/apps/web/dist
+      # Navegador → balanceador de Render → API: un salto de confianza (PD-17). Render no publica la
+      # IP del balanceador. Confirmar en el primer despliegue (docs/despliegue.md).
+      - key: TRUST_PROXY
+        value: hops:1
+      # Usuario administrador de la base: lo usan el bootstrap y las migraciones (pasan a app_owner).
+      # La API arma con él y con APP_RW_PASSWORD su propia conexión como app_rw (PD-18).
+      - key: DATABASE_ADMIN_URL
+        fromDatabase:
+          name: sisrep-db
+          property: connectionString
+      - key: APP_RW_PASSWORD
+        generateValue: true
+      # El origen público exacto del servicio, por ejemplo https://sisrep.onrender.com.
+      - key: AUTH_ALLOWED_ORIGINS
+        sync: false
+      # Llave ES256 de los tokens: pnpm --filter @sisrep/api gen:jwt-key, en una PC.
+      - key: JWT_KEY_ID
+        sync: false
+      - key: JWT_PRIVATE_KEY
+        sync: false
+      # Llaves del 2FA: 32 bytes en base64, generadas por Render una sola vez. Perderlas o
+      # regenerarlas obliga a enrolar de nuevo a todos (docs/despliegue.md, «Llaves del 2FA»).
+      - key: MFA_ENCRYPTION_KEY
+        generateValue: true
+      - key: MFA_ENCRYPTION_KEY_ID
+        value: e-render-1
+      - key: MFA_RECOVERY_HMAC_KEY
+        generateValue: true
+      - key: MFA_RECOVERY_HMAC_KEY_ID
+        value: h-render-1

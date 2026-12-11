@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { todayInBolivia } from './daily-report.service.js';
 import {
   type PaymentMethod,
   planReturn,
@@ -38,13 +39,19 @@ export interface CompleteSaleOptions {
   physicalInvoiceNumber?: string | null | undefined;
   belowMarginAuthorization?: { reason: string } | undefined;
   quoteId?: string;
+  /**
+   * Autor de la venta cuando no es quien la registra: al convertir una cotización, quien la armó
+   * (D-06: la venta queda a nombre del vendedor). Solo lo fija el servicio, nunca el cliente HTTP.
+   */
+  sellerUserId?: string;
 }
 
 export interface ReturnInput {
   items: readonly { saleItemId: string; quantity: number }[];
   reason: string;
   branchId: string;
-  locationId: string;
+  /** Obligatoria salvo con la regla sales.return_location = PRODUCT_ZONE. */
+  locationId?: string | undefined;
   /** Cómo se reintegró el dinero: el cierre de caja resta del efectivo solo lo devuelto en CASH. */
   refundMethod: PaymentMethod;
 }
@@ -114,7 +121,7 @@ export class SalesService {
     const sale = await ports.sales.insert({
       organizationId: org,
       branchId: actor.branchId,
-      sellerUserId: actor.userId,
+      sellerUserId: options.sellerUserId ?? actor.userId,
       sessionUserId: actor.userId,
       workstationId: null,
       customerId: null,
@@ -172,11 +179,43 @@ export class SalesService {
     });
   }
 
+  /** La venta con ese número, con las mismas reglas que get: venta.crear en su sucursal. */
+  getByNumber(actor: SalesActor, number: number): Promise<SaleDetail> {
+    return this.uow.run(auditContextOf(actor), async (ports) => {
+      const id = await ports.sales.idByNumber(actor.organizationId, number);
+      const sale = id ? await ports.sales.find(actor.organizationId, id) : null;
+      if (!sale || !(await actor.can('venta.crear', sale.branchId))) throw saleNotFound();
+      return { sale, returns: await ports.sales.returnsOf(actor.organizationId, sale.id) };
+    });
+  }
+
   void(actor: SalesActor, id: string, input: { reason: string }): Promise<SaleDetail> {
     return this.uow.run(auditContextOf(actor), async (ports) => {
       const org = actor.organizationId;
       const sale = await ports.sales.find(org, id, { lock: true });
       if (!sale || !(await actor.can('venta.anular', sale.branchId))) throw saleNotFound();
+      // Regla sales.void_window (por defecto, una venta de cualquier fecha).
+      const now = this.clock.now();
+      const rules = (await ports.settings.read(org, now)).rules;
+      const window = rules?.voidWindow ?? 'ANY_DATE';
+      if (window !== 'ANY_DATE') {
+        const soldOn = todayInBolivia(sale.createdAt);
+        if (window === 'SAME_DAY' && soldOn !== todayInBolivia(now)) {
+          throw new SaleRuleError(
+            'SALE_VOID_WINDOW_CLOSED',
+            'Solo se anulan ventas de hoy. Para esta, registra una devolución.',
+          );
+        }
+        if (
+          window === 'OPEN_CASH' &&
+          (await ports.sales.isCashClosed(org, sale.branchId, soldOn))
+        ) {
+          throw new SaleRuleError(
+            'SALE_VOID_WINDOW_CLOSED',
+            'La caja de ese día ya se cerró: la venta no se anula. Registra una devolución.',
+          );
+        }
+      }
       const returns = await ports.sales.returnsOf(org, id);
       const plan = planVoid(forReversal(sale, returns), { reason: input.reason });
       const voided = { reason: plan.reason, byUserId: actor.userId, at: this.clock.now() };
@@ -205,16 +244,52 @@ export class SalesService {
       const sale = await ports.sales.find(org, id, { lock: true });
       // Se repone en la sucursal indicada: el permiso se pide ahí.
       if (!sale || !(await actor.can('venta.devolver', input.branchId))) throw saleNotFound();
+      // H2: por defecto (el valor más estricto), también se pide en la sucursal de la venta, así quien
+      // solo devuelve en otra sucursal no registra dinero de una venta ajena.
+      const rules = (await ports.settings.read(org, this.clock.now())).rules;
+      if (
+        (rules?.returnPermission ?? 'SALE_AND_RESTOCK_BRANCH') === 'SALE_AND_RESTOCK_BRANCH' &&
+        sale.branchId !== input.branchId &&
+        !(await actor.can('venta.devolver', sale.branchId))
+      ) {
+        throw saleNotFound();
+      }
       const returns = await ports.sales.returnsOf(org, id);
+      // Regla sales.return_location: por defecto la ubicación la indica quien devuelve; con
+      // PRODUCT_ZONE la pone la API, con la que el producto tiene hoy en la sucursal.
+      let locationId = input.locationId;
+      if ((rules?.returnLocation ?? 'INDICATED') === 'PRODUCT_ZONE') {
+        const zones = new Set<string>();
+        for (const line of input.items) {
+          const item = sale.lines.find((l) => l.id === line.saleItemId);
+          const zone = item
+            ? await ports.inventory.locationOf(org, input.branchId, item.productId)
+            : null;
+          if (zone !== null) zones.add(zone);
+        }
+        if (zones.size > 1) {
+          throw new SaleRuleError(
+            'RETURN_LOCATION_MIXED',
+            'Los productos están en ubicaciones distintas: devuélvelos por separado.',
+          );
+        }
+        locationId = zones.size === 1 ? [...zones][0]! : locationId;
+      }
+      if (locationId === undefined) {
+        throw new SaleRuleError(
+          'RETURN_LOCATION_REQUIRED',
+          'Indica la ubicación donde se repone la devolución.',
+        );
+      }
       const plan = planReturn(forReversal(sale, returns), {
         items: input.items,
         reason: input.reason,
-        locationId: input.locationId,
+        locationId,
       });
       for (const item of plan.items) {
         const location = await ports.inventory.locationOf(org, input.branchId, item.productId);
         // Sin ubicación en esa sucursal, el kardex la asigna con la indicada; con una, tiene que ser esa.
-        if (location !== null && location !== input.locationId) {
+        if (location !== null && location !== locationId) {
           throw new SaleRuleError(
             'RETURN_LOCATION_MISMATCH',
             'La ubicación indicada no es la del producto en esa sucursal: cada producto tiene un solo lugar por sucursal.',
@@ -225,7 +300,7 @@ export class SalesService {
         organizationId: org,
         saleId: sale.id,
         branchId: input.branchId,
-        locationId: input.locationId,
+        locationId,
         reason: plan.reason,
         userId: actor.userId,
         createdAt: this.clock.now(),

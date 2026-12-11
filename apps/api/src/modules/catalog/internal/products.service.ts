@@ -1,5 +1,6 @@
 import { HttpStatus, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import {
+  appUser,
   attributeDefinition,
   attributeDefinitionCategory,
   branch,
@@ -58,6 +59,8 @@ export interface Actor {
   organizationId: string;
   /** precio.editar: el margen mínimo es parte de la política de precios. */
   canEditMargins: boolean;
+  /** Quien da de alta: queda en product.created_by (migración 0028). */
+  userId?: string | null | undefined;
 }
 
 export interface CreateProductInput {
@@ -115,6 +118,8 @@ export interface ProductRecord {
   locations: { branchId: string; location: string }[];
   minMargin: string | null;
   createdAt: Date;
+  /** Quién dio de alta el producto; null si no hay registro (anteriores a la migración 0028). */
+  createdBy: { id: string; username: string } | null;
   updatedAt: Date;
 }
 
@@ -177,6 +182,7 @@ export class ProductsService {
         categoryId,
         unitId: input.unitId ?? null,
         attributes,
+        createdBy: actor.userId ?? null,
       })
       .returning({ id: product.id });
     const productId = row!.id;
@@ -212,7 +218,7 @@ export class ProductsService {
    */
   async createManyIn(
     tx: Transaction,
-    actor: Pick<Actor, 'organizationId'>,
+    actor: Pick<Actor, 'organizationId' | 'userId'>,
     branchId: string,
     inputs: readonly BulkProductInput[],
   ): Promise<string[]> {
@@ -250,6 +256,7 @@ export class ProductsService {
           categoryId: input.categoryId,
           unitId: null,
           attributes: {},
+          createdBy: actor.userId ?? null,
         })),
       );
       const codes = chunk.flatMap((input, i) =>
@@ -346,6 +353,11 @@ export class ProductsService {
     }
   }
 
+  /** El producto leído dentro de la transacción de quien llama (alta en un paso). */
+  getIn(tx: Transaction, organizationId: string, productId: string): Promise<ProductRecord> {
+    return this.load(tx, organizationId, productId);
+  }
+
   get(organizationId: string, productId: string): Promise<ProductRecord> {
     return this.db.transaction(async (tx) => {
       const found = await this.load(tx, organizationId, productId);
@@ -359,11 +371,13 @@ export class ProductsService {
     organizationId: string,
     productId: string,
   ): Promise<ProductRecord> {
-    const [row] = await db
-      .select()
+    const [found] = await db
+      .select({ product, creator: { id: appUser.id, username: appUser.username } })
       .from(product)
+      .leftJoin(appUser, eq(appUser.id, product.createdBy))
       .where(and(eq(product.id, productId), eq(product.organizationId, organizationId)));
-    if (!row) throw new NotFoundException();
+    if (!found) throw new NotFoundException();
+    const row = found.product;
     const codes = await db
       .select({ type: productCode.type, code: productCode.code })
       .from(productCode)
@@ -396,6 +410,7 @@ export class ProductsService {
       locations,
       minMargin: null,
       createdAt: row.createdAt,
+      createdBy: found.creator,
       updatedAt: row.updatedAt,
     };
   }

@@ -1,0 +1,33 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "pnpm install --frozen-lockfile --filter \"@sisrep/web...\"",
+  "buildCommand": "pnpm --filter \"@sisrep/web...\" build",
+  "outputDirectory": "apps/web/dist",
+  "rewrites": [
+    { "source": "/api/:path*", "destination": "https://sisrep.onrender.com/api/:path*" },
+    { "source": "/health/:path*", "destination": "https://sisrep.onrender.com/health/:path*" },
+    { "source": "/((?!api/|health/).*)", "destination": "/index.html" }
+  ],
+  "headers": [
+    {
+      "source": "/((?!api/|health/).*)",
+      "headers": [
+        {
+          "key": "content-security-policy",
+          "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+        },
+        { "key": "x-content-type-options", "value": "nosniff" },
+        { "key": "x-frame-options", "value": "DENY" },
+        { "key": "referrer-policy", "value": "no-referrer" },
+        { "key": "cross-origin-opener-policy", "value": "same-origin" },
+        { "key": "cross-origin-resource-policy", "value": "same-origin" },
+        {
+          "key": "permissions-policy",
+          "value": "camera=(), microphone=(), geolocation=(), payment=()"
+        },
+        { "key": "strict-transport-security", "value": "max-age=15552000" }
+      ]
+    }
+  ]
+}

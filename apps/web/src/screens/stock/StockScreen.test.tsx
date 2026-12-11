@@ -61,7 +61,7 @@ describe('stock por sucursal', () => {
         .getAllByRole('row')
         .map((r) => r.textContent),
     ).toEqual([
-      'ProductoSKUSucursalCantidadUbicación',
+      'Producto ▲SKUSucursalCantidadUbicación',
       `BombaSIS-5${SC1.name}4B-1`,
       `CorreaSIS-6${SC2.name}0C-2`,
       `FaroSIS-4${SC1.name}1F-1`,
@@ -97,6 +97,120 @@ describe('stock por sucursal', () => {
       await screen.findByText('El cursor no es válido: vuelva a pedir la primera página.'),
     ).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Volver a la primera página' })).toBeTruthy();
+  });
+
+  const settle = () => new Promise((r) => setTimeout(r, 450));
+
+  it('los filtros van al servidor tras la última tecla y vuelven a la primera página', async () => {
+    const api = stubApi({
+      'GET /auth/me': () => json(meBody(SELLER_PERMISSIONS, { branches: [SC1, SC2] })),
+      'GET /stock': ({ path }) =>
+        path.includes('q=')
+          ? json({ items: [row('Correa', SC2, '3', 'C-2')], nextCursor: null })
+          : json({ items: [row('Bomba', SC1, '4', 'B-1')], nextCursor: 'c1' }),
+    });
+    await openScreen('/stock', 'Stock por sucursal');
+    await screen.findByRole('cell', { name: 'Bomba' });
+
+    const text = screen.getByLabelText('Buscar (nombre, SKU o código)');
+    fireEvent.change(text, { target: { value: 'cor' } });
+    fireEvent.change(text, { target: { value: 'correa 5' } });
+    fireEvent.change(screen.getByLabelText('Sucursal'), { target: { value: SC2.id } });
+    fireEvent.change(screen.getByLabelText('Ubicación (empieza con)'), {
+      target: { value: ' c-' },
+    });
+    fireEvent.click(screen.getByLabelText('Solo con stock'));
+    await screen.findByRole('cell', { name: 'Correa' });
+    await settle();
+
+    // Una sola consulta con todo lo escrito; sin el cursor de la lista anterior.
+    expect(api.requests('GET', '/stock').map((r) => r.path)).toEqual([
+      '/stock?limit=100',
+      `/stock?limit=100&q=correa+5&branchId=${SC2.id}&location=c-&inStock=true`,
+    ]);
+    expect(screen.queryByRole('cell', { name: 'Bomba' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Cargar más' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar filtros' }));
+    await screen.findByRole('cell', { name: 'Bomba' });
+    expect(api.requests('GET', '/stock').at(-1)!.path).toBe('/stock?limit=100');
+  });
+
+  it('sin filas con filtros lo dice', async () => {
+    stubApi({
+      'GET /auth/me': () => json(meBody(SELLER_PERMISSIONS)),
+      'GET /stock': ({ path }) =>
+        json({
+          items: path.includes('q=') ? [] : [row('Bomba', SC1, '4', 'B-1')],
+          nextCursor: null,
+        }),
+    });
+    await openScreen('/stock', 'Stock por sucursal');
+    await screen.findByRole('cell', { name: 'Bomba' });
+    fireEvent.change(screen.getByLabelText('Buscar (nombre, SKU o código)'), {
+      target: { value: 'nada' },
+    });
+    expect(await screen.findByText('Ninguna fila cumple los filtros.')).toBeTruthy();
+  });
+
+  it('el encabezado ordena: primer clic ascendente, segundo descendente; el cursor sigue el orden', async () => {
+    const api = stubApi({
+      'GET /auth/me': () => json(meBody(SELLER_PERMISSIONS)),
+      'GET /stock': ({ path }) =>
+        path.includes('cursor=')
+          ? json({ items: [row('Faro', SC1, '1', 'F-1')], nextCursor: null })
+          : json({ items: [row('Bomba', SC1, '4', 'B-1')], nextCursor: 'k1' }),
+    });
+    await openScreen('/stock', 'Stock por sucursal');
+    await screen.findByRole('cell', { name: 'Bomba' });
+    const header = (name: string) => screen.getByRole('columnheader', { name: new RegExp(name) });
+    expect(header('Producto').getAttribute('aria-sort')).toBe('ascending');
+    expect(header('Cantidad').getAttribute('aria-sort')).toBe('none');
+
+    fireEvent.click(within(header('Cantidad')).getByRole('button'));
+    await settle();
+    expect(header('Cantidad').getAttribute('aria-sort')).toBe('ascending');
+    fireEvent.click(within(header('Cantidad')).getByRole('button'));
+    await settle();
+    expect(header('Cantidad').getAttribute('aria-sort')).toBe('descending');
+    expect(header('Producto').getAttribute('aria-sort')).toBe('none');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cargar más' }));
+    await screen.findByRole('cell', { name: 'Faro' });
+    expect(api.requests('GET', '/stock').map((r) => r.path)).toEqual([
+      '/stock?limit=100',
+      '/stock?limit=100&sort=quantity',
+      '/stock?limit=100&sort=quantity&dir=desc',
+      '/stock?limit=100&sort=quantity&dir=desc&cursor=k1',
+    ]);
+  });
+
+  it('una respuesta lenta de un filtro anterior no pisa la lista', async () => {
+    let releaseSlow: (() => void) | undefined;
+    stubApi({
+      'GET /auth/me': () => json(meBody(SELLER_PERMISSIONS)),
+      'GET /stock': ({ path }) => {
+        if (path.includes('q=lento'))
+          return new Promise((resolve) => {
+            releaseSlow = () =>
+              resolve(json({ items: [row('Lento', SC1, '1', 'L-1')], nextCursor: null }));
+          });
+        if (path.includes('q=rapido'))
+          return json({ items: [row('Rapido', SC1, '2', 'R-1')], nextCursor: null });
+        return json({ items: [row('Bomba', SC1, '4', 'B-1')], nextCursor: null });
+      },
+    });
+    await openScreen('/stock', 'Stock por sucursal');
+    await screen.findByRole('cell', { name: 'Bomba' });
+    const text = screen.getByLabelText('Buscar (nombre, SKU o código)');
+    fireEvent.change(text, { target: { value: 'lento' } });
+    await settle();
+    fireEvent.change(text, { target: { value: 'rapido' } });
+    await screen.findByRole('cell', { name: 'Rapido' });
+    releaseSlow!();
+    await settle();
+    expect(screen.queryByRole('cell', { name: 'Lento' })).toBeNull();
+    expect(screen.getByRole('cell', { name: 'Rapido' })).toBeTruthy();
   });
 
   it('sin stock.ver no pide el stock', async () => {
