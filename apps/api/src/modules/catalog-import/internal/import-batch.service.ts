@@ -13,10 +13,12 @@ import {
   importBatchRow,
   importRowIssue,
   product,
+  productCompatibility,
   stockMovement,
   type Transaction,
+  vehicle,
 } from '@sisrep/db';
-import { money, MoneyDecimal, type PermissionKey } from '@sisrep/shared';
+import { MoneyDecimal, parseMoney, type PermissionKey } from '@sisrep/shared';
 import { and, asc, desc, eq, inArray, isNotNull, notInArray, sql } from 'drizzle-orm';
 import type { Logger } from 'pino';
 import { AuditService } from '../../../infra/audit/index.js';
@@ -31,11 +33,24 @@ import {
 } from '../../catalog/index.js';
 import { normalizeLocation, StockService } from '../../inventory/index.js';
 import { PRODUCTS_SHEET } from './columns.js';
+import {
+  normalizeCompatibilityRow,
+  validateCompatibilityRows,
+  type VehicleFit,
+  vehicleKey,
+  vehicleLabel,
+  yearRange,
+} from './compatibility-rows.js';
 import { ImportFileError } from './import-file-error.js';
 import { normalizeProductRow, type NormalizedProductRow } from './normalize-row.js';
 import { pgArrayLiteral } from './pg-array.js';
 import { readImportFile } from './read-import-file.js';
-import { normalizeImportCode, type RowIssue, validateProductRows } from './validate-rows.js';
+import {
+  normalizeImportCode,
+  quantityOrZero,
+  type RowIssue,
+  validateProductRows,
+} from './validate-rows.js';
 
 // Importador de productos: validación en seco (IMP-12, IMP-13, IMP-15, IMP-17), resumen (IMP-20) y
 // aplicación a stock inicial (IMP-21, IMP-23, IMP-24). Sin endpoints todavía: los llamará la API
@@ -50,6 +65,13 @@ import { normalizeImportCode, type RowIssue, validateProductRows } from './valid
 
 export interface ImportActor {
   readonly account: PermissionSubject;
+}
+
+/** Lo que se acepta al aplicar: marcas, categorías y vehículos nuevos, por nombre. */
+export interface ApplyInput {
+  acceptBrands: readonly string[];
+  acceptCategories: readonly string[];
+  acceptVehicles?: readonly string[];
 }
 
 export interface NamedCount {
@@ -69,6 +91,8 @@ export interface BatchView {
   newCategories: NamedCount[];
   /** Ubicaciones que se crearían en la sucursal del lote: aplicar exige aceptarlas. */
   newLocations: NamedCount[];
+  /** Vehículos de la hoja Compatibilidad que se crearían: aplicar exige aceptarlos (PD-14). */
+  newVehicles: NamedCount[];
   issues: RowIssue[];
 }
 
@@ -82,6 +106,7 @@ export interface BatchSummary {
   newBrands: NamedCount[];
   newCategories: NamedCount[];
   newLocations: NamedCount[];
+  newVehicles: NamedCount[];
   canApply: boolean;
 }
 
@@ -97,6 +122,7 @@ export interface BatchHeader {
   newBrands: NamedCount[];
   newCategories: NamedCount[];
   newLocations: NamedCount[];
+  newVehicles: NamedCount[];
   acceptedLocations: string[];
   createdAt: string;
   appliedAt: string | null;
@@ -144,10 +170,13 @@ function jobView(j: typeof importApplyJob.$inferSelect): ImportJobView {
   };
 }
 
+/** La fila guardada: la de Productos y, si la hoja Compatibilidad la nombra, sus vehículos. */
+type StoredRow = NormalizedProductRow & { readonly compatibilities?: readonly VehicleFit[] };
+
 interface BatchRow {
   id: string;
   rowNumber: number;
-  data: NormalizedProductRow;
+  data: StoredRow;
   existingProductId: string | null;
 }
 
@@ -165,6 +194,7 @@ interface ApplyPlan {
   toCreate: BatchRow[];
   brandIds: Map<string, string>;
   categoryIds: Map<string, string>;
+  vehicleIds: Map<string, string>;
 }
 
 /** Corta un ensayo (aplicar o revertir): deshace su transacción y lleva cuántas filas procesaría. */
@@ -226,6 +256,7 @@ function batchHeader(b: typeof importBatch.$inferSelect): BatchHeader {
     newBrands: b.newBrands as NamedCount[],
     newCategories: b.newCategories as NamedCount[],
     newLocations: b.newLocations as NamedCount[],
+    newVehicles: b.newVehicles as NamedCount[],
     acceptedLocations: b.acceptedLocations as string[],
     createdAt: b.createdAt.toISOString(),
     appliedAt: b.appliedAt?.toISOString() ?? null,
@@ -249,6 +280,11 @@ export const IMPORT_APPLY_CHUNK = 1000;
 export const IMPORT_REVERT_CHUNK = 1000;
 const IMPORT_REASON = (fileName: string) => `Inventario inicial: importación de ${fileName}`;
 const lowerKey = (text: string) => text.trim().toLowerCase();
+/** Nombre de un vehículo aceptado, sin distinguir mayúsculas, tildes ni espacios de más. */
+const foldLabel = (text: string) =>
+  text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
+/** Lo que miran los vehículos de una fila: sus compatibilidades. */
+type BatchRowLike = { readonly compatibilities?: readonly VehicleFit[] };
 
 const fail = (status: number, code: string, message: string) =>
   new PublicHttpError(status, code, message);
@@ -309,8 +345,18 @@ export class ImportBatchService implements OnModuleDestroy {
       );
     }
 
-    const rows = file.products.map(normalizeProductRow);
-    const issues = validateProductRows(rows);
+    const products = file.products.map(normalizeProductRow);
+    const issues = validateProductRows(products);
+    // Hoja Compatibilidad (PD-14): cada vehículo válido queda en la fila de su producto.
+    const compatibility = validateCompatibilityRows(
+      (file.compatibility ?? []).map(normalizeCompatibilityRow),
+      products,
+    );
+    issues.push(...compatibility.issues);
+    const rows: StoredRow[] = products.map((row) => {
+      const fits = compatibility.byProductRow.get(row.rowNumber);
+      return fits ? { ...row, compatibilities: fits } : row;
+    });
     const matches = await this.matchExisting(this.db, org, rows);
     for (const row of rows) {
       const match = matches.get(row.rowNumber);
@@ -324,6 +370,17 @@ export class ImportBatchService implements OnModuleDestroy {
           message:
             'El producto ya existe con ese código interno: la fila no crea producto ni stock.',
         });
+        if (row.compatibilities?.length) {
+          issues.push({
+            sheet: PRODUCTS_SHEET,
+            rowNumber: row.rowNumber,
+            field: 'vehicles',
+            severity: 'WARNING',
+            code: 'COMPATIBILITY_NOT_IMPORTED',
+            message:
+              'El producto ya existe: sus vehículos de la hoja Compatibilidad no se cargan en esta importación.',
+          });
+        }
       } else if (match?.possibleDuplicate) {
         issues.push({
           sheet: PRODUCTS_SHEET,
@@ -336,9 +393,13 @@ export class ImportBatchService implements OnModuleDestroy {
         });
       }
     }
-    issues.sort((a, b) => a.rowNumber - b.rowNumber);
+    issues.sort(
+      (a, b) =>
+        Number(a.sheet !== PRODUCTS_SHEET) - Number(b.sheet !== PRODUCTS_SHEET) ||
+        a.rowNumber - b.rowNumber,
+    );
     const toCreate = rows.filter((r) => !matches.get(r.rowNumber)?.existingProductId);
-    const [newBrands, newCategories, newLocations] = await Promise.all([
+    const [newBrands, newCategories, newLocations, newVehicles] = await Promise.all([
       this.newNames(
         this.db,
         org,
@@ -357,6 +418,7 @@ export class ImportBatchService implements OnModuleDestroy {
         input.branchId,
         toCreate.map((r) => r.location),
       ),
+      this.newVehicles(this.db, org, toCreate),
     ]);
     const errorCount = issues.filter((i) => i.severity === 'ERROR').length;
     const warningCount = issues.length - errorCount;
@@ -380,6 +442,7 @@ export class ImportBatchService implements OnModuleDestroy {
           newBrands,
           newCategories,
           newLocations,
+          newVehicles,
           createdByUserId: actor.account.id,
         })
         .returning({ id: importBatch.id });
@@ -429,6 +492,7 @@ export class ImportBatchService implements OnModuleDestroy {
       newBrands,
       newCategories,
       newLocations,
+      newVehicles,
       issues,
     };
   }
@@ -437,13 +501,15 @@ export class ImportBatchService implements OnModuleDestroy {
   async summary(actor: ImportActor, batchId: string): Promise<BatchSummary> {
     await this.require(actor, 'importacion.ejecutar');
     const batch = await this.find(this.db, actor, batchId);
-    const rows = await this.rowsOf(this.db, batchId);
+    const rows = await this.rowsOf(this.db, actor.account.organizationId, batchId);
     const toCreate = rows.filter((r) => r.existingProductId === null);
-    const units = toCreate.reduce((acc, r) => acc + Number(r.data.quantity ?? 0), 0);
-    const value = toCreate.reduce(
-      (acc, r) => acc.plus(money(r.data.unitCost ?? '0').mul(r.data.quantity ?? '0')),
-      new MoneyDecimal(0),
-    );
+    // Un lote con errores también tiene resumen: lo ilegible cuenta como 0 (cada fila ya tiene su
+    // incidencia), en vez de tumbar la respuesta con 500.
+    const units = toCreate.reduce((acc, r) => acc + Number(quantityOrZero(r.data.quantity)), 0);
+    const value = toCreate.reduce((acc, r) => {
+      const cost = r.data.unitCost ? parseMoney(r.data.unitCost) : null;
+      return cost ? acc.plus(cost.mul(quantityOrZero(r.data.quantity))) : acc;
+    }, new MoneyDecimal(0));
     const withCost = await this.permissions.has(actor.account, 'producto.ver_costo');
     return {
       status: batch.status,
@@ -454,6 +520,7 @@ export class ImportBatchService implements OnModuleDestroy {
       newBrands: batch.newBrands as NamedCount[],
       newCategories: batch.newCategories as NamedCount[],
       newLocations: batch.newLocations as NamedCount[],
+      newVehicles: batch.newVehicles as NamedCount[],
       canApply: batch.status === 'VALIDATED',
     };
   }
@@ -472,11 +539,11 @@ export class ImportBatchService implements OnModuleDestroy {
   async requestApply(
     actor: ImportActor,
     batchId: string,
-    input: { acceptBrands: readonly string[]; acceptCategories: readonly string[] },
+    input: ApplyInput,
   ): Promise<ImportJobView> {
     await this.require(actor, 'importacion.ejecutar');
     await this.find(this.db, actor, batchId);
-    await this.failOrphans(batchId);
+    await this.failOrphans(actor.account.organizationId, batchId);
     const totalRows = await this.rehearse(async (tx) => {
       const plan = await this.prepareApply(tx, actor, batchId, input, { lock: false });
       return plan.toCreate.length;
@@ -494,7 +561,7 @@ export class ImportBatchService implements OnModuleDestroy {
   async requestRevert(actor: ImportActor, batchId: string, reason: string): Promise<ImportJobView> {
     await this.require(actor, 'importacion.revertir');
     await this.find(this.db, actor, batchId);
-    await this.failOrphans(batchId);
+    await this.failOrphans(actor.account.organizationId, batchId);
     const totalRows = await this.rehearse(async (tx) => {
       const plan = await this.prepareRevert(tx, actor, batchId, { lock: false });
       return plan.movementIds.length;
@@ -521,7 +588,7 @@ export class ImportBatchService implements OnModuleDestroy {
   ): Promise<ImportJobView> {
     await this.require(actor, JOB[kind].permission);
     await this.find(this.db, actor, batchId);
-    await this.failOrphans(batchId);
+    await this.failOrphans(actor.account.organizationId, batchId);
     const [job] = await this.db
       .select()
       .from(importApplyJob)
@@ -587,7 +654,7 @@ export class ImportBatchService implements OnModuleDestroy {
    * transacción se deshizo (el éxito se escribe en ella). Se da por interrumpido. Supone una sola
    * instancia de la API, como el piloto.
    */
-  private async failOrphans(batchId: string): Promise<void> {
+  private async failOrphans(organizationId: string, batchId: string): Promise<void> {
     const mine = [...this.running.keys()];
     const byKind = (apply: string, revert: string) =>
       sql`case ${importApplyJob.kind} when 'REVERT' then ${revert}::text else ${apply}::text end`;
@@ -601,6 +668,7 @@ export class ImportBatchService implements OnModuleDestroy {
       })
       .where(
         and(
+          eq(importApplyJob.organizationId, organizationId),
           eq(importApplyJob.batchId, batchId),
           inArray(importApplyJob.status, [...ACTIVE_JOB]),
           mine.length > 0 ? notInArray(importApplyJob.id, mine) : undefined,
@@ -658,7 +726,7 @@ export class ImportBatchService implements OnModuleDestroy {
     tx: Transaction,
     actor: ImportActor,
     batchId: string,
-    input: { acceptBrands: readonly string[]; acceptCategories: readonly string[] },
+    input: ApplyInput,
     options: { lock: boolean },
   ): Promise<ApplyPlan> {
     const org = actor.account.organizationId;
@@ -673,7 +741,7 @@ export class ImportBatchService implements OnModuleDestroy {
         'El lote tiene errores: corrige el archivo y súbelo de nuevo.',
       );
     }
-    const rows = await this.rowsOf(tx, batchId);
+    const rows = await this.rowsOf(tx, batch.organizationId, batchId);
     if (rows.length !== batch.rowCount) {
       throw fail(
         HttpStatus.CONFLICT,
@@ -722,7 +790,13 @@ export class ImportBatchService implements OnModuleDestroy {
         `Hay ubicaciones nuevas sin aceptar: ${notAcceptedLocations.join(', ')}.`,
       );
     }
-    return { batch, rows, toCreate, brandIds, categoryIds };
+    const vehicleIds = await this.resolveVehicles(
+      tx,
+      org,
+      toCreate.map((r) => r.data),
+      input.acceptVehicles ?? [],
+    );
+    return { batch, rows, toCreate, brandIds, categoryIds, vehicleIds };
   }
 
   /**
@@ -735,20 +809,15 @@ export class ImportBatchService implements OnModuleDestroy {
   async apply(
     actor: ImportActor,
     batchId: string,
-    input: { acceptBrands: readonly string[]; acceptCategories: readonly string[] },
+    input: ApplyInput,
     job?: { jobId: string },
   ): Promise<AppliedSummary> {
     await this.require(actor, 'importacion.ejecutar');
     const org = actor.account.organizationId;
     try {
       return await this.db.transaction(async (tx) => {
-        const { batch, rows, toCreate, brandIds, categoryIds } = await this.prepareApply(
-          tx,
-          actor,
-          batchId,
-          input,
-          { lock: true },
-        );
+        const { batch, rows, toCreate, brandIds, categoryIds, vehicleIds } =
+          await this.prepareApply(tx, actor, batchId, input, { lock: true });
         if (job) await this.reportProgress(job.jobId, 0, toCreate.length);
 
         // Por bloques (IMP-17), dentro de esta misma transacción: o entra el lote entero o nada. Cada
@@ -759,7 +828,7 @@ export class ImportBatchService implements OnModuleDestroy {
           const chunk = toCreate.slice(start, start + this.applyChunkSize);
           const ids = await this.products.createManyIn(
             tx,
-            { organizationId: org },
+            { organizationId: org, userId: actor.account.id },
             batch.branchId,
             chunk.map(({ data }) => ({
               ...(data.internalCode && { sku: data.internalCode }),
@@ -780,6 +849,18 @@ export class ImportBatchService implements OnModuleDestroy {
             from unnest(${pgArrayLiteral(chunk.map((row) => row.id))}::uuid[],
                         ${pgArrayLiteral(ids)}::uuid[]) as v(row_id, product_id)
             where r.id = v.row_id and r.batch_id = ${batchId}`);
+          // Vehículos compatibles de cada producto nuevo (PD-14): una fila por producto y vehículo.
+          const fits = chunk.flatMap((row, i) =>
+            (row.data.compatibilities ?? []).map((fit) => ({
+              organizationId: org,
+              productId: ids[i]!,
+              vehicleId: vehicleIds.get(vehicleKey(fit))!,
+              notes: fit.notes,
+            })),
+          );
+          if (fits.length > 0) {
+            await tx.insert(productCompatibility).values(fits).onConflictDoNothing();
+          }
           const stocked = chunk
             .map((row, i) => ({ row, productId: ids[i]! }))
             .filter(({ row }) => Number(row.data.quantity) > 0);
@@ -1071,6 +1152,17 @@ export class ImportBatchService implements OnModuleDestroy {
         where organization_id = ${org} and product_id = any(${pgArrayLiteral(productIds)}::uuid[])
         order by product_id, branch_id
         for update`);
+      // H4: un producto sin fila de costo en alguna sucursal (el importado con cantidad 0, o
+      // cualquiera en otra sucursal) no queda cubierto por el cerrojo de arriba. FOR UPDATE sobre el
+      // producto choca con el FOR KEY SHARE que toma la clave foránea al insertar un movimiento: un
+      // movimiento ya insertado hace esperar aquí y después lo ve la comprobación de abajo; uno que
+      // llega ahora espera a que la reversión termine. Mismo orden que el kardex: costo, después
+      // producto.
+      await tx.execute(sql`
+        select 1 from product
+        where organization_id = ${org} and id = any(${pgArrayLiteral(productIds)}::uuid[])
+        order by id
+        for update`);
     }
     const later =
       productIds.length === 0
@@ -1131,7 +1223,11 @@ export class ImportBatchService implements OnModuleDestroy {
     return batch;
   }
 
-  private async rowsOf(db: Database | Transaction, batchId: string): Promise<BatchRow[]> {
+  private async rowsOf(
+    db: Database | Transaction,
+    organizationId: string,
+    batchId: string,
+  ): Promise<BatchRow[]> {
     const rows = await db
       .select({
         id: importBatchRow.id,
@@ -1140,9 +1236,11 @@ export class ImportBatchService implements OnModuleDestroy {
         existingProductId: importBatchRow.existingProductId,
       })
       .from(importBatchRow)
-      .where(eq(importBatchRow.batchId, batchId))
+      .where(
+        and(eq(importBatchRow.organizationId, organizationId), eq(importBatchRow.batchId, batchId)),
+      )
       .orderBy(asc(importBatchRow.rowNumber));
-    return rows.map((r) => ({ ...r, data: r.data as NormalizedProductRow }));
+    return rows.map((r) => ({ ...r, data: r.data as StoredRow }));
   }
 
   /**
@@ -1197,6 +1295,103 @@ export class ImportBatchService implements OnModuleDestroy {
   }
 
   /** Ubicaciones (normalizadas como el kardex) que no existen en la sucursal, con sus filas. */
+  /** Los vehículos que nombran las filas, sin repetir, con cuántas filas los usan. */
+  private vehiclesOf(
+    rows: readonly BatchRowLike[],
+  ): Map<string, { fit: VehicleFit; rows: number }> {
+    const vehicles = new Map<string, { fit: VehicleFit; rows: number }>();
+    for (const row of rows) {
+      for (const fit of row.compatibilities ?? []) {
+        const key = vehicleKey(fit);
+        const current = vehicles.get(key);
+        vehicles.set(key, { fit: current?.fit ?? fit, rows: (current?.rows ?? 0) + 1 });
+      }
+    }
+    return vehicles;
+  }
+
+  /**
+   * Ids de los vehículos que ya existen, por clave. La clave natural se calcula en la base, igual que
+   * la columna generada de `vehicle`, con el rango de años como generación (PD-14).
+   */
+  private async existingVehicles(
+    db: Database | Transaction,
+    organizationId: string,
+    fits: readonly VehicleFit[],
+  ): Promise<Map<string, string>> {
+    if (fits.length === 0) return new Map();
+    const result = await db.execute<{ id: string; idx: number }>(sql`
+      select v.id, k.idx::int as idx
+      from unnest(${pgArrayLiteral(fits.map((f) => f.make))}::text[],
+                  ${pgArrayLiteral(fits.map((f) => f.model))}::text[],
+                  ${pgArrayLiteral(fits.map((f) => yearRange(f)))}::text[])
+           with ordinality as k(make, model, generation, idx)
+      join vehicle v on v.organization_id = ${organizationId}
+        and v.natural_key = lower(immutable_unaccent(k.make || '|' || k.model || '|' || k.generation || '|'))`);
+    return new Map(result.rows.map((r) => [vehicleKey(fits[r.idx - 1]!), r.id]));
+  }
+
+  /** PD-14: vehículos de la hoja Compatibilidad que no existen, con cuántas filas los usan. */
+  private async newVehicles(
+    db: Database | Transaction,
+    organizationId: string,
+    rows: readonly BatchRowLike[],
+  ): Promise<NamedCount[]> {
+    const vehicles = this.vehiclesOf(rows);
+    const existing = await this.existingVehicles(
+      db,
+      organizationId,
+      [...vehicles.values()].map((v) => v.fit),
+    );
+    return [...vehicles.entries()]
+      .filter(([key]) => !existing.has(key))
+      .map(([, v]) => ({ name: vehicleLabel(v.fit), rows: v.rows }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'es'));
+  }
+
+  /**
+   * Ids de los vehículos del lote: crea los que faltan solo si se aceptaron. Uno sin aceptar es 409,
+   * como una marca nueva (PD-14).
+   */
+  private async resolveVehicles(
+    tx: Transaction,
+    organizationId: string,
+    rows: readonly BatchRowLike[],
+    accepted: readonly string[],
+  ): Promise<Map<string, string>> {
+    const vehicles = [...this.vehiclesOf(rows).values()].map((v) => v.fit);
+    const ids = await this.existingVehicles(tx, organizationId, vehicles);
+    const missing = vehicles.filter((fit) => !ids.has(vehicleKey(fit)));
+    const acceptedLabels = new Set(accepted.map(foldLabel));
+    const notAccepted = missing.filter((fit) => !acceptedLabels.has(foldLabel(vehicleLabel(fit))));
+    if (notAccepted.length > 0) {
+      throw fail(
+        HttpStatus.CONFLICT,
+        'IMPORT_NEW_VEHICLES_NOT_ACCEPTED',
+        `Hay vehículos nuevos sin aceptar: ${notAccepted.map(vehicleLabel).join(', ')}.`,
+      );
+    }
+    if (missing.length > 0) {
+      await tx
+        .insert(vehicle)
+        .values(
+          missing.map((fit) => ({
+            organizationId,
+            make: fit.make,
+            model: fit.model,
+            generation: yearRange(fit),
+            yearFrom: fit.yearFrom,
+            yearTo: fit.yearTo,
+          })),
+        )
+        .onConflictDoNothing();
+      for (const [key, id] of await this.existingVehicles(tx, organizationId, missing)) {
+        ids.set(key, id);
+      }
+    }
+    return ids;
+  }
+
   private async newLocations(
     db: Database | Transaction,
     organizationId: string,
@@ -1249,12 +1444,14 @@ export class ImportBatchService implements OnModuleDestroy {
     kind: 'brand' | 'category',
     keys: readonly string[],
   ): Promise<Map<string, string>> {
+    // La misma expresión que los índices únicos (0027, H6): con la collation ICU raíz, lower() baja las
+    // tildes como toLowerCase de JavaScript, sea cual sea la collation de la base.
     const table = kind === 'brand' ? sql`brand` : sql`category`;
     const rootOnly = kind === 'category' ? sql`and parent_id is null` : sql``;
     const result = await db.execute<{ id: string; key: string }>(sql`
-      select id, lower(name) as key from ${table}
+      select id, lower(name collate "und-x-icu") as key from ${table}
       where organization_id = ${organizationId} ${rootOnly}
-        and lower(name) = any(${pgArrayLiteral(keys)}::text[])`);
+        and lower(name collate "und-x-icu") = any(${pgArrayLiteral(keys)}::text[])`);
     return new Map(result.rows.map((r) => [r.key, r.id]));
   }
 

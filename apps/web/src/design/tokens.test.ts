@@ -63,6 +63,12 @@ describe('tokens de movimiento', () => {
   });
 });
 
+describe('foco visible', () => {
+  it('el contorno de foco mide al menos 3 px', () => {
+    expect(parseFloat(token('--focus-width'))).toBeGreaterThanOrEqual(3);
+  });
+});
+
 describe('objetivos interactivos', () => {
   it('el tamaño mínimo llega a 44 px', () => {
     expect(parseFloat(token('--size-target')) * 16).toBeGreaterThanOrEqual(44);
@@ -82,6 +88,11 @@ describe('contraste AA de los tokens de color', () => {
     ['--color-danger', '--color-danger-bg'],
     ['--color-success', '--color-surface'],
     ['--color-success', '--color-success-bg'],
+    ['--color-text-muted', '--color-surface-alt'],
+    ['--color-text', '--color-accent-soft'],
+    ['--color-text-muted', '--color-accent-soft'],
+    ['--color-accent', '--color-accent-soft'],
+    ['--color-on-strong', '--color-strong-bg'],
   ])('texto %s sobre %s llega a 4,5:1', (foreground, background) => {
     expect(contrast(foreground, background)).toBeGreaterThanOrEqual(4.5);
   });
@@ -92,6 +103,8 @@ describe('contraste AA de los tokens de color', () => {
     ['--color-focus', '--color-surface'],
     ['--color-focus', '--color-bg'],
     ['--color-accent', '--color-surface'],
+    ['--color-focus', '--color-accent-soft'],
+    ['--color-border-control', '--color-accent-soft'],
   ])('elemento de interfaz %s sobre %s llega a 3:1', (foreground, background) => {
     expect(contrast(foreground, background)).toBeGreaterThanOrEqual(3);
   });

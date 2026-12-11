@@ -12,6 +12,10 @@ Plazo objetivo del MVP: **~1 mes** (según notas del dueño). Todo lo que no est
 
 Documentos complementarios: `PLAN.md` (fases), `ESTADO.md` (estado actual), `FLUJOS.md` (flujos end-to-end, estados, seguridad y UX/UI), `PLAN_DE_TRABAJO.md` (hitos y decisiones del dueño D-01…D-09) y `docs/` (auditoría, inventario de implementación, alcance, arranque, equivalencias de nombres y ADR). La precedencia entre ellos está al inicio de este archivo.
 
+**Estado actual (2026-12-08):** MVP funcional en la rama `mvp/completo` (catálogo y buscador, inventario multisucursal con transferencias, compras y costo real, ventas, caja, importador, usuarios, roles y 2FA, auditoría), sin piloto con datos reales y sin desplegar; Docker y Render no se probaron. **No construido:** estaciones con PIN por vendedor (D-06) y CRM. Detalle en `ESTADO.md` y `docs/cierre-plan.md` (criterios de `PLAN.md` contrastados con los informes).
+
+Operación y usuarios: `docs/manuales/` (`manual-admin.md`, `manual-vendedor.md`), `docs/runbooks/runbook-operacion.md`, `docs/despliegue.md`, `docs/glosario.md` y `docs/cuestionario-dueno.md` (preguntas pendientes para el dueño).
+
 ## 2. Notas originales del dueño (transcripción de libreta, lectura con incertidumbre)
 
 Página izquierda (estructura):
@@ -71,6 +75,12 @@ Página derecha ("Sistema de Repuestos de Autos"):
   - Cada venta se confirma con el **PIN del vendedor** y queda a su nombre, nunca al de quien abrió la sesión.
   - El PIN solo vale en estaciones registradas, con límite de intentos y auditoría de cada uso.
 
+- **Varias tiendas** [DUEÑO, 2026-12-10, ADR-039]: el sistema se alquila. Por encima de cada tienda hay un
+  **admin de plataforma** («admin supremo») con identidad propia, separada de los usuarios de tienda y con
+  2FA obligatorio. Crea, suspende y reactiva tiendas, gestiona sus sucursales y usuarios, ve el estado del
+  sistema y puede **entrar como soporte** (sesión corta con permisos de ADMIN, con motivo y auditada a su
+  nombre). Una tienda nunca ve ni modifica nada de otra.
+
 ## 5. Decisiones de arquitectura
 
 Principio rector: **monolito modular bien estructurado, no microservicios.** Escalar bien significa datos bien modelados, índices, caché y límites claros entre módulos, no distribuir el sistema desde el día 1.
@@ -83,7 +93,9 @@ Stack propuesto (confirmar con el dueño antes de fijarlo):
 - **Búsqueda:** empezar con PostgreSQL (full-text + trigram + tabla de códigos normalizados). Pasar a Meilisearch/Typesense **solo si** las métricas lo piden.
 - **Caché/colas:** Redis solo cuando haga falta (no en el MVP).
 - **Despliegue:** Docker + un VPS o PaaS; backups diarios automáticos de la BD desde el día 1.
-- **Multi-tenant:** el diseño debe poder soportar varias tiendas (`organizacion_id` en tablas principales), pero el MVP opera con una sola.
+- **Multi-tenant** (ADR-039): varias tiendas en una instalación (`organizacion_id` en tablas principales).
+  El aislamiento está en la aplicación y se prueba con dos tiendas; RLS y claves foráneas compuestas quedan
+  como segunda barrera pendiente. Web en Vercel; API y PostgreSQL en Render.
 
 Extensibilidad sin código (clave para "el admin añade o quita características"):
 - Tabla de **atributos definidos por el admin** (nombre, tipo, obligatorio, filtrable, categoría a la que aplica) + valores por producto. **Preferir JSONB + catálogo de atributos validado** frente a EAV puro; documentar la decisión en un ADR.
@@ -118,7 +130,7 @@ Los nombres de esta sección son **conceptuales** (español). En la base y en el
 
 ## 7. Buscador (el diferenciador del producto)
 
-Debe responder en **< 300 ms** con catálogo de decenas de miles de ítems. Requisitos:
+Debe responder en **< 300 ms** con catálogo de decenas de miles de ítems. **Excepción conocida (ADR-038):** con 50.000 productos, la búsqueda con faceta de atributo con palabras de 1–2 dígitos y una palabra con errata que coincide con todo el catálogo superan 300 ms de p95 (unos 320–330 y 400 ms); lo demás cumple. Requisitos:
 - Un solo cuadro de búsqueda que reconoce: código interno, OEM, código de proveedor, nombre/descripción, y vehículo ("corolla 2010 filtro aceite").
 - Normalización de códigos (quitar espacios, guiones, mayúsculas) y búsqueda tolerante a errores tipográficos y tildes.
 - Resultado muestra: nombre, marca, precio, **stock por sucursal**, **ubicación física**, y badge de compatibilidad.
@@ -141,4 +153,4 @@ Debe responder en **< 300 ms** con catálogo de decenas de miles de ítems. Requ
 
 ## 9. Fuera de alcance del MVP (no construir aún)
 
-Facturación fiscal/SIN, e-commerce, app móvil (nativa, PWA o empaquetada con Capacitor), escáner por cámara, modo offline, integración con proveedores/APIs de catálogos OEM, contabilidad, multi-tenant real con varias tiendas, microservicios.
+Facturación fiscal/SIN, e-commerce, app móvil (nativa, PWA o empaquetada con Capacitor), escáner por cámara, modo offline, integración con proveedores/APIs de catálogos OEM, contabilidad, facturación del alquiler a las tiendas, otros tipos de negocio con funciones distintas (solo se guarda `business_type`), RLS, microservicios.

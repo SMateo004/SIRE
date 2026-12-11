@@ -1,5 +1,5 @@
-import { Body, Controller, Get, HttpCode, Post, Put, Req } from '@nestjs/common';
-import { parseMoney } from '@sisrep/shared';
+import { Body, Controller, Get, HttpCode, Param, Post, Put, Req } from '@nestjs/common';
+import { parseMoney, RULE_SETTING_NAMES } from '@sisrep/shared';
 import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { RequirePermission, ZodPipe } from '../../../infra/http/index.js';
@@ -44,6 +44,21 @@ export const exchangeRateBody = z.strictObject({
     ),
   reason,
 });
+
+export const ruleBody = z.strictObject({ value: z.string().min(1).max(60), reason });
+export const ruleParams = z.strictObject({
+  name: z.enum(RULE_SETTING_NAMES as [string, ...string[]]),
+});
+const ruleView = z.array(
+  z.object({
+    name: z.string(),
+    label: z.string(),
+    value: z.string(),
+    defaultValue: z.string(),
+    isDefault: z.boolean(),
+    options: z.array(z.object({ value: z.string(), label: z.string() })),
+  }),
+);
 
 export const cancelScheduledBody = z.strictObject({ reason });
 
@@ -157,5 +172,41 @@ export class SettingsController {
     @Body(new ZodPipe(exchangeRateBody)) body: z.output<typeof exchangeRateBody>,
   ) {
     return this.settings.setExchangeRate(organizationOf(request), body);
+  }
+
+  @Get('reglas')
+  @RequirePermission('configuracion.gestionar')
+  @ApiDoc({
+    summary:
+      'Reglas de negocio que el dueño todavía no decidió, con su valor vigente y las opciones (nunca costos)',
+    tags: ['configuración'],
+    responses: { 200: { description: 'Reglas', schema: ruleView } },
+  })
+  getRules(@Req() request: FastifyRequest) {
+    return this.settings.rules(organizationOf(request));
+  }
+
+  @Put('reglas/:name')
+  @HttpCode(200)
+  @RequirePermission('configuracion.gestionar')
+  @ApiDoc({
+    summary: 'Cambia una regla de negocio, con motivo; queda en la auditoría (setting.changed)',
+    tags: ['configuración'],
+    body: ruleBody,
+    responses: {
+      200: { description: 'Reglas', schema: ruleView },
+      422: { description: 'Valor que no es una opción, o sin motivo' },
+    },
+  })
+  setRule(
+    @Req() request: FastifyRequest,
+    @Param(new ZodPipe(ruleParams)) params: z.output<typeof ruleParams>,
+    @Body(new ZodPipe(ruleBody)) body: z.output<typeof ruleBody>,
+  ) {
+    return this.settings.setRule(
+      organizationOf(request),
+      params.name as (typeof RULE_SETTING_NAMES)[number],
+      body,
+    );
   }
 }

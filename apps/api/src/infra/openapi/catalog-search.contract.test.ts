@@ -22,6 +22,8 @@ const item = {
   stock: [],
   hasEquivalents: false,
   attributes: {},
+  createdAt: '2026-11-30T14:05:00.000Z',
+  createdBy: null,
   match: 'EXACT',
 };
 const response = (view: string, items: object[]) => ({

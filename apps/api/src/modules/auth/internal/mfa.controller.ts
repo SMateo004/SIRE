@@ -34,6 +34,7 @@ function tokenBody(tokens: IssuedTokens): z.infer<typeof tokenResponse> {
     tokenType: 'Bearer',
     expiresIn: tokens.expiresIn,
     scope: tokens.scope,
+    kind: tokens.kind,
   };
 }
 

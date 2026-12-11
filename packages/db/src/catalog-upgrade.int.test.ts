@@ -44,9 +44,9 @@ type Fingerprints = Record<string, { total: number; digest: string }>;
 // estaba. Antes de 0012 no existe la columna provisional, así que el filtro va por nombre.
 const COMPANION_ROLES = `select id from role where scope = 'ORGANIZATION' and system_key is null
   and lower(name) in ('consulta de catálogo', 'clientes')`;
-// Igual con los permisos que agregan migraciones posteriores (0020: caja.cerrar; 0023:
+// Igual con los permisos que agregan migraciones posteriores (0020: caja.cerrar; 0030: transferencia.ver; 0023:
 // importacion.revertir), y sus filas en ADMIN.
-const LATER_PERMISSIONS = `('caja.cerrar', 'importacion.revertir')`;
+const LATER_PERMISSIONS = `('caja.cerrar', 'importacion.revertir', 'transferencia.ver', 'transferencia.resolver')`;
 const ONLY_EXISTING: Partial<Record<(typeof EXISTING_TABLES)[number], string>> = {
   role: `where t.id not in (${COMPANION_ROLES})`,
   role_permission: `where t.role_id not in (${COMPANION_ROLES})
@@ -57,9 +57,12 @@ const ONLY_EXISTING: Partial<Record<(typeof EXISTING_TABLES)[number], string>> =
 async function fingerprint(client: pg.Client): Promise<Fingerprints> {
   const result: Fingerprints = {};
   for (const table of EXISTING_TABLES) {
+    // Sin las columnas que agrega 0033 (organization y app_user): se compara lo que ya estaba.
     const { rows } = await client.query<{ total: number; digest: string }>(
-      `select count(*)::int as total, md5(coalesce(string_agg(t::text, '|' order by t::text), '')) as digest
-       from ${table} t ${ONLY_EXISTING[table] ?? ''}`,
+      `select count(*)::int as total, md5(coalesce(string_agg(row, '|' order by row), '')) as digest
+       from (select (to_jsonb(t) - 'business_type' - 'is_support'
+              ${table === 'organization' ? "- 'status'" : ''})::text as row
+             from ${table} t ${ONLY_EXISTING[table] ?? ''}) s`,
     );
     result[table] = rows[0]!;
   }

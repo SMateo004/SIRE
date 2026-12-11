@@ -26,6 +26,9 @@ export function defineAuditAllowlists<const T extends Record<string, readonly st
 }
 
 export const AUDIT_ALLOWLISTS = defineAuditAllowlists({
+  // `branchCode` y no `code`: ese nombre está reservado para secretos.
+  organization: ['name', 'slug', 'status', 'businessType'],
+  branch: ['branchCode', 'name', 'active'],
   app_user: ['username', 'fullName', 'status', 'roles', 'failedLoginCount'],
   role: ['name', 'description', 'scope', 'systemKey', 'permissions'],
   user_role_assignment: ['userId', 'roleId', 'branchId'],
@@ -45,6 +48,23 @@ export const AUDIT_ALLOWLISTS = defineAuditAllowlists({
     'supplierName',
     'supplierDocument',
   ],
+  // Transferencias (OLEADA 2): sin costos. items = productId y cantidades (pedido, enviado, recibido,
+  // diferencia y su motivo).
+  // Resolución de la diferencia (OLEADA 3): producto, acción, cantidad, lo que sigue pendiente y los
+  // movimientos del kardex que dejó; nunca el costo ni la pérdida valorada.
+  transfer: [
+    'number',
+    'status',
+    'originBranchId',
+    'destinationBranchId',
+    'items',
+    'resolutionId',
+    'productId',
+    'action',
+    'quantity',
+    'pending',
+    'movementIds',
+  ],
   sale: ['number', 'total', 'belowMinimum', 'physicalInvoiceNumber', 'status'],
   sale_return: ['saleId', 'refundTotal', 'refundMethod'],
   cash_close: [
@@ -56,7 +76,9 @@ export const AUDIT_ALLOWLISTS = defineAuditAllowlists({
     'supersedesId',
   ],
   quote: ['number', 'total', 'saleId', 'saleNumber'],
-  product_price: ['productId', 'price', 'priceStatus'],
+  // belowMinimum y belowMinimumBranchIds: el aviso de F13 confirmado. Sin márgenes: con el precio y
+  // el margen se despeja el costo, y la auditoría no lleva costos (ADR-007).
+  product_price: ['productId', 'price', 'priceStatus', 'belowMinimum', 'belowMinimumBranchIds'],
   // Catálogo (2026-11-19). Los códigos van como "TIPO:valor" en una lista: "code" a secas es un
   // nombre prohibido de la lista de secretos, y un código de repuesto no es un secreto.
   product: [
@@ -70,7 +92,21 @@ export const AUDIT_ALLOWLISTS = defineAuditAllowlists({
     'codes',
     'locations',
   ],
+  // Reubicación (D-07): de qué zona a cuál y cuánto stock se movió. Sin costos.
+  product_branch: ['productId', 'branchId', 'location', 'quantity'],
   category: ['name', 'parentId'],
+  // Definición de atributos de producto (OLEADA 3): cómo se llama, de qué tipo es, qué valores admite y
+  // a qué categorías aplica. Los valores de cada producto no van aquí.
+  attribute_definition: [
+    'key',
+    'label',
+    'dataType',
+    'unitLabel',
+    'options',
+    'required',
+    'filterable',
+    'categoryIds',
+  ],
   brand: ['name'],
   margin_policy: ['level', 'productId', 'categoryId', 'minMargin'],
   tax_rule: ['iva', 'it', 'validFrom'],

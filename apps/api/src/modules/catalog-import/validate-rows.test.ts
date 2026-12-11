@@ -93,6 +93,11 @@ describe('validación de filas del importador', () => {
     expect(codes([{ ...GOOD, location: undefined }])).toEqual([
       ['ERROR', 'MISSING_LOCATION', 'location'],
     ]);
+    // Un solo largo de ubicación en todo el sistema (LOCATION_MAX_LENGTH, 60).
+    expect(codes([{ ...GOOD, location: 'A'.repeat(60) }])).toEqual([]);
+    expect(codes([{ ...GOOD, location: 'A'.repeat(61) }])).toEqual([
+      ['ERROR', 'LOCATION_TOO_LONG', 'location'],
+    ]);
     for (const quantity of ['-1', '1.5', 'dos', undefined]) {
       expect(codes([{ ...GOOD, quantity }]), String(quantity)).toEqual([
         ['ERROR', 'INVALID_QUANTITY', 'quantity'],

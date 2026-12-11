@@ -28,9 +28,20 @@ export async function resetDatabase(connectionString: string): Promise<void> {
   await runMigrations(connectionString);
 }
 
+/** La misma URL, con la sesión ya en otro rol (`options=-c role=…`, como SET ROLE). */
+export function asRole(url: string, role: string): string {
+  const parsed = new URL(url);
+  parsed.searchParams.set('options', `-c role=${role}`);
+  return parsed.toString();
+}
+
 export function ownerConnectionString(env: NodeJS.ProcessEnv = process.env): string {
   const url = env['MIGRATION_DATABASE_URL'];
   if (url) return url;
+  // Base administrada (PD-18): la URL del administrador, que pasa a app_owner al conectar. Los
+  // objetos quedan de app_owner, igual que con su propia URL.
+  const admin = env['DATABASE_ADMIN_URL'];
+  if (admin) return asRole(admin, 'app_owner');
   if (env['NODE_ENV'] === 'production') {
     throw new Error('Falta MIGRATION_DATABASE_URL');
   }

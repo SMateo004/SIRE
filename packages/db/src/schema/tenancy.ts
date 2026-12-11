@@ -1,8 +1,10 @@
 import { sql } from 'drizzle-orm';
 import {
+  bigint,
   boolean,
   check,
   jsonb,
+  pgEnum,
   pgTable,
   primaryKey,
   text,
@@ -12,15 +14,21 @@ import {
 } from 'drizzle-orm/pg-core';
 import { createdAt, id, updatedAt } from './columns.js';
 
-// Conceptual: organizacion. El MVP opera con una sola, pero todas las tablas principales la referencian (CLAUDE.md §5).
-// slug identifica la organización en el login cuando hay más de una (ADR-005); con una sola, el
-// servidor la resuelve sin pedirlo.
+export const organizationStatus = pgEnum('organization_status', ['ACTIVE', 'SUSPENDED']);
+
+// Conceptual: organizacion, una tienda de las que alquilan el sistema (ADR-039). slug es el «código
+// de tienda» del login; sin código, con una sola tienda el servidor la resuelve.
 export const organization = pgTable(
   'organization',
   {
     id: id(),
     name: text().notNull(),
-    slug: text(),
+    // createOrganization siempre lo da; el valor por defecto cubre inserciones directas.
+    slug: text()
+      .notNull()
+      .default(sql`'t-' || left(replace(gen_random_uuid()::text, '-', ''), 12)`),
+    status: organizationStatus().notNull().default('ACTIVE'),
+    businessType: text().notNull().default('AUTOPARTS'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -67,4 +75,21 @@ export const organizationSetting = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [primaryKey({ columns: [t.organizationId, t.key] })],
+);
+
+// Números correlativos de venta, cotización y transferencia, uno por tienda (ADR-039). Los asigna un
+// trigger al insertar; la fila queda bloqueada hasta el commit, así dos documentos no repiten número.
+export const documentCounter = pgTable(
+  'document_counter',
+  {
+    organizationId: uuid()
+      .notNull()
+      .references(() => organization.id),
+    kind: text().notNull(),
+    lastValue: bigint({ mode: 'number' }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.organizationId, t.kind] }),
+    check('document_counter_kind_check', sql`${t.kind} in ('SALE', 'QUOTE', 'TRANSFER')`),
+  ],
 );

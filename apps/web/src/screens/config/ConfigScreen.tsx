@@ -6,11 +6,14 @@ import {
   fetchCategoriesWithMargin,
   fetchExchangeRate,
   fetchMarginSettings,
+  fetchRules,
   fetchTaxes,
   setCategoryMargin,
   setExchangeRate,
   setGlobalMargin,
   setMarginSwitch,
+  setRule,
+  type RuleSetting,
   setTaxes,
   type Taxes,
 } from '../../api/admin';
@@ -26,6 +29,7 @@ import { Button } from '../../design/Button';
 import { Field } from '../../design/Field';
 import { Form } from '../../design/Form';
 import { Notice } from '../../design/Notice';
+import { Select } from '../../design/Select';
 import { describeError } from '../product/describe-error';
 import { CounterLayout } from '../counter/CounterLayout';
 import styles from './ConfigScreen.module.css';
@@ -49,10 +53,12 @@ function Config({ me }: { me: Me }) {
   const sections = configSections(me.permissions);
   return (
     <div className={styles.screen}>
+      {sections.margins && <MarginGuide />}
       {sections.margins && <GlobalMargin />}
       {sections.margins && <CategoryMargins />}
       {sections.alertSwitch && <MarginSwitch />}
       {sections.taxes && <TaxesForm />}
+      {sections.rules && <RulesForm />}
       {sections.exchangeRate && <ExchangeRateForm />}
     </div>
   );
@@ -91,6 +97,42 @@ function useLoadedValue<T>(initial: T) {
       if (!edited.current) setValue(next);
     },
   };
+}
+
+/**
+ * Qué margen mínimo vale para cada producto: hay tres niveles y manda el más específico (CLAUDE.md
+ * §3, ADR-017). La API resuelve lo mismo al vender; esto solo lo explica.
+ */
+function MarginGuide() {
+  return (
+    <section aria-labelledby="margen-guia" className={styles.section}>
+      <h2 id="margen-guia" className={styles.subtitle}>
+        Cómo se elige el margen mínimo
+      </h2>
+      <p className={styles.help}>
+        El margen es lo que queda del precio después de los impuestos (IVA e IT) y del costo, como
+        porcentaje del precio. Al vender, si queda por debajo del mínimo, sale la alerta de margen.
+      </p>
+      <p>Cada producto usa un solo mínimo. Manda el primero que exista, en este orden:</p>
+      <ol className={styles.levels}>
+        <li>
+          <strong>Margen propio del producto.</strong> Se pone en Productos, en la ficha del
+          producto. Si lo tiene, manda sobre los otros dos.
+        </li>
+        <li>
+          <strong>Margen de la categoría.</strong> Se pone aquí abajo. Vale para los productos de
+          esa categoría que no tienen margen propio.
+        </li>
+        <li>
+          <strong>Margen global.</strong> Se pone aquí abajo. Vale para todos los demás productos.
+        </li>
+      </ol>
+      <p className={styles.help}>
+        Ejemplo: global 20 %, categoría Filtros 25 % y un filtro con margen propio de 30 %. Ese
+        filtro usa 30 %; los demás filtros, 25 %; el resto de los productos, 20 %.
+      </p>
+    </section>
+  );
 }
 
 function GlobalMargin() {
@@ -133,7 +175,9 @@ function GlobalMargin() {
       onSubmit={() => void save()}
     >
       <h2 className={styles.subtitle}>Margen mínimo global</h2>
-      <p className={styles.help}>Vale para los productos sin margen propio ni de su categoría.</p>
+      <p className={styles.help}>
+        Nivel 3: vale para los productos sin margen propio y cuya categoría no tiene margen.
+      </p>
       <Notice tone="danger">{loadError}</Notice>
       <Field
         label="Margen mínimo global (%)"
@@ -202,7 +246,10 @@ function CategoryMargins() {
       onSubmit={() => void save()}
     >
       <h2 className={styles.subtitle}>Margen mínimo por categoría</h2>
-      <p className={styles.help}>Vacío: la categoría usa el margen global.</p>
+      <p className={styles.help}>
+        Nivel 2: vale para los productos de la categoría sin margen propio. Vacío: la categoría usa
+        el margen global.
+      </p>
       <Notice tone="danger">{loadError || notice}</Notice>
       <div className={styles.grid}>
         {categories.map((c) => (
@@ -525,6 +572,89 @@ function ExchangeRateForm() {
           onChange={(e) => setReason(e.target.value)}
         />
       </div>
+    </Form>
+  );
+}
+
+/**
+ * Reglas que el dueño todavía no decidió (docs/decisiones-pendientes.md): cada una nace con el valor
+ * conservador y el ADMIN la cambia con motivo; el cambio queda en la auditoría.
+ */
+function RulesForm() {
+  const [rules, setRules] = useState<RuleSetting[]>([]);
+  const loadError = useLoad(fetchRules, setRules);
+  return (
+    <section aria-labelledby="reglas-titulo" className={styles.section}>
+      <h2 id="reglas-titulo" className={styles.subtitle}>
+        Reglas del negocio
+      </h2>
+      <p className={styles.help}>
+        Mientras el dueño no decida, cada regla vale lo que ya hacía el sistema (la de devoluciones
+        entre sucursales, lo más estricto). Cambiarla pide un motivo y queda registrado.
+      </p>
+      <Notice tone="danger">{loadError}</Notice>
+      {rules.map((rule) => (
+        <RuleForm key={rule.name} rule={rule} onSaved={setRules} />
+      ))}
+    </section>
+  );
+}
+
+function RuleForm({
+  rule,
+  onSaved,
+}: {
+  rule: RuleSetting;
+  onSaved: (rules: RuleSetting[]) => void;
+}) {
+  const [value, setValue] = useState(rule.value);
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [sending, setSending] = useState(false);
+
+  async function save() {
+    setNotice('');
+    if (reason.trim() === '') {
+      setError(REASON_ERROR);
+      return;
+    }
+    setError('');
+    setSending(true);
+    try {
+      onSaved(await setRule(rule.name, { value, reason: reason.trim() }));
+      setReason('');
+    } catch (cause) {
+      setNotice(describeError(cause, 'No se pudo guardar.'));
+    } finally {
+      setSending(false);
+    }
+  }
+
+  return (
+    <Form
+      aria-label={rule.label}
+      className={styles.section}
+      submitLabel="Guardar regla"
+      submitting={sending}
+      onSubmit={() => void save()}
+    >
+      <Notice tone="danger">{notice}</Notice>
+      <Select label={rule.label} value={value} onChange={(e) => setValue(e.target.value)}>
+        {rule.options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+            {option.value === rule.defaultValue ? ' (valor por defecto)' : ''}
+          </option>
+        ))}
+      </Select>
+      <Field
+        label={`Motivo del cambio de «${rule.label}»`}
+        value={reason}
+        maxLength={500}
+        error={error}
+        onChange={(e) => setReason(e.target.value)}
+      />
     </Form>
   );
 }

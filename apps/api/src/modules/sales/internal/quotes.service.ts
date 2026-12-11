@@ -88,7 +88,7 @@ export class QuotesService {
   convert(
     actor: SalesActor,
     id: string,
-    options: Omit<CompleteSaleOptions, 'quoteId'>,
+    options: Omit<CompleteSaleOptions, 'quoteId' | 'sellerUserId'>,
   ): Promise<SaleDetail> {
     return this.uow.run(auditContextOf(actor), async (ports) => {
       const org = actor.organizationId;
@@ -102,6 +102,9 @@ export class QuotesService {
       const detail = await this.sales.complete(ports, actor, lines, {
         ...options,
         quoteId: quote.id,
+        // La venta queda a nombre de quien armó la cotización; quien la convierte queda como
+        // sesión y, si hace falta, como autorizador (PD-12).
+        sellerUserId: quote.sellerUserId,
       });
       await ports.quotes.markConverted(org, quote.id, detail.sale.id);
       await ports.audit.record({

@@ -12,6 +12,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import { bytea, createdAt, id } from './columns.js';
 import { appUser } from './identity.js';
+import { platformAdmin } from './platform-identity.js';
 import { branch, organization } from './tenancy.js';
 
 export const auditCategory = pgEnum('audit_category', ['domain', 'security']);
@@ -29,6 +30,8 @@ export const auditEvent = pgTable(
     occurredAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
     actorUserId: uuid().references(() => appUser.id),
     approverUserId: uuid().references(() => appUser.id),
+    // Quién de la plataforma actuó, directo o en una sesión de soporte (ADR-039).
+    platformAdminId: uuid().references(() => platformAdmin.id),
     category: auditCategory().notNull(),
     action: text().notNull(),
     entityType: text().notNull(),

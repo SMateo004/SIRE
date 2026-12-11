@@ -6,3 +6,8 @@ export {
   DEFAULT_SALE_SETTINGS,
   taxesAt,
 } from './internal/postgres/postgres-ports.js';
+export {
+  type MarginPreview,
+  MarginPreviewService,
+  type PriceQuote,
+} from './internal/margin-preview.service.js';

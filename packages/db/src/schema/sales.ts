@@ -84,7 +84,8 @@ export const quote = pgTable(
     branchId: uuid()
       .notNull()
       .references(() => branch.id),
-    number: bigint({ mode: 'number' }).notNull().generatedAlwaysAsIdentity(),
+    // Correlativo por tienda: lo pone el trigger de document_counter, no la aplicación.
+    number: bigint({ mode: 'number' }).notNull().default(0),
     status: quoteStatus().notNull().default('OPEN'),
     sellerUserId: uuid()
       .notNull()
@@ -103,7 +104,7 @@ export const quote = pgTable(
     saleId: uuid(),
   },
   (t) => [
-    uniqueIndex('quote_number_uq').on(t.number),
+    uniqueIndex('quote_number_uq').on(t.organizationId, t.number),
     index('quote_org_branch_number_idx').on(t.organizationId, t.branchId, t.number),
     check('quote_currency_ck', sql`${t.currency} = 'BOB'`),
     check('quote_status_ck', sql`(${t.status} = 'CONVERTED') = (${t.saleId} IS NOT NULL)`),
@@ -151,7 +152,8 @@ export const sale = pgTable(
     branchId: uuid()
       .notNull()
       .references(() => branch.id),
-    number: bigint({ mode: 'number' }).notNull().generatedAlwaysAsIdentity(),
+    // Correlativo por tienda: lo pone el trigger de document_counter, no la aplicación.
+    number: bigint({ mode: 'number' }).notNull().default(0),
     status: saleStatus().notNull().default('COMPLETED'),
     // Reglas de crecimiento (docs/decisiones-piloto.md): vendedor, usuario de la sesión y estación
     // por separado. En el piloto mínimo, sin PIN, vendedor y sesión coinciden y la estación es nula.
@@ -183,7 +185,7 @@ export const sale = pgTable(
     voidedAt: timestamp({ withTimezone: true }),
   },
   (t) => [
-    uniqueIndex('sale_number_uq').on(t.number),
+    uniqueIndex('sale_number_uq').on(t.organizationId, t.number),
     index('sale_org_branch_created_idx').on(t.organizationId, t.branchId, t.createdAt),
     check('sale_currency_ck', sql`${t.currency} = 'BOB'`),
     check(

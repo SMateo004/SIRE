@@ -17,6 +17,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { bytea, createdAt, id, updatedAt } from './columns.js';
+import { platformAdmin } from './platform-identity.js';
 import { branch, organization } from './tenancy.js';
 
 // Los detalles de comportamiento (parámetros de argon2id, vida de tokens, bloqueos) los fija ADR-005.
@@ -44,10 +45,18 @@ export const appUser = pgTable(
     lastLoginAt: timestamp({ withTimezone: true }),
     // Se incrementa al cambiar roles o permisos: invalida tokens emitidos antes (AUTH-09).
     permVersion: integer().notNull().default(1),
+    // Usuario de soporte de la plataforma en esta tienda (ADR-039): no inicia sesión con contraseña,
+    // la tienda no lo ve ni lo cambia, y no cuenta como administrador.
+    isSupport: boolean().notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [uniqueIndex('app_user_org_username_uq').on(t.organizationId, sql`lower(${t.username})`)],
+  (t) => [
+    uniqueIndex('app_user_org_username_uq').on(t.organizationId, sql`lower(${t.username})`),
+    uniqueIndex('app_user_one_support_uq')
+      .on(t.organizationId)
+      .where(sql`${t.isSupport}`),
+  ],
 );
 
 // 2FA TOTP (AUTH-07). El secreto se guarda cifrado por la aplicación (AES-256-GCM), nunca en claro.
@@ -122,6 +131,9 @@ export const authSession = pgTable(
     // Sesión abierta al cambiar una contraseña temporal: la única que puede enrolar a un ADMIN sin 2FA
     // (ADR-031).
     temporaryPasswordChangedAt: timestamp({ withTimezone: true }),
+    // Sesión de soporte: quién de la plataforma la abrió y por qué (ADR-039).
+    platformAdminId: uuid().references(() => platformAdmin.id),
+    supportReason: text(),
   },
   (t) => [index('auth_session_user_idx').on(t.userId)],
 );

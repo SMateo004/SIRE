@@ -35,10 +35,28 @@ export const AUDIT_ACTIONS = {
   'role.permissions_changed': 'domain',
   'role.assigned': 'domain',
   'role.unassigned': 'domain',
+  'organization.created': 'domain',
+  'organization.updated': 'domain',
+  'organization.suspended': 'security',
+  'organization.reactivated': 'security',
+  'branch.created': 'domain',
+  'branch.updated': 'domain',
+  'branch.deactivated': 'domain',
+  'branch.reactivated': 'domain',
+  'support.session_started': 'security',
   'setting.changed': 'domain',
   'tax_rule.created': 'domain',
   'tax_rule.cancelled': 'domain',
   'stock.adjusted': 'domain',
+  'stock.initial_recorded': 'domain',
+  'stock.relocated': 'domain',
+  'transfer.requested': 'domain',
+  'transfer.sent': 'domain',
+  'transfer.received': 'domain',
+  'transfer.cancelled': 'domain',
+  'transfer.difference_replenished': 'domain',
+  'transfer.difference_written_off': 'domain',
+  'transfer.difference_claimed': 'domain',
   'purchase.created': 'domain',
   'sale.created': 'domain',
   'sale.below_margin_authorized': 'domain',
@@ -55,6 +73,9 @@ export const AUDIT_ACTIONS = {
   'product.created': 'domain',
   'product.updated': 'domain',
   'category.created': 'domain',
+  'attribute.created': 'domain',
+  'attribute.updated': 'domain',
+  'attribute.deleted': 'domain',
   'brand.created': 'domain',
   'margin_policy.changed': 'domain',
 } as const satisfies Record<string, AuditCategory>;
@@ -64,3 +85,19 @@ export type AuditAction = keyof typeof AUDIT_ACTIONS;
 export function auditCategoryOf(action: AuditAction): AuditCategory {
   return AUDIT_ACTIONS[action];
 }
+
+// Acciones del admin de plataforma que no son de ninguna tienda (ADR-039). Las que sí lo son salen del
+// catálogo de arriba y se copian a platform_audit_event.
+export const PLATFORM_AUDIT_ACTIONS = [
+  'platform.admin_created',
+  'platform.admin_reset',
+  'platform.login_succeeded',
+  'platform.password_changed',
+  'platform.mfa_enrolled',
+  'platform.mfa_failed',
+  'platform.recovery_codes_regenerated',
+  'platform.refresh_reuse_detected',
+  'platform.logout_all',
+  'support.request',
+] as const;
+export type PlatformAuditAction = (typeof PLATFORM_AUDIT_ACTIONS)[number];

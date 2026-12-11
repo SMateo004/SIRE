@@ -1,5 +1,7 @@
 # Rendimiento del buscador: margen y costo de sumar stock
 
+> **Estado actual (2026-12-08).** Las tablas de abajo son de noviembre y explican cómo se llegó al diseño; no son las cifras vigentes. Tras las Oleadas 5 y 5b (`docs/informes/oleada-5.md`, `oleada-5b.md`) el buscador y la lista de stock cumplen p95 < 300 ms con 50.000 productos (códigos de 65 a 78 ms), **salvo dos casos aceptados como excepción conocida en [ADR-038](adr/038-excepcion-rendimiento-busqueda.md)**: la búsqueda con faceta de atributo con palabras de 1 o 2 dígitos (p95 de 319 a 328 ms) y una palabra con errata que coincide con todo el catálogo (unos 400 ms). El contrato `facets=include|none|only` separa los resultados de las facetas. Las mediciones de la Oleada 5 estaban infladas por el perfilador de SQL (corregido en la 5b). PostgreSQL 17 no se midió después de esas correcciones.
+
 Medición local del 2026-11-09 con 50.000 productos, 4 búsquedas a la vez, 200 muestras por variante y SQL de referencia como `app_rw`. Una sola corrida, en una PC con Docker compartido con otras tareas: las diferencias menores a unos 50 ms no son concluyentes. No incluye HTTP, autenticación, permisos, serialización ni precios. La medición de CI queda en el resumen del job `search-performance`.
 
 ## Margen de la clase más lenta
@@ -28,7 +30,7 @@ Tiempos en milisegundos. B1 y B2 son equivalentes dentro del ruido: PostgreSQL c
 
 ## Regla para el endpoint
 
-El endpoint de búsqueda (`GET /api/v1/catalog/search`, aún sin implementar) tiene que cumplir estas dos condiciones:
+El endpoint de búsqueda (`GET /api/v1/catalog/search`, ya implementado en `apps/api/src/modules/catalog/internal/search.service.ts`) tiene que cumplir estas dos condiciones:
 
 1. **Una sola lectura de coincidencias por búsqueda.** La página y las facetas salen del mismo conjunto de coincidencias (un CTE `MATERIALIZED` en una sola sentencia). No se ejecuta el filtro de texto una vez para la página y otra para las facetas.
 2. **Stock solo de las filas de la página.** El stock por sucursal se consulta para los productos de la página ya ordenada y recortada, nunca para todas las coincidencias.

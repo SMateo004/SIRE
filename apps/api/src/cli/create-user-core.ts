@@ -67,6 +67,7 @@ export async function createUser(
           eq(role.organizationId, organizationId),
           eq(role.systemKey, ADMIN_ROLE_KEY),
           ne(appUser.status, 'DISABLED'),
+          eq(appUser.isSupport, false),
         ),
       )
       .limit(1);

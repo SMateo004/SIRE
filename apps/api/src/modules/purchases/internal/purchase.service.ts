@@ -3,6 +3,7 @@ import {
   HttpStatus,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { location, purchase, purchaseExtraCost, purchaseItem, type Database } from '@sisrep/db';
@@ -19,6 +20,7 @@ import { AuditService } from '../../../infra/audit/index.js';
 import { DATABASE } from '../../../infra/database/index.js';
 import { PublicHttpError } from '../../../infra/http/index.js';
 import { PermissionService, type PermissionSubject } from '../../access/index.js';
+import { type CostMarginWarning, PriceChangeService } from '../../catalog/index.js';
 import { StockService } from '../../inventory/index.js';
 import type { purchaseBody, purchaseResponse } from './schemas.js';
 
@@ -37,37 +39,22 @@ const decimalText = (value: string): string =>
 // costo real (que actualiza el promedio ponderado) y deja la auditoría. Si algo falla, nada queda.
 @Injectable()
 export class PurchaseService {
+  private readonly logger = new Logger(PurchaseService.name);
+
   constructor(
     @Inject(DATABASE) private readonly db: Database,
     private readonly stock: StockService,
     private readonly permissions: PermissionService,
     private readonly audit: AuditService,
+    private readonly prices: PriceChangeService,
   ) {}
 
   async create(actor: Actor, body: PurchaseBody): Promise<PurchaseResponse> {
-    // La ruta exige compra.crear. Cargar costos exige compra.registrar_costo; la compra nace
-    // confirmada, así que también compra.confirmar; y dar entrada en la sucursal, compra.recepcionar
-    // allí (CLAUDE.md §4) [SUPUESTO: los cuatro en una sola operación, sin borrador].
-    for (const key of ['compra.registrar_costo', 'compra.confirmar'] as const) {
-      if (!(await this.permissions.has(actor.account, key))) throw new ForbiddenException();
-    }
-    await this.permissions.requireInBranch(actor, 'compra.recepcionar', body.branchId);
-
-    let allocated: string[];
-    try {
-      allocated = allocateExtraCosts(
-        body.items,
-        body.extraCosts.map((e) => ({ amount: e.amount, method: e.allocation })),
-      );
-    } catch (error) {
-      throw new PublicHttpError(
-        HttpStatus.UNPROCESSABLE_ENTITY,
-        'ALLOCATION_IMPOSSIBLE',
-        error instanceof Error ? error.message : 'No se pueden repartir los costos adicionales.',
-      );
-    }
-    const realCosts = realUnitCosts(body.items, allocated);
+    await this.requireToRegister(actor, body.branchId);
+    const { allocated, realCosts } = this.costs(body);
     const organizationId = actor.account.organizationId;
+    // Promedio que va dejando cada entrada: con el último de cada repuesto se juzga el precio.
+    const averages = new Map<string, string>();
 
     const purchaseId = await this.db.transaction(async (tx) => {
       const [created] = await tx
@@ -84,6 +71,15 @@ export class PurchaseService {
         .returning({ id: purchase.id });
       const id = created!.id;
 
+      // Todos los cerrojos de costo antes del primer movimiento y en orden de producto, como la venta:
+      // dos compras con los mismos productos en otro orden se esperan, no se bloquean en cruz (H1).
+      await this.stock.lockProducts(
+        tx,
+        organizationId,
+        body.branchId,
+        body.items.map((item) => item.productId),
+      );
+
       for (const [index, item] of body.items.entries()) {
         const moved = await this.stock.recordMovement(tx, {
           organizationId,
@@ -98,6 +94,7 @@ export class PurchaseService {
           referenceId: id,
           userId: actor.account.id,
         });
+        if (moved.averageCost !== null) averages.set(item.productId, moved.averageCost);
         await tx.insert(purchaseItem).values({
           organizationId,
           purchaseId: id,
@@ -140,7 +137,73 @@ export class PurchaseService {
       });
       return id;
     });
-    return this.get(actor, purchaseId);
+    const registered = await this.get(actor, purchaseId);
+    if (!(await this.permissions.has(actor.account, 'margen.ver'))) return registered;
+    // La compra ya está confirmada: si el aviso falla, no se puede devolver un error (parecería que
+    // no se registró). Sin el campo, la pantalla dice que no se pudo revisar.
+    try {
+      const marginWarnings = await this.prices.costWarnings(
+        organizationId,
+        body.branchId,
+        averages,
+      );
+      return { ...registered, marginWarnings };
+    } catch (error) {
+      this.logger.error({ err: error }, 'No se pudo revisar el margen tras la compra');
+      return registered;
+    }
+  }
+
+  /** El mismo aviso antes de confirmar, con el promedio proyectado. No escribe nada. */
+  async previewMargins(
+    actor: Actor,
+    body: PurchaseBody,
+  ): Promise<{ marginWarnings: CostMarginWarning[] }> {
+    await this.requireToRegister(actor, body.branchId);
+    // Sin margen.ver, probar costos y mirar los avisos revelaría el margen.
+    if (!(await this.permissions.has(actor.account, 'margen.ver'))) throw new ForbiddenException();
+    const { realCosts } = this.costs(body);
+    const organizationId = actor.account.organizationId;
+    const averages = await this.stock.projectAverages(
+      organizationId,
+      body.branchId,
+      body.items.map((item, index) => ({
+        productId: item.productId,
+        quantity: item.quantity,
+        unitCost: realCosts[index]!,
+      })),
+    );
+    return {
+      marginWarnings: await this.prices.costWarnings(organizationId, body.branchId, averages),
+    };
+  }
+
+  // La ruta exige compra.crear. Cargar costos exige compra.registrar_costo; la compra nace
+  // confirmada, así que también compra.confirmar; y dar entrada en la sucursal, compra.recepcionar
+  // allí (CLAUDE.md §4) [SUPUESTO: los cuatro en una sola operación, sin borrador].
+  private async requireToRegister(actor: Actor, branchId: string): Promise<void> {
+    for (const key of ['compra.registrar_costo', 'compra.confirmar'] as const) {
+      if (!(await this.permissions.has(actor.account, key))) throw new ForbiddenException();
+    }
+    await this.permissions.requireInBranch(actor, 'compra.recepcionar', branchId);
+  }
+
+  /** Prorrateo y costo real por línea. */
+  private costs(body: PurchaseBody): { allocated: string[]; realCosts: string[] } {
+    let allocated: string[];
+    try {
+      allocated = allocateExtraCosts(
+        body.items,
+        body.extraCosts.map((e) => ({ amount: e.amount, method: e.allocation })),
+      );
+    } catch (error) {
+      throw new PublicHttpError(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        'ALLOCATION_IMPOSSIBLE',
+        error instanceof Error ? error.message : 'No se pueden repartir los costos adicionales.',
+      );
+    }
+    return { allocated, realCosts: realUnitCosts(body.items, allocated) };
   }
 
   async get(actor: Actor, id: string): Promise<PurchaseResponse> {

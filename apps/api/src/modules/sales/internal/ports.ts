@@ -120,6 +120,8 @@ export interface SalesSettingsPort {
 
 export interface SaleRepository {
   insert(sale: NewSale): Promise<SaleRecord>;
+  /** Id de la venta con ese número en la organización (el número es único), o null. */
+  idByNumber(organizationId: string, number: number): Promise<string | null>;
   find(
     organizationId: string,
     id: string,
@@ -131,6 +133,8 @@ export interface SaleRepository {
     voided: NonNullable<SaleRecord['voided']>,
   ): Promise<void>;
   returnsOf(organizationId: string, saleId: string): Promise<SaleReturnRecord[]>;
+  /** ¿Hay un cierre de caja de ese día (AAAA-MM-DD, hora de Bolivia) en esa sucursal? */
+  isCashClosed(organizationId: string, branchId: string, businessDate: string): Promise<boolean>;
   insertReturn(record: Omit<SaleReturnRecord, 'id'>): Promise<SaleReturnRecord>;
 }
 

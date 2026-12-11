@@ -1,7 +1,7 @@
 import type { PermissionKey } from '@sisrep/shared';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { SaleProduct } from './internal/domain/index.js';
-import { MemorySalesStore } from './internal/memory/memory-store.js';
+import { DEFAULT_SETTINGS, MemorySalesStore } from './internal/memory/memory-store.js';
 import type { SalesActor } from './internal/ports.js';
 import { QuotesService } from './internal/quotes.service.js';
 import { SalesService } from './internal/sales.service.js';
@@ -347,6 +347,120 @@ describe('devolución', () => {
   });
 });
 
+// Reglas que el dueño todavía no decidió (organization_setting): el valor por defecto es lo que el
+// sistema ya hacía y, en H2, lo más estricto. docs/decisiones-pendientes.md.
+describe('reglas configurables de anulación y devolución', () => {
+  const setRules = (rules: NonNullable<typeof DEFAULT_SETTINGS.rules>) =>
+    store.setSettings(ORG, { ...DEFAULT_SETTINGS, rules });
+  const sell = async () =>
+    (
+      await sales.create(actor(ADMIN, ADMIN_PERMS), {
+        lines: [{ productId: 'a', quantity: 2 }],
+        payment: cash('200'),
+      })
+    ).sale;
+  const tomorrow = () => new SalesService(store, { now: () => new Date('2026-11-18T15:00:00Z') });
+
+  it('anulación: por defecto, una venta de cualquier fecha', async () => {
+    const sale = await sell();
+    const voided = await tomorrow().void(actor(ADMIN, ADMIN_PERMS), sale.id, { reason: 'error' });
+    expect(voided.sale.status).toBe('VOIDED');
+  });
+
+  it('anulación SAME_DAY: la de ayer se rechaza sin tocar el stock; la de hoy pasa', async () => {
+    setRules({ voidWindow: 'SAME_DAY' });
+    const sale = await sell();
+    await expect(
+      tomorrow().void(actor(ADMIN, ADMIN_PERMS), sale.id, { reason: 'error' }),
+    ).rejects.toMatchObject({ code: 'SALE_VOID_WINDOW_CLOSED' });
+    expect(store.available(ORG, BR1, 'a')).toBe(8);
+    expect(store.movements.filter((m) => m.type === 'SALE_VOID')).toHaveLength(0);
+    const today = await sales.void(actor(ADMIN, ADMIN_PERMS), sale.id, { reason: 'error' });
+    expect(today.sale.status).toBe('VOIDED');
+    expect(store.available(ORG, BR1, 'a')).toBe(10);
+  });
+
+  it('anulación OPEN_CASH: con la caja de ese día cerrada se rechaza; abierta pasa', async () => {
+    setRules({ voidWindow: 'OPEN_CASH' });
+    const sale = await sell();
+    store.closedDays.add(`${ORG}|${BR1}|2026-11-17`);
+    await expect(
+      sales.void(actor(ADMIN, ADMIN_PERMS), sale.id, { reason: 'error' }),
+    ).rejects.toMatchObject({ code: 'SALE_VOID_WINDOW_CLOSED' });
+    expect(store.available(ORG, BR1, 'a')).toBe(8);
+    store.closedDays.clear();
+    expect(
+      (await sales.void(actor(ADMIN, ADMIN_PERMS), sale.id, { reason: 'error' })).sale.status,
+    ).toBe('VOIDED');
+  });
+
+  const giveBack = (who: SalesActor, saleId: string, lineId: string, location?: string) =>
+    sales.return(who, saleId, {
+      items: [{ saleItemId: lineId, quantity: 1 }],
+      reason: 'no sirve',
+      branchId: BR2,
+      ...(location !== undefined && { locationId: location }),
+      refundMethod: 'CASH',
+    });
+
+  it('H2: por defecto (el más estricto) hace falta venta.devolver también en la sucursal de la venta', async () => {
+    const sale = await sell();
+    // Solo tiene venta.devolver en BR2, la sucursal que repone.
+    const onlyBr2 = actor(ADMIN, ADMIN_PERMS, BR2);
+    await expect(giveBack(onlyBr2, sale.id, sale.lines[0]!.id, 'br2-loc-a')).rejects.toMatchObject({
+      code: 'SALE_NOT_FOUND',
+    });
+    expect(store.available(ORG, BR2, 'a')).toBe(0);
+    expect(store.movements.filter((m) => m.type === 'SALE_RETURN')).toHaveLength(0);
+    // Con el permiso en las dos sucursales pasa.
+    const both = actor(ADMIN, ADMIN_PERMS, BR2, { [BR1]: ['venta.devolver'] });
+    expect((await giveBack(both, sale.id, sale.lines[0]!.id, 'br2-loc-a')).returns).toHaveLength(1);
+  });
+
+  it('H2 con RESTOCK_BRANCH vuelve al comportamiento anterior: basta la sucursal que repone', async () => {
+    setRules({ returnPermission: 'RESTOCK_BRANCH' });
+    const sale = await sell();
+    const onlyBr2 = actor(ADMIN, ADMIN_PERMS, BR2);
+    expect((await giveBack(onlyBr2, sale.id, sale.lines[0]!.id, 'br2-loc-a')).returns).toHaveLength(
+      1,
+    );
+  });
+
+  it('ubicación: por defecto la indica quien devuelve; sin indicarla, 422', async () => {
+    const sale = await sell();
+    const both = actor(ADMIN, ADMIN_PERMS, BR2, { [BR1]: ['venta.devolver'] });
+    await expect(giveBack(both, sale.id, sale.lines[0]!.id)).rejects.toMatchObject({
+      code: 'RETURN_LOCATION_REQUIRED',
+    });
+  });
+
+  it('ubicación PRODUCT_ZONE: la pone la API con la zona del producto en la sucursal', async () => {
+    setRules({ returnLocation: 'PRODUCT_ZONE' });
+    const sale = await sell();
+    const both = actor(ADMIN, ADMIN_PERMS, BR2, { [BR1]: ['venta.devolver'] });
+    const result = await giveBack(both, sale.id, sale.lines[0]!.id);
+    expect(result.returns[0]).toMatchObject({ branchId: BR2, locationId: 'br2-loc-a' });
+    expect(store.available(ORG, BR2, 'a')).toBe(1);
+  });
+});
+
+describe('venta por número', () => {
+  it('la encuentra con venta.crear en su sucursal; desde otra sucursal o sin permiso es SALE_NOT_FOUND', async () => {
+    const seller = actor(SELLER, SELLER_PERMS);
+    const { sale } = await sales.create(seller, {
+      lines: [{ productId: 'a', quantity: 1 }],
+      payment: cash('100'),
+    });
+    expect((await sales.getByNumber(seller, sale.number)).sale.id).toBe(sale.id);
+    await expect(sales.getByNumber(seller, sale.number + 1)).rejects.toMatchObject({
+      code: 'SALE_NOT_FOUND',
+    });
+    await expect(sales.getByNumber(actor(SELLER, [], BR2), sale.number)).rejects.toMatchObject({
+      code: 'SALE_NOT_FOUND',
+    });
+  });
+});
+
 describe('cotización', () => {
   it('se crea sin reservar stock, se lista, se imprime sin costos y se convierte una sola vez', async () => {
     const seller = actor(SELLER, SELLER_PERMS);
@@ -380,6 +494,39 @@ describe('cotización', () => {
     store.addProduct(ORG, product('a', '120'));
     const { sale } = await quotes.convert(seller, quote.id, { payment: cash('100') });
     expect(sale.lines[0]?.unitPrice).toBe('100.0000');
+  });
+
+  it('bajo el margen: el ADMIN convierte la cotización del vendedor; la venta queda a nombre del vendedor y el ADMIN como autorizador', async () => {
+    store.setSettings(ORG, {
+      taxes: { iva: '0.13', it: '0.03' },
+      belowMarginRequiresAuthorization: true,
+    });
+    const quote = await quotes.create(actor(SELLER, SELLER_PERMS), {
+      lines: [{ productId: 'b', quantity: 1 }],
+    });
+    const { sale } = await quotes.convert(actor(ADMIN, ADMIN_PERMS), quote.id, {
+      payment: cash('50'),
+      belowMarginAuthorization: { reason: 'cliente frecuente' },
+    });
+    expect(sale).toMatchObject({
+      sellerUserId: SELLER,
+      sessionUserId: ADMIN,
+      belowMinimum: true,
+      authorization: { method: 'SESSION', reason: 'cliente frecuente', authorizedByUserId: ADMIN },
+    });
+    expect(
+      store.auditEvents.find((e) => e.action === 'sale.below_margin_authorized'),
+    ).toMatchObject({ approverUserId: ADMIN, actorUserId: ADMIN });
+  });
+
+  it('quien convierte la cotización de otro no pasa a ser el vendedor', async () => {
+    const quote = await quotes.create(actor(SELLER, SELLER_PERMS), {
+      lines: [{ productId: 'a', quantity: 1 }],
+    });
+    const { sale } = await quotes.convert(actor(ADMIN, ADMIN_PERMS), quote.id, {
+      payment: cash('100'),
+    });
+    expect(sale).toMatchObject({ sellerUserId: SELLER, sessionUserId: ADMIN, authorization: null });
   });
 
   it('una cotización vencida no se convierte', async () => {

@@ -15,3 +15,18 @@ export {
   TOKEN_AUDIENCE,
   TOKEN_ISSUER,
 } from './internal/token.service.js';
+export { SessionService } from './internal/session.service.js';
+export { type UserActor, UsersAdminService } from './internal/users-admin.service.js';
+export {
+  assignRoleBody,
+  createdUserResponse,
+  createUserBody,
+  deactivateBody,
+  optionsResponse,
+  unassignRoleBody,
+  usersResponse,
+  userView,
+} from './internal/users-admin.schemas.js';
+export { passwordResetResponse } from './internal/schemas.js';
+export { AUTH_BURST_LIMIT, clientMeta } from './internal/auth.controller.js';
+export { platformAuthOf } from './internal/platform-auth.controller.js';

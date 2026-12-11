@@ -1,3 +1,4 @@
+import type { RuleValues } from '@sisrep/shared';
 // Datos que el dominio de ventas recibe de otros módulos (catálogo, inventario, configuración). Son
 // valores planos: el dominio no sabe de dónde vienen ni toca la base.
 
@@ -21,6 +22,9 @@ export interface SaleSettings {
   taxes: TaxRates;
   // Interruptor del ADMIN (decisión 22, R-3): desactivado por defecto.
   belowMarginRequiresAuthorization: boolean;
+  // Reglas que el dueño todavía no decidió (packages/shared/src/rule-settings.ts). Sin ellas, valen
+  // los valores por defecto: lo que el sistema ya hacía y H2 en el más estricto.
+  rules?: Partial<Pick<RuleValues, 'voidWindow' | 'returnLocation' | 'returnPermission'>>;
 }
 
 export interface SaleProduct {

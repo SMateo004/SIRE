@@ -247,7 +247,24 @@ describe('barrido dinámico de cost* y margin* (B6-14)', () => {
       ],
     );
 
+    // Una transferencia enviada, con costo en su línea: la ruta de detalle tiene que callarlo.
+    const [{ id: transferId }] = (
+      await conn.pool.query<{ id: string }>(
+        `insert into transfer (organization_id, origin_branch_id, destination_branch_id, status,
+           requested_by, sent_by, sent_at)
+         values ($1, $2, $3, 'SENT', $4, $4, now()) returning id`,
+        [DEV_SEED.organization.id, sc1!.id, DEV_SEED.branches[2].id, DEV_SEED.users[0].id],
+      )
+    ).rows as [{ id: string }];
+    await conn.pool.query(
+      `insert into transfer_item (organization_id, transfer_id, line_number, product_id,
+         quantity_requested, quantity_sent, unit_cost, destination_branch_id)
+       values ($1, $2, 1, $3, 2, 2, 12.3456, $4)`,
+      [DEV_SEED.organization.id, transferId, productId, DEV_SEED.branches[2].id],
+    );
+
     const withData: Record<string, string> = {
+      'transferencias/:id': `transferencias/${transferId}`,
       'importaciones/:id': `importaciones/${batchId}`,
       'importaciones/:id/incidencias': `importaciones/${batchId}/incidencias`,
       'importaciones/:id/aplicacion': `importaciones/${batchId}/aplicacion`,
@@ -267,7 +284,11 @@ describe('barrido dinámico de cost* y margin* (B6-14)', () => {
     const routes = listRoutes(
       app.get(DiscoveryService, { strict: false }),
       app.get(MetadataScanner, { strict: false }),
-    ).filter((route) => route.method === 'GET' && route.path !== LEAK);
+    ).filter(
+      // Las de plataforma piden otro token (ADR-039): con el de un empleado solo dan 401.
+      (route) =>
+        route.method === 'GET' && route.path !== LEAK && !route.path.startsWith('plataforma/'),
+    );
 
     const visited: string[] = [];
     for (const route of routes) {

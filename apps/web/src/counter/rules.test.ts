@@ -14,7 +14,10 @@ import {
   saleOutcome,
   screensFor,
   canRevertImport,
+  canReturnSale,
+  canVoidSale,
   importContentType,
+  returnableByLine,
   splitMatches,
   totalStock,
 } from './rules';
@@ -28,6 +31,7 @@ const ADMIN = [
   'compra.crear',
   'compra.registrar_costo',
   'compra.confirmar',
+  'compra.recepcionar',
   'venta.bajo_margen',
 ];
 
@@ -74,6 +78,12 @@ describe('pantallas del mostrador según permisos', () => {
     expect(screensFor(almost).map((s) => s.path)).not.toContain('/compra');
   });
 
+  it('compra también pide compra.recepcionar en la sucursal activa, como la API', () => {
+    const noReceive = ADMIN.filter((p) => p !== 'compra.recepcionar');
+    expect(screensFor(noReceive).map((s) => s.path)).not.toContain('/compra');
+    expect(screensFor(ADMIN).map((s) => s.path)).toContain('/compra');
+  });
+
   it('productos con producto.crear o con producto.editar', () => {
     expect(screensFor(['producto.ver', 'producto.editar']).map((s) => s.path)).toContain(
       '/productos',
@@ -100,6 +110,40 @@ describe('pantallas del mostrador según permisos', () => {
     expect(canSeeCost(SELLER)).toBe(false);
     expect(canSeeCost([...SELLER, 'compra.registrar_costo', 'margen.ver'])).toBe(false);
     expect(canSeeCost(ADMIN)).toBe(true);
+  });
+});
+
+describe('anular o devolver', () => {
+  it('la pantalla pide venta.crear y además venta.anular o venta.devolver', () => {
+    const paths = (p: string[]) => screensFor(p).map((s) => s.path);
+    expect(paths(SELLER)).not.toContain('/ventas');
+    expect(paths([...SELLER, 'venta.anular'])).toContain('/ventas');
+    expect(paths([...SELLER, 'venta.devolver'])).toContain('/ventas');
+    // Sin venta.crear no se puede buscar la venta por su número.
+    expect(paths(['venta.anular', 'venta.devolver'])).not.toContain('/ventas');
+    expect(canVoidSale(['venta.anular'])).toBe(true);
+    expect(canVoidSale(['venta.devolver'])).toBe(false);
+    expect(canReturnSale(['venta.devolver'])).toBe(true);
+    expect(canReturnSale(['venta.anular'])).toBe(false);
+  });
+
+  it('lo que queda por devolver resta todas las devoluciones de cada línea', () => {
+    const sale = {
+      lines: [
+        { id: 'l1', quantity: 4 },
+        { id: 'l2', quantity: 1 },
+      ],
+      returns: [
+        { items: [{ saleItemId: 'l1', quantity: 1 }] },
+        {
+          items: [
+            { saleItemId: 'l1', quantity: 2 },
+            { saleItemId: 'l2', quantity: 1 },
+          ],
+        },
+      ],
+    };
+    expect(Object.fromEntries(returnableByLine(sale))).toEqual({ l1: 1, l2: 0 });
   });
 });
 
@@ -140,15 +184,26 @@ describe('configuración y caja', () => {
   });
 
   it('cada sección de configuración pide su permiso; leer márgenes pide margen.ver', () => {
-    const none = { margins: false, alertSwitch: false, taxes: false, exchangeRate: false };
+    const none = {
+      margins: false,
+      alertSwitch: false,
+      taxes: false,
+      rules: false,
+      exchangeRate: false,
+    };
     expect(configSections([])).toEqual(none);
     expect(configSections(['precio.editar'])).toEqual(none);
     expect(configSections(['precio.editar', 'margen.ver'])).toEqual({ ...none, margins: true });
-    expect(configSections(['configuracion.gestionar'])).toEqual({ ...none, taxes: true });
+    expect(configSections(['configuracion.gestionar'])).toEqual({
+      ...none,
+      taxes: true,
+      rules: true,
+    });
     expect(configSections(['configuracion.gestionar', 'margen.ver'])).toEqual({
       ...none,
       alertSwitch: true,
       taxes: true,
+      rules: true,
     });
     expect(configSections(['tipo_cambio.gestionar'])).toEqual({ ...none, exchangeRate: true });
   });
@@ -263,5 +318,7 @@ describe('margen mínimo en porcentaje', () => {
   it('la tasa guardada se muestra como porcentaje sin ceros de más', () => {
     expect(rateToPercent('0.2500')).toBe('25');
     expect(rateToPercent('0.1250')).toBe('12.5');
+    // Un precio bajo el costo deja un margen negativo: se muestra, no rompe la pantalla.
+    expect(rateToPercent('-0.0489')).toBe('-4.89');
   });
 });

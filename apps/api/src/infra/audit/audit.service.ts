@@ -1,6 +1,7 @@
 import { Global, Injectable, Module } from '@nestjs/common';
 import type { Transaction } from '@sisrep/db';
 import { requestContext } from '../http/index.js';
+import { AuditReader } from './audit-reader.js';
 import { type AuditContext, type AuditEventInput, recordAuditEvent } from './record.js';
 
 export class MissingAuditContextError extends Error {
@@ -44,5 +45,5 @@ export class AuditService {
 }
 
 @Global()
-@Module({ providers: [AuditService], exports: [AuditService] })
+@Module({ providers: [AuditService, AuditReader], exports: [AuditService, AuditReader] })
 export class AuditModule {}

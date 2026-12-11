@@ -2,6 +2,7 @@ import {
   appUser,
   branch,
   type Database,
+  organization,
   role,
   rolePermission,
   type Transaction,
@@ -21,6 +22,10 @@ export interface AccountState {
   permVersion: number;
   isAdmin: boolean;
   mfaConfirmed: boolean;
+  // Usuario de soporte de la plataforma (ADR-039).
+  isSupport: boolean;
+  organizationStatus: 'ACTIVE' | 'SUSPENDED';
+  organizationSlug: string;
 }
 
 export async function loadAccountState(db: Executor, userId: string): Promise<AccountState | null> {
@@ -31,6 +36,9 @@ export async function loadAccountState(db: Executor, userId: string): Promise<Ac
       username: appUser.username,
       status: appUser.status,
       permVersion: appUser.permVersion,
+      isSupport: appUser.isSupport,
+      organizationStatus: organization.status,
+      organizationSlug: organization.slug,
       isAdmin: sql<boolean>`exists (
         select 1 from ${userRoleAssignment}
         join ${role} on ${role.id} = ${userRoleAssignment.roleId}
@@ -39,6 +47,7 @@ export async function loadAccountState(db: Executor, userId: string): Promise<Ac
       mfaConfirmed: sql<boolean>`${userMfa.confirmedAt} is not null`,
     })
     .from(appUser)
+    .innerJoin(organization, eq(organization.id, appUser.organizationId))
     .leftJoin(userMfa, eq(userMfa.userId, appUser.id))
     .where(eq(appUser.id, userId));
   return row ?? null;
@@ -47,6 +56,8 @@ export async function loadAccountState(db: Executor, userId: string): Promise<Ac
 // ADR-005 §1. El cambio de contraseña va primero; con 2FA confirmado, el desafío hasta que la sesión
 // verifique un TOTP (o un código de recuperación); un ADMIN sin 2FA solo puede enrolarlo.
 export function scopeFor(account: AccountState, sessionMfaVerified = false): TokenScope {
+  // El soporte ya pasó el 2FA de plataforma: no tiene contraseña ni 2FA propios.
+  if (account.isSupport) return 'full';
   if (account.status === 'PENDING_PASSWORD_CHANGE') return 'password_change';
   if (account.mfaConfirmed && !sessionMfaVerified) return 'mfa_verify';
   if (account.isAdmin && !account.mfaConfirmed) return 'mfa_enroll';

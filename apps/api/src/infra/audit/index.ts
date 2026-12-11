@@ -9,6 +9,9 @@ export {
   type AuditContext,
   type AuditEventInput,
   recordAuditEvent,
+  type PlatformAuditInput,
+  recordPlatformEvent,
   systemAuditContext,
 } from './record.js';
 export { type AuditSnapshot, serializeAuditSnapshot } from './serialize.js';
+export { AuditReader, type AuditQuery } from './audit-reader.js';

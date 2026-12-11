@@ -28,7 +28,10 @@ export function item(options: ItemOptions) {
     priceStatus: options.price === null ? ('PRICE_PENDING' as const) : ('SELLABLE' as const),
     price: options.price === undefined ? '50.00' : options.price,
     matchedCode: options.matchedCode ?? null,
-    compatibility: { status: 'NOT_EVALUATED' as const, notes: null },
+    compatibility: {
+      status: 'NOT_EVALUATED' as 'COMPATIBLE' | 'NOT_LISTED' | 'NOT_EVALUATED',
+      notes: null as string | null,
+    },
     stock: (
       options.stock ?? [
         { branch: SC1, quantity: '5.000', location: 'A-1' },
@@ -42,6 +45,8 @@ export function item(options: ItemOptions) {
     })),
     hasEquivalents: options.hasEquivalents ?? false,
     attributes: {},
+    createdAt: '2026-11-30T14:05:00.000Z',
+    createdBy: 'admin' as string | null,
   };
   return {
     ...base,

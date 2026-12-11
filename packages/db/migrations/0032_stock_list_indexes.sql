@@ -1,0 +1,2 @@
+CREATE INDEX "product_org_name_id_idx" ON "product" USING btree ("organization_id","name","id");--> statement-breakpoint
+CREATE INDEX "product_code_normalized_trgm_idx" ON "product_code" USING gin ("normalized_code" gin_trgm_ops);

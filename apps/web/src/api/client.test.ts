@@ -158,3 +158,51 @@ describe('apiRequest', () => {
     expect(init.body).toBeUndefined();
   });
 });
+
+describe('idempotencia (doble envío)', () => {
+  const body = { total: '10' };
+  const keyOf = (fetchMock: ReturnType<typeof stubResponse>, call: number) =>
+    (fetchMock.mock.calls[call]![1]!.headers as Record<string, string>)['idempotency-key'];
+
+  it('un envío marcado manda su Idempotency-Key, y una respuesta la descarta', async () => {
+    const { resetIdempotency } = await import('./idempotency');
+    resetIdempotency();
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockImplementation(() =>
+        Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 201 })),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+    await apiRequest('/ventas', { schema, method: 'POST', body, idempotent: true });
+    await apiRequest('/ventas', { schema, method: 'POST', body, idempotent: true });
+    expect(keyOf(fetchMock, 0)).toMatch(/^[0-9a-f-]{36}$/);
+    expect(keyOf(fetchMock, 1)).not.toBe(keyOf(fetchMock, 0));
+  });
+
+  it('dos envíos a la vez con los mismos datos comparten clave; tras un corte de red se reutiliza', async () => {
+    const { resetIdempotency } = await import('./idempotency');
+    resetIdempotency();
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockImplementation(() =>
+        Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 201 })),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+    await apiRequest('/ventas', { schema, method: 'POST', body, idempotent: true }).catch(
+      () => undefined,
+    );
+    await apiRequest('/ventas', { schema, method: 'POST', body, idempotent: true });
+    expect(keyOf(fetchMock, 1)).toBe(keyOf(fetchMock, 0));
+    // Otros datos, otra clave; una petición no marcada no lleva clave.
+    await apiRequest('/ventas', {
+      schema,
+      method: 'POST',
+      body: { total: '11' },
+      idempotent: true,
+    });
+    expect(keyOf(fetchMock, 2)).not.toBe(keyOf(fetchMock, 0));
+    await apiRequest('/ventas', { schema, method: 'POST', body });
+    expect(keyOf(fetchMock, 3)).toBeUndefined();
+  });
+});

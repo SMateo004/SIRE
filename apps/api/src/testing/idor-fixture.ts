@@ -7,6 +7,7 @@ import { PROVISIONAL_COMPANION_ROLES } from '@sisrep/shared';
 import { startTestDatabase, type TestDatabase } from '@sisrep/db/testing';
 import type { FastifyRequest } from 'fastify';
 import { randomBytes } from 'node:crypto';
+import type { DestinationStream } from 'pino';
 import { afterAll, beforeAll, expect } from 'vitest';
 import { configureApp, createAdapter } from '../app.js';
 import { AppModule } from '../app.module.js';
@@ -66,6 +67,8 @@ export type InjectResponse = Awaited<ReturnType<NestFastifyApplication['inject']
 // fuente de precios de ventas mientras F13 no exista). Sin él, la aplicación queda tal cual.
 export function useIdorFixture(
   configure: (builder: TestingModuleBuilder) => TestingModuleBuilder = (builder) => builder,
+  // Para comprobar qué llega a los logs: el logger escribe aquí, al nivel más detallado.
+  options: { logTo?: DestinationStream } = {},
 ) {
   // Contraseña de prueba: se genera en cada corrida, no queda escrita en el repo.
   const password = `prueba-${randomBytes(12).toString('base64url')}`;
@@ -85,8 +88,19 @@ export function useIdorFixture(
     nextIp,
     q: async <T = Record<string, unknown>>(text: string, values: unknown[] = []) =>
       (await conn.pool.query(text, values)).rows as T[],
+    /** Una conexión propia del pool (rol app_rw), para sostener un cerrojo mientras corre una petición. */
+    connect: () => conn.pool.connect(),
+    /** Como app_owner (el dueño del esquema), para cambiar la estructura en un test. */
+    asOwner: async (text: string) => {
+      const client = await tdb.connect('app_owner');
+      try {
+        await client.query(text);
+      } finally {
+        await client.end();
+      }
+    },
     request: (
-      method: 'GET' | 'POST' | 'PATCH' | 'PUT',
+      method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE',
       url: string,
       token: string,
       payload?: Record<string, unknown>,
@@ -192,7 +206,9 @@ export function useIdorFixture(
     f.otherUserId = user!.id;
 
     const config = testAppConfig({ databaseUrl: tdb.url('app_rw') });
-    const logger = createLogger(config);
+    const logger = options.logTo
+      ? createLogger({ logLevel: 'trace' }, options.logTo)
+      : createLogger(config);
     const moduleRef = await configure(
       Test.createTestingModule({
         imports: [AppModule.forRoot(config, logger), StockProbeModule],
