@@ -39,6 +39,9 @@ const dateTime = new Intl.DateTimeFormat(DEFAULT_LOCALE, {
   timeZone: 'America/La_Paz',
 });
 
+/** Fecha y hora de Bolivia: «02/12/2026, 18:14». */
+export const formatDateTime = (iso: string): string => dateTime.format(new Date(iso));
+
 /** Fecha de alta y quién la hizo: «Alta: 02/12/2026, 18:14 · admin» (hora de Bolivia). */
 export function formatCreated(createdAt: string, createdBy: string | null): string {
   return `Alta: ${dateTime.format(new Date(createdAt))} · ${createdBy ?? 'sin registro de quién'}`;

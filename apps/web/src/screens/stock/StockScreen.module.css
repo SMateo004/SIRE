@@ -35,3 +35,22 @@
   text-align: start;
   cursor: pointer;
 }
+
+/* El nombre del producto abre su historial de movimientos. */
+.product {
+  min-height: var(--size-target);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.panel {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-3);
+}

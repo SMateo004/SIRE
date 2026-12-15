@@ -1,10 +1,10 @@
 import { randomBytes } from 'node:crypto';
+import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { bootstrapRoles } from './bootstrap.js';
 import { roleDatabaseUrl } from './database-target.js';
 import { ownerConnectionString, runMigrations } from './migrate.js';
-import { startTestDatabase, type TestDatabase } from './testing/postgres.js';
 
 // PD-18: una base administrada (Render) da un solo usuario, que no es superusuario. Aquí se simula:
 // `cliente_admin` puede crear roles y es dueño de su base, nada más. El bootstrap crea app_owner y
@@ -13,7 +13,7 @@ import { startTestDatabase, type TestDatabase } from './testing/postgres.js';
 const secret = () => randomBytes(12).toString('base64url');
 
 describe('bootstrap de roles en una base administrada', () => {
-  let tdb: TestDatabase;
+  let container: StartedPostgreSqlContainer;
   let adminUrl: string;
   const rwPassword = secret();
 
@@ -32,8 +32,10 @@ describe('bootstrap de roles en una base administrada', () => {
   };
 
   beforeAll(async () => {
-    tdb = await startTestDatabase();
-    const superuser = tdb.container.getConnectionUri();
+    // Un PostgreSQL sin preparar: el de startTestDatabase ya trae app_owner y app_rw creados por el
+    // superusuario, y entonces cliente_admin no podría modificarlos.
+    container = await new PostgreSqlContainer('postgres:17-alpine').start();
+    const superuser = container.getConnectionUri();
     const adminPassword = secret();
     await query(
       superuser,
@@ -48,7 +50,7 @@ describe('bootstrap de roles en una base administrada', () => {
   });
 
   afterAll(async () => {
-    await tdb?.container.stop();
+    await container?.stop();
   });
 
   it('crea los roles, deja la base y el esquema a app_owner, y migra como app_owner', async () => {

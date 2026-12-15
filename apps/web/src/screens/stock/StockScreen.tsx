@@ -13,6 +13,7 @@ import { Field } from '../../design/Field';
 import { Notice } from '../../design/Notice';
 import { Select } from '../../design/Select';
 import { CounterLayout } from '../counter/CounterLayout';
+import { StockMovements } from './StockMovements';
 import styles from './StockScreen.module.css';
 
 export function StockScreen() {
@@ -58,6 +59,7 @@ function StockList({ me }: { me: Me }) {
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState('');
   const [stale, setStale] = useState(false);
+  const [open, setOpen] = useState<Row | null>(null);
   // Solo vale la respuesta de la última consulta: una lenta de un filtro anterior no pisa la lista.
   const request = useRef(0);
 
@@ -183,7 +185,16 @@ function StockList({ me }: { me: Me }) {
         <tbody>
           {rows.map((r) => (
             <tr key={`${r.productId}|${r.branchId}`}>
-              <td>{r.productName}</td>
+              <td>
+                <button
+                  type="button"
+                  className={styles.product}
+                  title="Ver historial de movimientos"
+                  onClick={() => setOpen(r)}
+                >
+                  {r.productName}
+                </button>
+              </td>
               <td>{r.sku}</td>
               <td>{r.branchName}</td>
               <td>{formatQuantity(r.quantity)}</td>
@@ -192,6 +203,15 @@ function StockList({ me }: { me: Me }) {
           ))}
         </tbody>
       </table>
+      {open && (
+        <StockMovements
+          key={`${open.productId}|${open.branchId}`}
+          me={me}
+          row={open}
+          onClose={() => setOpen(null)}
+          onChanged={() => void load(null, query)}
+        />
+      )}
       {stale ? (
         <Button variant="secondary" loading={loading} onClick={() => void load(null, query)}>
           Volver a la primera página

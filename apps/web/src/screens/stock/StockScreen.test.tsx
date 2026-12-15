@@ -220,3 +220,52 @@ describe('stock por sucursal', () => {
     expect(api.requests('GET', '/stock')).toHaveLength(0);
   });
 });
+
+describe('historial de movimientos', () => {
+  const movement = (type: string, quantity: string, createdAt: string, reason: string) => ({
+    id: crypto.randomUUID(),
+    type,
+    quantity,
+    location: 'B-1',
+    reason,
+    createdAt,
+  });
+
+  it('abre el historial desde el producto, filtra por tipo y guarda un ajuste con motivo', async () => {
+    const bomba = row('Bomba', SC1, '4', 'B-1');
+    const api = stubApi({
+      'GET /auth/me': () => json(meBody([...SELLER_PERMISSIONS, 'stock.ajustar'])),
+      'GET /stock': () => json({ items: [bomba], nextCursor: null }),
+      [`GET /productos/${bomba.productId}/kardex`]: () =>
+        json({
+          stock: '4',
+          movements: [
+            movement('SALE_EXIT', '-1', '2026-12-10T15:00:00.000Z', 'Venta de mostrador'),
+            movement('INITIAL_STOCK', '5', '2026-12-01T15:00:00.000Z', 'Conteo inicial'),
+          ],
+        }),
+      'POST /stock/ajustes': () => json({ stockAfter: '3' }, 201),
+    });
+    await openScreen('/stock', 'Stock por sucursal');
+    fireEvent.click(await screen.findByRole('button', { name: 'Bomba' }));
+    await screen.findByRole('cell', { name: 'Venta de mostrador' });
+
+    fireEvent.change(screen.getByLabelText('Tipo'), { target: { value: 'INITIAL_STOCK' } });
+    expect(screen.queryByRole('cell', { name: 'Venta de mostrador' })).toBeNull();
+    expect(screen.getByRole('cell', { name: 'Conteo inicial' })).toBeTruthy();
+    // Sin stock.reubicar no se ofrece cambiar la ubicación.
+    expect(screen.queryByRole('form', { name: 'Cambiar ubicación' })).toBeNull();
+
+    const form = screen.getByRole('form', { name: 'Ajustar stock' });
+    fireEvent.change(within(form).getByLabelText(/Cantidad/), { target: { value: '-1' } });
+    fireEvent.change(within(form).getByLabelText(/Motivo/), { target: { value: 'Pieza rota' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Guardar ajuste' }));
+    await screen.findByText('Ajuste guardado. Quedan 3.');
+    expect(api.requests('POST', '/stock/ajustes')[0]!.body).toEqual({
+      productId: bomba.productId,
+      branchId: SC1.id,
+      quantity: '-1',
+      reason: 'Pieza rota',
+    });
+  });
+});
