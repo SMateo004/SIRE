@@ -55,7 +55,7 @@ navegador ──https──> balanceador de Render ──> sisrep (la API, servi
    - `AUTH_ALLOWED_ORIGINS`: el origen del servicio, exacto y sin barra final, por ejemplo `https://sisrep.onrender.com`. Si el nombre está tomado, Render agrega un sufijo: corregir el valor después del primer despliegue y volver a desplegar.
    - `JWT_KEY_ID` y `JWT_PRIVATE_KEY`: los del paso 1.
 3. **Migrar.** Render crea la base y construye la imagen. Antes de arrancar la API, el pre-despliegue:
-   - crea `app_owner` y `app_rw` y les da la base y el esquema (`bootstrap.js`, idempotente);
+   - crea `app_owner` y `app_rw` y les da la base y el esquema (`bootstrap.js`, idempotente; si el usuario no tiene CREATEDB la base sigue siendo suya y `app_owner` recibe CREATE en ella);
    - aplica las migraciones como `app_owner` (`migrate.js --confirm-host`).
 
    Si algo falla, el despliegue se cancela y no arranca nada.

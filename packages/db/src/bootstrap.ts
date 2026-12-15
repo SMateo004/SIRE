@@ -34,12 +34,18 @@ export async function bootstrapRoles(
   await client.connect();
   try {
     const [who] = (
-      await client.query<{ admin: string; database: string; superuser: boolean }>(
+      await client.query<{
+        admin: string;
+        database: string;
+        superuser: boolean;
+        createdb: boolean;
+      }>(
         `select current_user as admin, current_database() as database,
-                (select rolsuper from pg_roles where rolname = current_user) as superuser`,
+                r.rolsuper as superuser, r.rolcreatedb as createdb
+           from pg_roles r where r.rolname = current_user`,
       )
     ).rows;
-    const { admin, database, superuser } = who!;
+    const { admin, database, superuser, createdb } = who!;
     const db = client.escapeIdentifier(database);
     const me = client.escapeIdentifier(admin);
     const createdRoles: string[] = [];
@@ -47,22 +53,29 @@ export async function bootstrapRoles(
       (await client.query('select 1 from pg_roles where rolname = $1', [role])).rowCount === 1;
 
     await client.query('begin');
-    for (const role of [OWNER, APP]) {
-      if (!(await exists(role))) {
-        await client.query(`create role ${role}`);
-        createdRoles.push(role);
-      }
-    }
     const ownerLogin = options.appOwnerPassword
       ? `login password ${client.escapeLiteral(options.appOwnerPassword)}`
       : 'nologin password null';
-    await client.query(`alter role ${OWNER} with ${ownerLogin}`);
-    await client.query(
-      `alter role ${APP} with login password ${client.escapeLiteral(options.appRwPassword)}`,
-    );
+    const appLogin = `login password ${client.escapeLiteral(options.appRwPassword)}`;
+    // Un rol nuevo nace con sus atributos; solo uno que ya existía se modifica con ALTER ROLE.
+    for (const [role, attributes] of [
+      [OWNER, ownerLogin],
+      [APP, appLogin],
+    ] as const) {
+      if (await exists(role)) {
+        await client.query(`alter role ${role} with ${attributes}`);
+      } else {
+        await client.query(`create role ${role} with ${attributes}`);
+        createdRoles.push(role);
+      }
+    }
     // El administrador tiene que poder pasar a app_owner: para darle la base y para migrar.
     if (!superuser) await client.query(`grant ${OWNER} to ${me}`);
-    await client.query(`alter database ${db} owner to ${OWNER}`);
+    // Cambiar el dueño de la base exige superusuario o CREATEDB. Una base administrada puede no
+    // darlo (PostgreSQL: «permission denied to change owner of database»): entonces la base sigue
+    // del administrador y app_owner recibe CREATE en ella (extensiones) y es dueño del esquema.
+    if (superuser || createdb) await client.query(`alter database ${db} owner to ${OWNER}`);
+    else await client.query(`grant create on database ${db} to ${OWNER}`);
     await client.query(`revoke all on database ${db} from public`);
     await client.query(`grant connect on database ${db} to ${APP}, ${me}`);
     await client.query(`alter schema public owner to ${OWNER}`);

@@ -60,6 +60,16 @@ describe('bootstrap de roles en una base administrada', () => {
       appOwnerLogin: false,
     });
 
+    // El administrador no tiene CREATEDB: no puede cambiar el dueño de la base, así que app_owner
+    // recibe CREATE en ella (para las extensiones) y queda como dueño del esquema.
+    expect(
+      await query(
+        adminUrl,
+        `select has_database_privilege('app_owner', current_database(), 'CREATE') as can_create,
+                (select nspowner::regrole::text from pg_namespace where nspname = 'public') as schema_owner`,
+      ),
+    ).toEqual([{ can_create: true, schema_owner: 'app_owner' }]);
+
     await runMigrations(ownerConnectionString({ DATABASE_ADMIN_URL: adminUrl }));
     const owners = await query<{ owner: string; n: string }>(
       adminUrl,
