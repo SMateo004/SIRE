@@ -10,6 +10,7 @@ import { Notice } from '../../design/Notice';
 import { setAccessToken } from '../../session/access-token';
 import { authedRequest } from '../../session/authed-request';
 import { announceRenewal } from '../../session/tab-sync';
+import { authPath } from '../../session/auth-path';
 import styles from './ChangePasswordScreen.module.css';
 
 // El mínimo y el máximo de la política (ADR-024 §2). El resto lo decide la API.
@@ -82,7 +83,7 @@ export function ChangePasswordScreen() {
     setNotice('');
     setSubmitting(true);
     try {
-      const { accessToken, scope } = await authedRequest('/auth/password', {
+      const { accessToken, scope } = await authedRequest(authPath('/password'), {
         method: 'POST',
         schema: tokenResponse,
         body: {

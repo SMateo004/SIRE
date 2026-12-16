@@ -30,11 +30,19 @@ describe('marco del mostrador', () => {
     stubApi({ 'GET /auth/me': () => json(meBody(SELLER_PERMISSIONS)) });
     await openScreen('/stock', 'Stock por sucursal');
     const nav = screen.getByRole('navigation', { name: 'Mostrador' });
+    // La tecla del atajo se ve, pero queda fuera del nombre del enlace (aria-hidden).
     expect(
       within(nav)
         .getAllByRole('link')
-        .map((l) => l.textContent),
-    ).toEqual(['Inicio', 'Buscar repuestos', 'Venta rápida', 'Cotización', 'Stock por sucursal']);
+        .map((l) => [l.textContent, l.getAttribute('aria-keyshortcuts')]),
+    ).toEqual([
+      ['Inicio', null],
+      ['Buscar repuestosF3', 'F3'],
+      ['Venta rápidaF2', 'F2'],
+      ['CotizaciónF4', 'F4'],
+      ['Stock por sucursal', null],
+    ]);
+    expect(within(nav).getByRole('link', { name: 'Venta rápida' })).toBeTruthy();
     expect(
       within(nav).getByRole('link', { name: 'Stock por sucursal' }).getAttribute('aria-current'),
     ).toBe('page');
@@ -75,5 +83,31 @@ describe('marco del mostrador', () => {
     await waitFor(() =>
       expect(screen.getByLabelText<HTMLSelectElement>('Sucursal activa').value).toBe('SC1'),
     );
+  });
+
+  it('F2, F3 y F4 abren venta, búsqueda y cotización desde cualquier pantalla permitida', async () => {
+    stubApi({
+      'GET /auth/me': () => json(meBody(SELLER_PERMISSIONS)),
+      'GET /cotizaciones': () => json({ items: [] }),
+      'GET /stock': () => json({ items: [], nextCursor: null }),
+    });
+    await openScreen('/stock', 'Stock por sucursal');
+    fireEvent.keyDown(window, { key: 'F2' });
+    await screen.findByRole('heading', { level: 1, name: 'Venta rápida' });
+    fireEvent.keyDown(window, { key: 'F3' });
+    await screen.findByRole('heading', { level: 1, name: 'Buscar repuestos' });
+    fireEvent.keyDown(window, { key: 'F4' });
+    await screen.findByRole('heading', { level: 1, name: 'Cotización' });
+  });
+
+  it('sin la pantalla en sus permisos, su atajo no hace nada', async () => {
+    stubApi({
+      'GET /auth/me': () => json(meBody(['producto.ver', 'stock.ver'])),
+      'GET /stock': () => json({ items: [], nextCursor: null }),
+    });
+    await openScreen('/stock', 'Stock por sucursal');
+    fireEvent.keyDown(window, { key: 'F2' });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByRole('heading', { level: 1, name: 'Stock por sucursal' })).toBeTruthy();
   });
 });

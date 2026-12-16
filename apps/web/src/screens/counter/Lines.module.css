@@ -1,27 +1,22 @@
-.table {
-  width: 100%;
-  border-collapse: collapse;
-  background: var(--color-surface);
+/* La línea en la que se está trabajando (con el foco en su cantidad o en «Quitar») se resalta con
+   fondo y además una barra a la izquierda: no depende solo del color. */
+.lines tbody tr:focus-within td {
+  background: var(--color-accent-soft);
 }
 
-.table th,
-.table td {
-  padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--color-border);
-  text-align: left;
-  vertical-align: middle;
+.lines tbody tr:focus-within td:first-child {
+  box-shadow: inset var(--space-1) 0 0 var(--color-accent);
 }
 
-.caption {
-  padding-bottom: var(--space-2);
-  color: var(--color-text-muted);
-  text-align: left;
+.lines td:first-child {
+  font-weight: var(--weight-strong);
 }
 
 .sku {
   display: block;
   color: var(--color-text-muted);
   font-size: var(--text-sm);
+  font-weight: var(--weight-normal);
 }
 
 .quantity {
@@ -31,16 +26,6 @@
   border: 1px solid var(--color-border-control);
   border-radius: var(--radius-sm);
   background: var(--color-surface);
-}
-
-.remove {
-  min-height: var(--size-target);
-  padding: 0 var(--space-3);
-  border: 1px solid var(--color-border-control);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface);
-  color: var(--color-danger);
-  cursor: pointer;
 }
 
 .hidden {

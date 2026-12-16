@@ -97,6 +97,6 @@ describe('selector de productos por teclado', () => {
     const box = screen.getByRole('combobox', { name: 'Agregar repuesto' });
     fireEvent.change(box, { target: { value: 'nada' } });
     key(box, 'Enter');
-    expect(await screen.findByText('No hay productos para «nada».')).toBeTruthy();
+    expect(await screen.findByText('No hay repuestos para «nada».')).toBeTruthy();
   });
 });

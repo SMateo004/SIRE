@@ -25,6 +25,17 @@ export interface SetPriceInput {
   productId: string;
   price: string;
   reason?: string | undefined;
+  /**
+   * El precio ya juzgado por quien llama (el cambio de precio, en catálogo): si quedó bajo el mínimo
+   * y en qué sucursales. Va a la auditoría sin costos ni márgenes (ADR-007).
+   */
+  assessment?: PriceAssessmentAudit | undefined;
+}
+
+export interface PriceAssessmentAudit {
+  belowMinimum: boolean;
+  /** Sucursales donde el precio quedó bajo el mínimo. Sin cifras: con el margen se despeja el costo. */
+  belowMinimumBranchIds: string[];
 }
 
 @Injectable()
@@ -35,50 +46,62 @@ export class PricingService {
   ) {}
 
   setPrice(input: SetPriceInput): Promise<PriceRecord> {
-    return this.db.transaction(async (tx) => {
-      // Cerrojo del producto: dos cambios de precio a la vez quedan uno después del otro, y el
-      // "precio anterior" de la auditoría es el que de verdad estaba vigente.
-      const [found] = await tx
-        .select({ id: product.id })
-        .from(product)
-        .where(
-          and(eq(product.id, input.productId), eq(product.organizationId, input.organizationId)),
-        )
-        .for('update');
-      if (!found) throw new NotFoundException();
-      const previous = await this.currentPrices(tx, input.organizationId, [input.productId]);
-      const reason = input.reason?.trim() ? input.reason.trim() : null;
-      const [row] = await tx
-        .insert(priceHistory)
-        .values({
-          organizationId: input.organizationId,
-          productId: input.productId,
-          price: input.price,
-          reason,
-          approvedByUserId: input.userId,
-        })
-        .returning();
-      await tx
-        .update(product)
-        .set({ priceStatus: 'SELLABLE' })
-        .where(eq(product.id, input.productId));
-      await this.audit.record(tx, {
-        action: 'price.changed',
-        entityType: 'product_price',
-        entityId: input.productId,
-        before: { productId: input.productId, price: previous.get(input.productId) ?? null },
-        after: { productId: input.productId, price: row!.price, priceStatus: 'SELLABLE' },
+    return this.db.transaction((tx) => this.setPriceIn(tx, input));
+  }
+
+  /**
+   * Fija el precio dentro de la transacción de quien llama (el alta en un paso crea el producto,
+   * el precio y el stock inicial juntos): si algo falla después, el precio tampoco queda.
+   */
+  async setPriceIn(tx: Transaction, input: SetPriceInput): Promise<PriceRecord> {
+    // Cerrojo del producto: dos cambios de precio a la vez quedan uno después del otro, y el
+    // "precio anterior" de la auditoría es el que de verdad estaba vigente.
+    const [found] = await tx
+      .select({ id: product.id })
+      .from(product)
+      .where(and(eq(product.id, input.productId), eq(product.organizationId, input.organizationId)))
+      .for('update');
+    if (!found) throw new NotFoundException();
+    const previous = await this.currentPrices(tx, input.organizationId, [input.productId]);
+    const reason = input.reason?.trim() ? input.reason.trim() : null;
+    const [row] = await tx
+      .insert(priceHistory)
+      .values({
+        organizationId: input.organizationId,
+        productId: input.productId,
+        price: input.price,
         reason,
-      });
-      return {
+        approvedByUserId: input.userId,
+      })
+      .returning();
+    await tx
+      .update(product)
+      .set({ priceStatus: 'SELLABLE' })
+      .where(eq(product.id, input.productId));
+    await this.audit.record(tx, {
+      action: 'price.changed',
+      entityType: 'product_price',
+      entityId: input.productId,
+      before: { productId: input.productId, price: previous.get(input.productId) ?? null },
+      after: {
         productId: input.productId,
         price: row!.price,
         priceStatus: 'SELLABLE',
-        approvedByUserId: row!.approvedByUserId,
-        reason: row!.reason,
-        createdAt: row!.createdAt,
-      };
+        ...(input.assessment && {
+          belowMinimum: input.assessment.belowMinimum,
+          belowMinimumBranchIds: input.assessment.belowMinimumBranchIds,
+        }),
+      },
+      reason,
     });
+    return {
+      productId: input.productId,
+      price: row!.price,
+      priceStatus: 'SELLABLE',
+      approvedByUserId: row!.approvedByUserId,
+      reason: row!.reason,
+      createdAt: row!.createdAt,
+    };
   }
 
   async history(

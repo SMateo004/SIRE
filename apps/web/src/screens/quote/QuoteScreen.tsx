@@ -5,8 +5,12 @@ import { convertQuote, createQuote, fetchQuote, listQuotes, type Quote } from '.
 import { ApiError } from '../../api/errors';
 import { formatBs } from '../../counter/format';
 import { saleOutcome, type SaleOutcome } from '../../counter/rules';
+import { EMPTY, SHORTCUTS } from '../../copy/glossary';
 import { Button } from '../../design/Button';
+import { EmptyState } from '../../design/EmptyState';
 import { Notice } from '../../design/Notice';
+import { ShortcutBar } from '../../design/ShortcutBar';
+import { useShortcuts } from '../../design/useShortcuts';
 import {
   belowMarginMessage,
   EMPTY_PAYMENT,
@@ -79,16 +83,25 @@ function NewQuote() {
     }
   }
 
+  // F9 guarda, como F9 cobra en la venta: la misma tecla para terminar.
+  useShortcuts({ F9: () => void save() }, !sending);
+
   return (
     <div className={styles.screen}>
+      <ShortcutBar
+        label={SHORTCUTS.bar}
+        hints={[SHORTCUTS.addPart, SHORTCUTS.move, SHORTCUTS.saveQuote]}
+      />
       <ProductPicker label="Agregar repuesto" onPick={add} autoFocus />
-      {lines.length > 0 && (
+      {lines.length > 0 ? (
         <LinesTable
           caption="Líneas de la cotización"
           lines={lines}
           onQuantity={setQuantity}
           onRemove={remove}
         />
+      ) : (
+        <EmptyState title={EMPTY.quote.title} hint={EMPTY.quote.hint} />
       )}
       <Notice tone="danger">{notice}</Notice>
       <div>
@@ -199,7 +212,7 @@ function QuoteView({ id }: { id: string }) {
             </h2>
             <p>Fecha: {formatDate(quote.createdAt)}.</p>
             <p>Válida hasta el {formatDate(quote.validUntil)}.</p>
-            <table className={styles.table}>
+            <table>
               <thead>
                 <tr>
                   <th scope="col">Repuesto</th>

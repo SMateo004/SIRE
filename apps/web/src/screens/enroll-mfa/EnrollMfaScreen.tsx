@@ -12,6 +12,7 @@ import { Notice } from '../../design/Notice';
 import { setAccessToken } from '../../session/access-token';
 import { authedRequest } from '../../session/authed-request';
 import { announceRenewal } from '../../session/tab-sync';
+import { authPath } from '../../session/auth-path';
 import styles from './EnrollMfaScreen.module.css';
 
 const enrollResponse = z.object({ otpauthUri: z.string().startsWith('otpauth://') });
@@ -62,7 +63,7 @@ export function EnrollMfaScreen() {
     setConfirming(true);
     try {
       setConfirmed(
-        await authedRequest('/auth/mfa/enroll/confirm', {
+        await authedRequest(authPath('/mfa/enroll/confirm'), {
           method: 'POST',
           schema: confirmResponse,
           body: { code: parsed.data },
@@ -89,7 +90,7 @@ export function EnrollMfaScreen() {
     setNotice('');
     setStarting(true);
     try {
-      const { otpauthUri: uri } = await authedRequest('/auth/mfa/enroll', {
+      const { otpauthUri: uri } = await authedRequest(authPath('/mfa/enroll'), {
         method: 'POST',
         schema: enrollResponse,
       });

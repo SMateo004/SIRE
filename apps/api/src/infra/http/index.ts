@@ -1,3 +1,4 @@
+export { securityHeadersFor } from './security-headers.js';
 export {
   type ErrorResponse,
   errorCodeFor,
@@ -17,8 +18,15 @@ export {
   AllowScopes,
   EMPTY_INPUT,
   NO_INPUT,
+  PLATFORM_ROUTE,
+  PlatformRoute,
+  type PlatformRouteOptions,
+  PlatformSelf,
   Public,
   PUBLIC_ROUTE,
+  SUPPORT_ALLOWED,
+  SupportAllowed,
+  SELF_ROUTE,
   readRouteAccess,
   readSensitiveFields,
   type PermissionOptions,

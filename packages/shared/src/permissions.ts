@@ -54,10 +54,12 @@ export const PERMISSIONS = [
   { key: 'incidencia.resolver', module: 'inventario', scope: S, description: 'Resolver incidencias de inventario' },
   { key: 'stock.reubicar', module: 'inventario', scope: S, description: 'Cambiar la ubicación de un producto' },
   // Transferencias
+  { key: 'transferencia.ver', module: 'transferencias', scope: S, description: 'Ver las transferencias de la sucursal (como origen o destino)' },
   { key: 'transferencia.solicitar', module: 'transferencias', scope: S, description: 'Solicitar transferencias' },
   { key: 'transferencia.enviar', module: 'transferencias', scope: S, description: 'Enviar transferencias' },
   { key: 'transferencia.recibir', module: 'transferencias', scope: S, description: 'Recibir transferencias' },
   { key: 'transferencia.cancelar', module: 'transferencias', scope: S, description: 'Cancelar transferencias antes del envío' },
+  { key: 'transferencia.resolver', module: 'transferencias', scope: S, description: 'Resolver la diferencia de una transferencia (reponer, dar de baja o reclamar)' },
   // Compras
   { key: 'proveedor.gestionar', module: 'compras', scope: O, description: 'Gestionar proveedores' },
   { key: 'tipo_cambio.gestionar', module: 'compras', scope: O, description: 'Registrar el tipo de cambio' },

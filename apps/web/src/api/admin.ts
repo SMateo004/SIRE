@@ -154,8 +154,32 @@ export const closeCash = (body: {
   const { branchId, ...rest } = body;
   return authedRequest('/caja/cierres', {
     method: 'POST',
+    idempotent: true,
     body: { ...rest, ...(branchId && { branchId }) },
     schema: cashCloseRecord,
+  });
+};
+
+/** Lo que la API calcula antes de cerrar: esperado, contado y diferencia (la web no resta nada). */
+export const cashPreview = z.object({
+  expectedCash: z.string(),
+  countedCash: z.string(),
+  difference: z.string(),
+  reasonRequired: z.boolean(),
+});
+export type CashPreview = z.infer<typeof cashPreview>;
+
+export const previewCashDifference = (body: {
+  branchId: string | null;
+  fecha: string;
+  countedCash: string;
+  correcting: boolean;
+}) => {
+  const { branchId, ...rest } = body;
+  return authedRequest('/caja/diferencia', {
+    method: 'POST',
+    body: { ...rest, ...(branchId && { branchId }) },
+    schema: cashPreview,
   });
 };
 
@@ -165,3 +189,21 @@ export function fetchDailyReport(date: string, branchId: string | null) {
   if (branchId) params.set('branchId', branchId);
   return authedRequest(`/reportes/ventas-del-dia?${params.toString()}`, { schema: dailyReport });
 }
+
+const ruleView = z.array(
+  z.object({
+    name: z.string(),
+    label: z.string(),
+    value: z.string(),
+    defaultValue: z.string(),
+    isDefault: z.boolean(),
+    options: z.array(z.object({ value: z.string(), label: z.string() })),
+  }),
+);
+export type RuleSetting = z.infer<typeof ruleView>[number];
+
+/** Reglas de negocio que el dueño todavía no decidió (configuracion.gestionar). */
+export const fetchRules = () => authedRequest('/configuracion/reglas', { schema: ruleView });
+
+export const setRule = (name: string, body: { value: string; reason: string }) =>
+  authedRequest(`/configuracion/reglas/${name}`, { method: 'PUT', body, schema: ruleView });

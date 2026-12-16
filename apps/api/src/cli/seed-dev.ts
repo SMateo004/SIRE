@@ -161,13 +161,45 @@ export function assertDevSeedAllowed(options: Pick<SeedDevOptions, 'nodeEnv' | '
   }
 }
 
+/**
+ * Lo que siembra seedOrganization: la organización, sus sucursales, roles, usuarios y ajustes.
+ * DEV_SEED es el de desarrollo; el de demostración (seed-demo.ts) trae otro con una sola sucursal.
+ */
+export interface SeedDefinition {
+  organization: { id: string; name: string; slug: string };
+  branches: readonly { id: string; code: string; name: string; isCentral: boolean }[];
+  roles: readonly ((typeof DEV_SEED.roles)[number] extends infer R
+    ? Omit<R, 'id'> & { id: string }
+    : never)[];
+  /** `branches`: códigos de sucursal; vacío para un rol de organización. */
+  users: readonly {
+    id: string;
+    username: string;
+    fullName: string;
+    roleId: string;
+    branches: readonly string[];
+  }[];
+  settings: typeof DEV_SEED.settings;
+  /** Con PENDING_PASSWORD_CHANGE, la contraseña es temporal: se cambia al entrar. */
+  userStatus: 'ACTIVE' | 'PENDING_PASSWORD_CHANGE';
+}
+
 export async function seedDev(
   db: Database,
   options: SeedDevOptions,
   hasher = new PasswordHasher(),
 ): Promise<SeedDevResult> {
+  return seedOrganization(db, { ...DEV_SEED, userStatus: 'ACTIVE' }, options, hasher);
+}
+
+export async function seedOrganization(
+  db: Database,
+  seed: SeedDefinition,
+  options: SeedDevOptions,
+  hasher = new PasswordHasher(),
+): Promise<SeedDevResult> {
   assertDevSeedAllowed(options);
-  const orgId = DEV_SEED.organization.id;
+  const orgId = seed.organization.id;
 
   return db.transaction(async (tx) => {
     const foreign = await tx
@@ -177,19 +209,19 @@ export async function seedDev(
       .limit(1);
     if (foreign.length > 0) {
       throw new SeedRefusedError(
-        'La base tiene una organización que no es la del seed de desarrollo; no se toca.',
+        `La base tiene una organización que no es la del seed «${seed.organization.name}»; no se toca.`,
       );
     }
 
-    await tx.insert(organization).values(DEV_SEED.organization).onConflictDoNothing();
+    await tx.insert(organization).values(seed.organization).onConflictDoNothing();
     await tx
       .insert(branch)
-      .values(DEV_SEED.branches.map((b) => ({ ...b, organizationId: orgId })))
+      .values(seed.branches.map((b) => ({ ...b, organizationId: orgId })))
       .onConflictDoNothing();
     await tx
       .insert(role)
       .values(
-        DEV_SEED.roles.map((r) => ({
+        seed.roles.map((r) => ({
           id: r.id,
           organizationId: orgId,
           name: r.name,
@@ -213,14 +245,14 @@ export async function seedDev(
     await tx
       .insert(rolePermission)
       .values(
-        DEV_SEED.roles.flatMap((r) =>
+        seed.roles.flatMap((r) =>
           r.permissions.map((permissionKey) => ({ roleId: roleIdOf(r), permissionKey })),
         ),
       )
       .onConflictDoNothing();
     await tx
       .insert(organizationSetting)
-      .values(DEV_SEED.settings.map((s) => ({ ...s, organizationId: orgId })))
+      .values(seed.settings.map((s) => ({ ...s, organizationId: orgId })))
       .onConflictDoNothing();
 
     // Las contraseñas de usuarios que ya existen no se tocan.
@@ -232,12 +264,12 @@ export async function seedDev(
           .where(
             inArray(
               appUser.id,
-              DEV_SEED.users.map((u) => u.id),
+              seed.users.map((u) => u.id),
             ),
           )
       ).map((r) => r.id),
     );
-    const toCreate = DEV_SEED.users.filter((u) => !existing.has(u.id));
+    const toCreate = seed.users.filter((u) => !existing.has(u.id));
     let generatedPassword: string | undefined;
     if (toCreate.length > 0) {
       const password = options.password || (generatedPassword = generateTemporaryPassword());
@@ -249,41 +281,40 @@ export async function seedDev(
           username: u.username,
           fullName: u.fullName,
           passwordHash,
-          status: 'ACTIVE' as const,
+          status: seed.userStatus,
         })),
       );
     }
 
     // Rol ORGANIZATION → una asignación sin sucursal; rol BRANCH → una por sucursal (ADR-006 §1).
     // Vendedor y Almacenista llevan además sus roles de organización (PROVISIONAL_COMPANION_ROLES).
-    const branchIdByCode = new Map(DEV_SEED.branches.map((b) => [b.code, b.id] as const));
-    const roleById = new Map<string, (typeof DEV_SEED.roles)[number]>(
-      DEV_SEED.roles.map((r) => [r.id, r] as const),
+    const branchIdByCode = new Map(seed.branches.map((b) => [b.code, b.id] as const));
+    const roleById = new Map<string, (typeof seed.roles)[number]>(
+      seed.roles.map((r) => [r.id, r] as const),
     );
     const companions = (roleId: string) =>
       (PROVISIONAL_COMPANION_ROLES[roleById.get(roleId)?.name ?? ''] ?? []).map((name) => {
-        const companion = DEV_SEED.roles.find((r) => r.name === name)!;
+        const companion = seed.roles.find((r) => r.name === name)!;
         return roleIdOf(companion);
       });
     await tx
       .insert(userRoleAssignment)
       .values(
-        DEV_SEED.users.flatMap(
-          (u): { userId: string; roleId: string; branchId: string | null }[] =>
-            u.branches.length === 0
-              ? [{ userId: u.id, roleId: roleIdOf(roleById.get(u.roleId)!), branchId: null }]
-              : [
-                  ...u.branches.map((code) => ({
-                    userId: u.id,
-                    roleId: roleIdOf(roleById.get(u.roleId)!),
-                    branchId: branchIdByCode.get(code)!,
-                  })),
-                  ...companions(u.roleId).map((roleId) => ({
-                    userId: u.id,
-                    roleId,
-                    branchId: null,
-                  })),
-                ],
+        seed.users.flatMap((u): { userId: string; roleId: string; branchId: string | null }[] =>
+          u.branches.length === 0
+            ? [{ userId: u.id, roleId: roleIdOf(roleById.get(u.roleId)!), branchId: null }]
+            : [
+                ...u.branches.map((code) => ({
+                  userId: u.id,
+                  roleId: roleIdOf(roleById.get(u.roleId)!),
+                  branchId: branchIdByCode.get(code)!,
+                })),
+                ...companions(u.roleId).map((roleId) => ({
+                  userId: u.id,
+                  roleId,
+                  branchId: null,
+                })),
+              ],
         ),
       )
       .onConflictDoNothing();

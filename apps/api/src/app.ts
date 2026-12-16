@@ -13,9 +13,11 @@ import {
   genRequestId,
   REQUEST_ID_HEADER,
   requestContext,
+  securityHeadersFor,
 } from './infra/http/index.js';
 import { createLogger, PinoNestLogger } from './infra/logging/index.js';
 import { GLOBAL_PREFIX, UNPREFIXED_ROUTES } from './infra/openapi/index.js';
+import { serveWebApp } from './infra/web/index.js';
 import { IMPORT_FILE_CONTENT_TYPES, IMPORT_LIMITS } from './modules/catalog-import/index.js';
 
 // Rutas que manejan contraseñas o tokens (ADR-024).
@@ -27,7 +29,16 @@ function isImportUploadRoute(url: string): boolean {
 
 function isCredentialRoute(url: string): boolean {
   const path = url.split('?')[0] ?? '';
-  return path.startsWith(`/${GLOBAL_PREFIX}/auth/`) || /\/(password|mfa)-reset$/.test(path);
+  return (
+    path.startsWith(`/${GLOBAL_PREFIX}/auth/`) ||
+    path.startsWith(`/${GLOBAL_PREFIX}/plataforma/auth/`) ||
+    /\/(password|mfa)-reset$/.test(path)
+  );
+}
+
+/** Confía en los `hops` proxies más cercanos, sin mirar sus direcciones. */
+export function trustHops(hops: number) {
+  return (_address: string, hop: number) => hop < hops;
 }
 
 export function createAdapter(
@@ -37,7 +48,9 @@ export function createAdapter(
   return new FastifyAdapter({
     loggerInstance: logger,
     // Detrás de Caddy, request.ip es la IP del cliente solo si se confía en el proxy (ADR-005 §4).
-    trustProxy: options.trustProxy,
+    // Con hops:N (PD-17) se confía en los N saltos más cercanos: el socket y los N-1 anteriores.
+    trustProxy:
+      typeof options.trustProxy === 'number' ? trustHops(options.trustProxy) : options.trustProxy,
     genReqId: genRequestId,
     requestIdLogLabel: 'requestId',
     // Límite global de cuerpo (SEC-09). El importador de Excel tendrá su propio límite.
@@ -50,6 +63,7 @@ export function createAdapter(
 export async function configureApp(
   app: NestFastifyApplication,
   logger: Logger,
+  options: Pick<AppConfig, 'webRoot'> = { webRoot: null },
 ): Promise<NestFastifyApplication> {
   app.setGlobalPrefix(GLOBAL_PREFIX, { exclude: UNPREFIXED_ROUTES });
   app.useGlobalFilters(new AllExceptionsFilter(logger));
@@ -99,6 +113,12 @@ export async function configureApp(
     done(null, limited);
   });
   fastify.addHook('onSend', (request, reply, payload, done) => {
+    for (const [name, value] of Object.entries(securityHeadersFor(request.url))) {
+      if (!reply.hasHeader(name)) void reply.header(name, value);
+    }
+    done(null, payload);
+  });
+  fastify.addHook('onSend', (request, reply, payload, done) => {
     if (isCredentialRoute(request.url)) void reply.header('cache-control', 'no-store');
     done(null, payload);
   });
@@ -140,6 +160,10 @@ export async function configureApp(
     });
   });
 
+  // PD-19: con WEB_ROOT, la web se sirve desde esta misma API (un solo origen). Antes de init(), como
+  // los demás plugins.
+  if (options.webRoot) await serveWebApp(fastify, options.webRoot);
+
   await app.init();
   return app;
 }
@@ -154,5 +178,5 @@ export async function createApp(
     createAdapter(logger, config),
     { logger: new PinoNestLogger(logger) },
   );
-  return configureApp(app, logger);
+  return configureApp(app, logger, config);
 }

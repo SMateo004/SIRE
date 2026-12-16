@@ -31,6 +31,16 @@ export interface CloseInput {
 }
 
 const two = (text: string) => money(text).toDecimalPlaces(2).toFixed(2);
+/** Contado − esperado, a 2 decimales: la única cuenta de la diferencia (cierre y vista previa). */
+export const cashDifference = (counted: string, expected: string) =>
+  money(counted).minus(money(expected)).toFixed(2);
+
+export interface CashDifferencePreview {
+  expectedCash: string;
+  countedCash: string;
+  difference: string;
+  reasonRequired: boolean;
+}
 const rule = (status: number, code: string, message: string) =>
   new PublicHttpError(status, code, message);
 
@@ -42,6 +52,41 @@ export class CashCloseService {
     private readonly permissions: PermissionService,
     private readonly audit: AuditService,
   ) {}
+
+  /**
+   * Vista previa de la diferencia antes de cerrar: la misma cuenta del cierre, calculada solo aquí.
+   * La pantalla no resta nada: muestra lo que responde este método. No escribe ni audita.
+   */
+  async preview(
+    account: PermissionSubject,
+    activeBranchId: string | null,
+    input: Pick<CloseInput, 'branchId' | 'fecha' | 'countedCash'> & {
+      correcting?: boolean | undefined;
+    },
+  ): Promise<CashDifferencePreview> {
+    const branchId = input.branchId ?? activeBranchId;
+    if (branchId === null) {
+      throw rule(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        'ACTIVE_BRANCH_REQUIRED',
+        'Elige la sucursal del cierre o una sucursal activa.',
+      );
+    }
+    if (!(await this.permissions.has(account, 'caja.cerrar', branchId))) {
+      throw new ForbiddenException();
+    }
+    const date = input.fecha ?? todayInBolivia();
+    const report = await this.reports.report(account.organizationId, branchId, date);
+    const expected = report.cashClose.expectedCash;
+    const counted = two(input.countedCash);
+    const difference = cashDifference(counted, expected);
+    return {
+      expectedCash: expected,
+      countedCash: counted,
+      difference,
+      reasonRequired: difference !== '0.00' || input.correcting === true,
+    };
+  }
 
   async close(
     account: PermissionSubject,
@@ -77,7 +122,7 @@ export class CashCloseService {
       const report = await this.reports.report(org, branchId, date, tx);
       const expected = report.cashClose.expectedCash;
       const counted = two(input.countedCash);
-      const difference = money(counted).minus(money(expected)).toFixed(2);
+      const difference = cashDifference(counted, expected);
       if (reason === null && (difference !== '0.00' || input.supersedesId)) {
         throw rule(
           HttpStatus.UNPROCESSABLE_ENTITY,

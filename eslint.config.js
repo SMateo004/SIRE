@@ -42,7 +42,7 @@ export default defineConfig(
       '**/*.mjs',
       '**/vite.config.ts',
       '**/vitest*.config.ts',
-      '**/playwright.config.ts',
+      '**/playwright*.config.ts',
       '**/drizzle.config.ts',
     ],
     extends: [tseslint.configs.disableTypeChecked],

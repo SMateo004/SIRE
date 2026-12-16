@@ -1,7 +1,23 @@
+/* Marco del mostrador: cabecera con la sesión arriba, menú a la izquierda y la pantalla al centro.
+   Con menos de 64 rem de ancho el menú pasa arriba, en fila. */
 .shell {
   display: grid;
   min-height: 100vh;
-  grid-template-rows: auto 1fr;
+  grid-template-areas:
+    'header'
+    'nav'
+    'main';
+  grid-template-rows: auto auto 1fr;
+}
+
+@media (min-width: 64rem) {
+  .shell {
+    grid-template-areas:
+      'header header'
+      'nav main';
+    grid-template-columns: var(--size-sidebar) minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+  }
 }
 
 .header {
@@ -10,33 +26,65 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  padding: var(--space-3) var(--space-6);
-  border-bottom: 1px solid var(--color-border);
+  padding: var(--space-2) var(--space-6);
+  grid-area: header;
   background: var(--color-surface);
+  box-shadow: var(--shadow-raised);
+}
+
+.brand {
+  color: var(--color-accent);
+  font-weight: var(--weight-heavy);
 }
 
 .nav {
   display: flex;
   flex-wrap: wrap;
+  align-content: start;
   gap: var(--space-1);
+  padding: var(--space-3);
+  grid-area: nav;
+  border-right: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+@media (min-width: 64rem) {
+  .nav {
+    flex-direction: column;
+    flex-wrap: nowrap;
+  }
 }
 
 .link {
-  display: inline-flex;
+  display: flex;
   min-height: var(--size-target);
   align-items: center;
+  gap: var(--space-3);
   padding: 0 var(--space-3);
-  border-radius: var(--radius-sm);
-  color: var(--color-accent);
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+  font-weight: var(--weight-strong);
   text-decoration: none;
 }
 
-.link:hover {
-  text-decoration: underline;
+.link svg {
+  color: var(--color-accent);
 }
 
+.link:hover {
+  background: var(--color-accent-soft);
+}
+
+/* La pantalla actual: fondo de acento y además subrayada (no solo el color). */
 .link[aria-current='page'] {
   background: var(--color-accent);
+  color: var(--color-on-accent);
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: var(--space-1);
+}
+
+.link[aria-current='page'] svg {
   color: var(--color-on-accent);
 }
 
@@ -51,13 +99,14 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
+  font-weight: var(--weight-strong);
 }
 
 .branch select {
   min-height: var(--size-target);
   padding: 0 var(--space-2);
   border: 1px solid var(--color-border-control);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--color-surface);
 }
 
@@ -65,13 +114,20 @@
   color: var(--color-text-muted);
 }
 
+.withIcon {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 .main {
   display: grid;
-  width: min(100%, 72rem);
+  width: 100%;
+  min-width: 0;
   align-content: start;
   gap: var(--space-4);
-  margin: 0 auto;
   padding: var(--space-6);
+  grid-area: main;
 }
 
 .title {
@@ -82,11 +138,36 @@
 
 /* Al imprimir (cotización) no salen el menú ni la sesión. */
 @media print {
-  .header {
+  .header,
+  .nav {
     display: none;
   }
 
   .shell {
     display: block;
   }
+}
+
+/* La tecla del atajo, al final del enlace del menú. */
+.navKey {
+  margin-left: auto;
+}
+
+/* Soporte de plataforma (ADR-039): ocupa toda la cabecera y no se va al desplazar la pantalla. */
+.header:has(.support) {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.support {
+  display: flex;
+  width: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 2px solid var(--color-danger);
+  border-radius: var(--radius-md);
 }

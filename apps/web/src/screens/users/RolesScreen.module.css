@@ -1,0 +1,49 @@
+.screen {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.heading {
+  font-size: var(--text-lg);
+  font-weight: var(--weight-strong);
+}
+
+.muted {
+  color: var(--color-text-muted);
+}
+
+.scroll {
+  overflow-x: auto;
+}
+
+.module {
+  background: var(--color-surface-muted);
+  font-weight: var(--weight-strong);
+}
+
+.cell {
+  text-align: center;
+}
+
+.panel {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-md);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+/* Debajo del nombre del rol, una línea por dato: sin mayúsculas ni peso, para que se lea. */
+.note {
+  display: block;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-weight: normal;
+  text-transform: none;
+}

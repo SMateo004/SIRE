@@ -40,6 +40,8 @@ export const tokenResponse = z.object({
   tokenType: z.literal('Bearer'),
   expiresIn: z.number().int(),
   scope: z.enum(TOKEN_SCOPES),
+  // De quién es el token (ADR-039): usuario de una tienda o admin de la plataforma.
+  kind: z.enum(['store', 'platform']),
 });
 
 export const meResponse = z.object({

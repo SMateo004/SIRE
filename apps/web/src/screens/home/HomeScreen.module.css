@@ -1,33 +1,87 @@
-.screen {
+.home {
   display: grid;
-  min-height: 100vh;
-  padding: var(--space-6);
-  place-items: center;
+  gap: var(--space-6);
 }
 
-.card {
+.section {
   display: grid;
-  width: min(100%, 24rem);
-  gap: var(--space-4);
+  gap: var(--space-3);
 }
 
-.title {
-  font-size: var(--text-xl);
+.subtitle {
+  font-size: var(--text-lg);
   font-weight: var(--weight-strong);
-  line-height: var(--leading-tight);
 }
 
-.links {
+/* Las tareas: botones grandes, del mismo ancho, en tantas columnas como entren. */
+.tasks {
   display: grid;
-  gap: var(--space-1);
+  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+  gap: var(--space-3);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.link {
+.task {
   display: flex;
+  min-height: calc(var(--size-target) * 1.5);
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-raised);
+  color: var(--color-text);
+  font-weight: var(--weight-strong);
+  text-decoration: none;
+}
+
+.task svg {
+  color: var(--color-accent);
+}
+
+.task:hover {
+  background: var(--color-accent-soft);
+}
+
+.key {
+  margin-left: auto;
+}
+
+.pending {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pendingLink {
+  display: inline-flex;
   min-height: var(--size-target);
   align-items: center;
+  gap: var(--space-2);
   color: var(--color-accent);
+  font-weight: var(--weight-strong);
+}
+
+.note {
+  color: var(--color-text-muted);
+}
+
+.statusList {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+  margin: 0;
+}
+
+.statusList dt {
+  font-weight: 600;
+}
+
+.statusList dd {
+  margin: 0;
 }

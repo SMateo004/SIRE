@@ -69,7 +69,7 @@ export class PermissionService {
         branchId: userRoleAssignment.branchId,
         organizationBranchIds: sql<string[]>`array(
           select ${branch.id}::text from ${branch}
-          where ${branch.organizationId} = ${subject.organizationId}
+          where ${branch.organizationId} = ${subject.organizationId} and ${branch.active}
         )`,
       })
       .from(userRoleAssignment)

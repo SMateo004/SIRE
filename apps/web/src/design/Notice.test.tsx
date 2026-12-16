@@ -23,4 +23,15 @@ describe('Notice', () => {
 
     expect(screen.getByRole('alert').getAttribute('data-tone')).toBe('warning');
   });
+
+  it('el tono no depende solo del color: lleva un icono decorativo, y vacío no lleva nada', () => {
+    const { rerender } = render(<Notice tone="success" />);
+    const region = screen.getByRole('alert');
+    expect(region.querySelector('svg')).toBeNull();
+
+    rerender(<Notice tone="success">Venta registrada</Notice>);
+
+    expect(region.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+    expect(region.textContent).toBe('Venta registrada');
+  });
 });

@@ -320,7 +320,10 @@ describe('cambio y reset de contraseña (ADR-024)', () => {
             headers: { authorization: `Bearer ${token}` },
             ...(route.method === 'GET' ? {} : { payload: {} }),
           });
-          if (allowed) {
+          if (route.url.startsWith('/api/v1/plataforma/')) {
+            // ADR-039: un token de tienda no existe para la plataforma.
+            expect(res.statusCode, `${scope} ${key}`).toBe(401);
+          } else if (allowed) {
             expect([401, 403], `${scope} ${key}`).not.toContain(res.statusCode);
           } else {
             expect(res.statusCode, `${scope} ${key}`).toBe(403);

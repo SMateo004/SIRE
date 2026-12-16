@@ -17,6 +17,8 @@ import { LOGGER } from '../../../infra/logging/index.js';
 export const ACCESS_TOKEN_TTL_SECONDS = 600;
 export const TOKEN_ISSUER = 'sisrep';
 export const TOKEN_AUDIENCE = 'sisrep-api';
+// Otra audiencia: un token de plataforma no pasa la verificación de tienda ni al revés (ADR-039).
+export const PLATFORM_TOKEN_AUDIENCE = 'sisrep-platform';
 const ALGORITHM = 'ES256';
 
 export interface AccessClaims {
@@ -34,6 +36,18 @@ const claimsSchema = z.object({
   sid: z.uuid(),
   branch: z.uuid().nullable(),
   pv: z.number().int(),
+  scope: z.enum(TOKEN_SCOPES),
+});
+
+export interface PlatformClaims {
+  sub: string;
+  sid: string;
+  scope: TokenScope;
+}
+
+const platformClaimsSchema = z.object({
+  sub: z.uuid(),
+  sid: z.uuid(),
   scope: z.enum(TOKEN_SCOPES),
 });
 
@@ -71,26 +85,47 @@ export class TokenService implements OnModuleInit {
     }
   }
 
-  sign(claims: AccessClaims): Promise<string> {
-    return new SignJWT({
-      org: claims.org,
-      sid: claims.sid,
-      branch: claims.branch,
-      pv: claims.pv,
-      scope: claims.scope,
-    })
-      .setProtectedHeader({ alg: ALGORITHM, kid: this.signingKid, typ: 'JWT' })
-      .setSubject(claims.sub)
-      .setIssuer(TOKEN_ISSUER)
-      .setAudience(TOKEN_AUDIENCE)
-      .setIssuedAt()
-      .setExpirationTime(`${ACCESS_TOKEN_TTL_SECONDS}s`)
-      .sign(this.signingKey);
+  sign(claims: AccessClaims, ttlSeconds = ACCESS_TOKEN_TTL_SECONDS): Promise<string> {
+    const { sub, ...rest } = claims;
+    return this.signFor(TOKEN_AUDIENCE, sub, rest, ttlSeconds);
+  }
+
+  signPlatform(claims: PlatformClaims): Promise<string> {
+    const { sub, ...rest } = claims;
+    return this.signFor(PLATFORM_TOKEN_AUDIENCE, sub, rest, ACCESS_TOKEN_TTL_SECONDS);
   }
 
   // null ante cualquier problema (firma, algoritmo, kid, vencimiento, emisor, claims): el guard
   // responde 401 sin dar el motivo.
   async verify(token: string): Promise<AccessClaims | null> {
+    const claims = claimsSchema.safeParse(await this.payloadOf(TOKEN_AUDIENCE, token));
+    return claims.success ? claims.data : null;
+  }
+
+  async verifyPlatform(token: string): Promise<PlatformClaims | null> {
+    const claims = platformClaimsSchema.safeParse(
+      await this.payloadOf(PLATFORM_TOKEN_AUDIENCE, token),
+    );
+    return claims.success ? claims.data : null;
+  }
+
+  private signFor(
+    audience: string,
+    subject: string,
+    claims: Record<string, unknown>,
+    ttlSeconds: number,
+  ): Promise<string> {
+    return new SignJWT(claims)
+      .setProtectedHeader({ alg: ALGORITHM, kid: this.signingKid, typ: 'JWT' })
+      .setSubject(subject)
+      .setIssuer(TOKEN_ISSUER)
+      .setAudience(audience)
+      .setIssuedAt()
+      .setExpirationTime(`${ttlSeconds}s`)
+      .sign(this.signingKey);
+  }
+
+  private async payloadOf(audience: string, token: string): Promise<unknown> {
     try {
       const { payload } = await jwtVerify(
         token,
@@ -102,12 +137,11 @@ export class TokenService implements OnModuleInit {
         {
           algorithms: [ALGORITHM],
           issuer: TOKEN_ISSUER,
-          audience: TOKEN_AUDIENCE,
+          audience,
           requiredClaims: ['exp', 'iat', 'sub'],
         },
       );
-      const claims = claimsSchema.safeParse(payload);
-      return claims.success ? claims.data : null;
+      return payload;
     } catch {
       return null;
     }

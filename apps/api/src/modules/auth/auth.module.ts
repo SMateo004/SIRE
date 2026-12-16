@@ -12,13 +12,26 @@ import { MfaAttempts } from './internal/mfa-attempts.js';
 import { MfaKeys, MfaService } from './internal/mfa.service.js';
 import { PasswordPolicy } from './internal/password-policy.js';
 import { PasswordService } from './internal/password.service.js';
+import { PlatformAuthController } from './internal/platform-auth.controller.js';
+import { PlatformAuthService } from './internal/platform-auth.service.js';
+import { PlatformSessionService } from './internal/platform-session.service.js';
 import { SessionService } from './internal/session.service.js';
 import { TokenService } from './internal/token.service.js';
 import { UserPasswordController } from './internal/user-password.controller.js';
+import { RolesAdminController, UsersAdminController } from './internal/users-admin.controller.js';
+import { UsersAdminService } from './internal/users-admin.service.js';
 
 // ADR-005 y ADR-006. Los guards son globales: ninguna ruta queda abierta sin declarar su acceso.
 @Module({
-  controllers: [AuthController, MfaController, UserPasswordController, UserMfaController],
+  controllers: [
+    AuthController,
+    MfaController,
+    UserPasswordController,
+    UserMfaController,
+    UsersAdminController,
+    RolesAdminController,
+    PlatformAuthController,
+  ],
   providers: [
     // En este orden: el de permisos lee la sesión que deja el de autenticación.
     { provide: APP_GUARD, useClass: AuthGuard },
@@ -36,6 +49,11 @@ import { UserPasswordController } from './internal/user-password.controller.js';
     MfaService,
     SessionService,
     TokenService,
+    UsersAdminService,
+    PlatformAuthService,
+    PlatformSessionService,
   ],
+  // Los usa el módulo platform: usuarios de una tienda y sesión de soporte (ADR-039).
+  exports: [UsersAdminService, SessionService, PasswordHasher],
 })
 export class AuthModule {}

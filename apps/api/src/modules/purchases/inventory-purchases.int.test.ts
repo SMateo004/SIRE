@@ -108,8 +108,11 @@ describe('inventario y compras', () => {
     );
     expect(sum!.total).toBe('0.20');
 
+    // Los avisos de margen solo los calcula el alta (S-27); la lectura devuelve lo registrado.
+    const { marginWarnings, ...registered } = body as typeof body & { marginWarnings: unknown[] };
+    expect(marginWarnings).toEqual([]);
     const again = await f.get(`/api/v1/compras/${body.id}`, admin);
-    expect(again.json()).toEqual(body);
+    expect(again.json()).toEqual(registered);
     const [audit] = await f.q<{ action: string }>(
       "select action from audit_event where entity_type = 'purchase' and entity_id = $1",
       [body.id],
@@ -371,6 +374,52 @@ describe('inventario y compras', () => {
       // Un movimiento de otra organización no existe para esta.
       await expect(cancel(sale, f.otherOrgId)).rejects.toMatchObject({ status: 404 });
     });
+
+    // Sin el cerrojo antes de mirar si ya está anulado, la segunda choca con stock_movement_reverses_uq
+    // (500) al anular una salida, o con INSUFFICIENT_STOCK al anular una entrada, en vez de 409.
+    it.each([
+      ['una salida de venta', 'salida', '4'],
+      ['una entrada de compra', 'entrada', '-10'],
+    ])(
+      'H3: dos anulaciones a la vez de %s: una pasa y la otra recibe 409',
+      async (_, kind, quantity) => {
+        const p = await newProduct();
+        const bought = await buy(p, '10', '5');
+        const movement = kind === 'entrada' ? bought : (await sell(p, '4')).movementId;
+        const userId = await actorId();
+        // La primera anula y deja su transacción abierta; la segunda empieza mientras tanto.
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        let firstDone!: () => void;
+        const firstCancelled = new Promise<void>((resolve) => (firstDone = resolve));
+        const first = db().transaction(async (tx) => {
+          const result = await stockService().cancelMovement(tx, ORG, movement, 'Primera', userId);
+          firstDone();
+          await gate;
+          return result;
+        });
+        await firstCancelled;
+        const second = db().transaction((tx) =>
+          stockService().cancelMovement(tx, ORG, movement, 'Segunda', userId),
+        );
+        const secondOutcome = second.then(
+          () => 'resuelta',
+          (error: unknown) => error,
+        );
+        // La segunda tiene que esperar a la primera (el cerrojo del producto), no adelantarse.
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        release();
+        await expect(first).resolves.toMatchObject({ quantity });
+        const outcome = await secondOutcome;
+        expect(outcome).toBeInstanceOf(PublicHttpError);
+        expect(outcome).toMatchObject({ code: 'ALREADY_CANCELLED', status: 409 });
+        const [count] = await f.q<{ n: string }>(
+          'select count(*)::text as n from stock_movement where reverses_movement_id = $1',
+          [movement],
+        );
+        expect(count!.n).toBe('1');
+      },
+    );
   });
 
   it('una compra con un producto en otra ubicación se rechaza entera (LOCATION_MISMATCH)', async () => {

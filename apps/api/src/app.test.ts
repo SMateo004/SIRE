@@ -10,6 +10,9 @@ import { AppModule } from './app.module.js';
 import type { AppConfig } from './infra/config/index.js';
 import { Public, ZodPipe } from './infra/http/index.js';
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createLogger, PinoNestLogger } from './infra/logging/index.js';
 import { testAppConfig } from './testing/app-config.js';
 
@@ -195,5 +198,55 @@ describe('aplicación HTTP en producción', () => {
     } finally {
       await app.close();
     }
+  });
+});
+
+// PD-19: con WEB_ROOT, la misma aplicación sirve la web. Las rutas de NestJS siguen respondiendo, y
+// una ruta de la API que no existe es el 404 en JSON de la API, nunca la web.
+describe('aplicación HTTP con la web servida desde la API', () => {
+  let app: NestFastifyApplication;
+  let root: string;
+
+  beforeAll(async () => {
+    root = mkdtempSync(join(tmpdir(), 'sisrep-web-app-'));
+    writeFileSync(join(root, 'index.html'), '<!doctype html><title>SIS REP</title>');
+    const logger = createLogger(config);
+    const moduleRef = await Test.createTestingModule({
+      imports: [AppModule.forRoot(config, logger), TestModule],
+    }).compile();
+    app = await configureApp(
+      moduleRef.createNestApplication<NestFastifyApplication>(createAdapter(logger), {
+        logger: new PinoNestLogger(logger),
+      }),
+      logger,
+      { webRoot: root },
+    );
+    await app.getHttpAdapter().getInstance().ready();
+  });
+
+  afterAll(async () => {
+    await app.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('la web, la salud y una ruta de la API en el mismo origen', async () => {
+    const page = await app.inject({ method: 'GET', url: '/venta' });
+    expect(page.statusCode).toBe(200);
+    expect(page.body).toContain('<title>SIS REP</title>');
+    expect((await app.inject({ method: 'GET', url: '/health/live' })).json()).toEqual({
+      status: 'ok',
+    });
+    const echo = await app.inject({
+      method: 'POST',
+      url: '/api/v1/test/echo',
+      payload: { name: 'filtro', qty: 2 },
+    });
+    expect(echo.statusCode).toBe(201);
+  });
+
+  it('una ruta de la API que no existe es el 404 de la API, en JSON', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/v1/no-existe' });
+    expect(res.statusCode).toBe(404);
+    expect(typeof res.json<{ error: { code: unknown } }>().error.code).toBe('string');
   });
 });

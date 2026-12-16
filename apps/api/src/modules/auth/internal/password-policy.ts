@@ -41,7 +41,12 @@ export class PasswordPolicy implements OnModuleInit {
   private localWords: string[] = [];
   private zxcvbn!: ZxcvbnFactory;
 
-  constructor(private readonly listFile: string = COMMON_PASSWORDS_FILE) {}
+  // `scorer` solo existe para las pruebas: permite fijar el puntaje y probar el borde (PASSWORD_MIN_SCORE) sin
+  // depender de qué puntaje da una contraseña concreta en cada versión del estimador.
+  constructor(
+    private readonly listFile: string = COMMON_PASSWORDS_FILE,
+    private readonly scorer?: (password: string, inputs: string[]) => number,
+  ) {}
 
   // Sin la lista, la API no arranca: es un control de seguridad, no un adorno.
   onModuleInit(): void {
@@ -83,7 +88,10 @@ export class PasswordPolicy implements OnModuleInit {
         context.organizationName,
         ...this.localWords,
       ].filter((v): v is string => Boolean(v));
-      if (this.zxcvbn.check(password, inputs).score < PASSWORD_MIN_SCORE) issues.push('TOO_WEAK');
+      const score = this.scorer
+        ? this.scorer(password, inputs)
+        : this.zxcvbn.check(password, inputs).score;
+      if (score < PASSWORD_MIN_SCORE) issues.push('TOO_WEAK');
     }
     return issues;
   }

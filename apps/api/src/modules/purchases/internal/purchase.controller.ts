@@ -1,3 +1,4 @@
+import { Idempotent } from '../../../infra/idempotency/index.js';
 import {
   Body,
   Controller,
@@ -13,7 +14,14 @@ import type { z } from 'zod';
 import { RequirePermission, SensitiveFields, ZodPipe } from '../../../infra/http/index.js';
 import { ApiDoc } from '../../../infra/openapi/index.js';
 import { PurchaseService } from './purchase.service.js';
-import { PURCHASE_COST_FIELDS, purchaseBody, purchaseParams, purchaseResponse } from './schemas.js';
+import {
+  marginPreviewResponse,
+  PURCHASE_COST_FIELDS,
+  PURCHASE_MARGIN_FIELDS,
+  purchaseBody,
+  purchaseParams,
+  purchaseResponse,
+} from './schemas.js';
 
 const authOf = (request: FastifyRequest) => {
   if (!request.auth) throw new UnauthorizedException();
@@ -29,9 +37,11 @@ export class PurchaseController {
   constructor(private readonly purchases: PurchaseService) {}
 
   @Post()
+  @Idempotent()
   @RequirePermission('compra.crear')
   @HttpCode(201)
   @SensitiveFields(PURCHASE_COST_VIEWERS, PURCHASE_COST_FIELDS)
+  @SensitiveFields('margen.ver', PURCHASE_MARGIN_FIELDS)
   @ApiDoc({
     summary:
       'Ingreso de mercadería: compra confirmada con ítems y costos adicionales, prorrateados al centavo',
@@ -59,9 +69,35 @@ export class PurchaseController {
     return this.purchases.create(authOf(request), body);
   }
 
+  @Post('vista-margen')
+  @RequirePermission('compra.crear')
+  @HttpCode(200)
+  @SensitiveFields('margen.ver', PURCHASE_MARGIN_FIELDS)
+  @ApiDoc({
+    summary:
+      'Sin guardar nada: qué precios vigentes quedarían bajo el margen mínimo con el costo promedio que dejaría esta compra',
+    tags: ['compras'],
+    body: purchaseBody,
+    responses: {
+      200: { description: 'Avisos de margen', schema: marginPreviewResponse },
+      403: {
+        description: 'Sin compra.crear, compra.registrar_costo, compra.confirmar o margen.ver',
+      },
+      404: { description: 'Sin compra.recepcionar en la sucursal' },
+      422: { description: 'Datos inválidos o el prorrateo no es posible' },
+    },
+  })
+  async previewMargins(
+    @Body(new ZodPipe(purchaseBody)) body: z.infer<typeof purchaseBody>,
+    @Req() request: FastifyRequest,
+  ): Promise<z.infer<typeof marginPreviewResponse>> {
+    return this.purchases.previewMargins(authOf(request), body);
+  }
+
   @Get(':id')
   @RequirePermission('compra.crear')
   @SensitiveFields(PURCHASE_COST_VIEWERS, PURCHASE_COST_FIELDS)
+  @SensitiveFields('margen.ver', PURCHASE_MARGIN_FIELDS)
   @ApiDoc({
     summary: 'Una compra con sus ítems; los costos solo con producto.ver_costo',
     tags: ['compras'],

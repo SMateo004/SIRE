@@ -1,10 +1,16 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { type Database, organizationSetting, taxRule, type Transaction } from '@sisrep/db';
-import { roundDecimalHalfUp } from '@sisrep/shared';
+import {
+  RULE_SETTING_NAMES,
+  RULE_SETTINGS,
+  type RuleSettingName,
+  roundDecimalHalfUp,
+} from '@sisrep/shared';
 import { and, desc, eq, gt, sql } from 'drizzle-orm';
 import { AuditService } from '../../../infra/audit/index.js';
 import { DATABASE } from '../../../infra/database/index.js';
 import { PublicHttpError } from '../../../infra/http/index.js';
+import { readRuleValues } from '../../../infra/settings/index.js';
 import { DEFAULT_SALE_SETTINGS, taxesAt } from '../../sales/index.js';
 
 // Ajustes de la organización que cambia el ADMIN sin tocar código (CLAUDE.md §3).
@@ -33,6 +39,15 @@ export interface ExchangeRateView {
   currency: 'USD';
   rate: string | null;
   updatedAt: string | null;
+}
+
+export interface RuleView {
+  name: RuleSettingName;
+  label: string;
+  value: string;
+  defaultValue: string;
+  isDefault: boolean;
+  options: { value: string; label: string }[];
 }
 
 export interface SettingsActor {
@@ -269,6 +284,40 @@ export class SettingsService {
     return this.exchangeRate(organizationId);
   }
 
+  /** Las reglas que el dueño todavía no decidió, con su valor vigente (nunca costos ni secretos). */
+  async rules(organizationId: string): Promise<RuleView[]> {
+    const values = await readRuleValues(this.db, organizationId);
+    return RULE_SETTING_NAMES.map((name) => {
+      const definition = RULE_SETTINGS[name];
+      const labels = definition.valueLabels as Record<string, string>;
+      return {
+        name,
+        label: definition.label,
+        value: values[name],
+        defaultValue: definition.defaultValue,
+        isDefault: values[name] === definition.defaultValue,
+        options: definition.values.map((value) => ({ value, label: labels[value]! })),
+      };
+    });
+  }
+
+  async setRule(
+    organizationId: string,
+    name: RuleSettingName,
+    input: { value: string; reason: string },
+  ): Promise<RuleView[]> {
+    const definition = RULE_SETTINGS[name];
+    if (!(definition.values as readonly string[]).includes(input.value)) {
+      throw new PublicHttpError(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        'RULE_VALUE_INVALID',
+        'Ese valor no es una de las opciones de la regla.',
+      );
+    }
+    await this.write(organizationId, definition.key, input.value, input.reason);
+    return this.rules(organizationId);
+  }
+
   private async read(db: Database | Transaction, organizationId: string, key: string) {
     const [row] = await db
       .select({ value: organizationSetting.value, updatedAt: organizationSetting.updatedAt })
@@ -283,7 +332,7 @@ export class SettingsService {
   }
 
   /** Escribe y audita; un valor igual al guardado no se escribe ni se audita. */
-  private async write(organizationId: string, key: string, value: object, reason: string) {
+  private async write(organizationId: string, key: string, value: unknown, reason: string) {
     await this.db.transaction(async (tx) => {
       const [current] = await tx
         .select({ value: organizationSetting.value })

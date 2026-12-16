@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { REASON_MIN_LENGTH } from '@sisrep/shared';
 import { MAX_QUANTITY, PAYMENT_METHODS } from './domain/index.js';
 
 // Entrada: z.strictObject rechaza campos desconocidos (SEC-09). El dinero viaja como texto (ADR-004).
@@ -7,12 +8,19 @@ const moneyText = z
   .string()
   .regex(/^\d{1,14}(\.\d{1,4})?$/, 'Importe con punto decimal y hasta 4 decimales, como texto');
 const quantity = z.number().int('La cantidad es un número entero').min(1).max(MAX_QUANTITY);
-const reason = z.string().trim().min(1, 'El motivo es obligatorio').max(500);
+const reason = z
+  .string()
+  .trim()
+  .min(REASON_MIN_LENGTH, `El motivo es obligatorio: ${REASON_MIN_LENGTH} letras o más`)
+  .max(500);
 
 const saleLine = z.strictObject({ productId: uuid, quantity, discount: moneyText.optional() });
 const payment = z.strictObject({ method: z.enum(PAYMENT_METHODS), amount: moneyText });
 const physicalInvoiceNumber = z.string().trim().max(30).nullable().optional();
-const belowMarginAuthorization = z.strictObject({ reason }).optional();
+// La autorización bajo el margen conserva su mínimo de 1: la regla de 3 letras (2026-12-03) es para
+// anular, devolver, revertir, reubicar y ajustar.
+const authorizationReason = z.string().trim().min(1, 'El motivo es obligatorio').max(500);
+const belowMarginAuthorization = z.strictObject({ reason: authorizationReason }).optional();
 
 export const idParams = z.strictObject({ id: uuid });
 
@@ -21,6 +29,10 @@ export const createSaleBody = z.strictObject({
   payment,
   physicalInvoiceNumber,
   belowMarginAuthorization,
+});
+
+export const saleByNumberQuery = z.strictObject({
+  numero: z.coerce.number().int().min(1).max(2_147_483_647),
 });
 
 export const voidSaleBody = z.strictObject({ reason });
@@ -32,7 +44,8 @@ export const returnSaleBody = z.strictObject({
     .max(100),
   reason,
   branchId: uuid,
-  locationId: uuid,
+  // Obligatoria salvo con la regla sales.return_location = PRODUCT_ZONE (la API la pone).
+  locationId: uuid.optional(),
   // Obligatorio desde la migración 0020: las devoluciones anteriores quedaron como efectivo.
   refundMethod: z.enum(PAYMENT_METHODS, {
     message: 'Forma de reintegro: CASH, QR, TRANSFER o CARD',

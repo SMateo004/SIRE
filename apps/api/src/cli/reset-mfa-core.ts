@@ -34,6 +34,7 @@ export async function resetMfa(
         and(
           eq(appUser.organizationId, organizationId),
           sql`lower(${appUser.username}) = lower(${input.username})`,
+          eq(appUser.isSupport, false),
         ),
       );
     if (!user) throw new ResetMfaError(`El usuario "${input.username}" no existe.`);

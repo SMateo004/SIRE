@@ -1,4 +1,5 @@
-import { Body, Controller, Post, Req } from '@nestjs/common';
+import { Idempotent } from '../../../infra/idempotency/index.js';
+import { Body, Controller, HttpCode, Post, Req } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { RequirePermission, ZodPipe } from '../../../infra/http/index.js';
@@ -20,6 +21,13 @@ export const closeBody = z.strictObject({
   supersedesId: z.uuid().optional(),
 });
 
+export const differenceBody = z.strictObject({
+  branchId: z.uuid().optional(),
+  fecha: closeBody.shape.fecha,
+  countedCash: closeBody.shape.countedCash,
+  correcting: z.boolean().optional(),
+});
+
 export const cashCloseView = z.object({
   id: z.string(),
   branchId: z.string(),
@@ -39,7 +47,30 @@ export const cashCloseView = z.object({
 export class CashController {
   constructor(private readonly cash: CashCloseService) {}
 
+  @Post('diferencia')
+  @HttpCode(200)
+  @RequirePermission('caja.cerrar')
+  @ApiDoc({
+    summary:
+      'Vista previa de la diferencia de caja (contado menos esperado), con la cuenta de la API; no cierra nada',
+    tags: ['caja'],
+    body: differenceBody,
+    responses: {
+      200: { description: 'Esperado, contado y diferencia con 2 decimales' },
+      403: { description: 'Sin caja.cerrar en la sucursal' },
+      422: { description: 'Datos inválidos' },
+    },
+  })
+  difference(
+    @Req() request: FastifyRequest,
+    @Body(new ZodPipe(differenceBody)) body: z.output<typeof differenceBody>,
+  ) {
+    const auth = request.auth!;
+    return this.cash.preview(auth.account, auth.branchId, body);
+  }
+
   @Post('cierres')
+  @Idempotent()
   @RequirePermission('caja.cerrar')
   @ApiDoc({
     summary:

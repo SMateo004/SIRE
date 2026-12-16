@@ -1,24 +1,45 @@
+import { REASON_MIN_LENGTH } from '@sisrep/shared';
+import { RemoveButton } from '../../design/RemoveButton';
+import { PRODUCT } from '../../copy/glossary';
 import { useNavigate, useSearch } from '@tanstack/react-router';
-import { useEffect, useState } from 'react';
+import { type KeyboardEvent, useEffect, useState } from 'react';
 import {
   type CodeType,
-  createProduct,
   fetchBrands,
   fetchCategories,
   fetchProduct,
+  fetchZones,
   type Me,
   type Product,
+  relocateProduct,
   updateProduct,
+  type Zone,
 } from '../../api/counter';
 import { percentToRate, rateToPercent } from '../../counter/rules';
+import { ConfirmDialog } from '../../design/ConfirmDialog';
 import { Button } from '../../design/Button';
 import { Field } from '../../design/Field';
 import { Notice } from '../../design/Notice';
 import { Select } from '../../design/Select';
 import { CounterLayout } from '../counter/CounterLayout';
 import { describeError } from './describe-error';
+import { chosenLocation, type LocationChoice, LocationPicker, NO_LOCATION } from './LocationPicker';
+import {
+  GUIDED_PERMISSIONS,
+  GuidedCreate,
+  type GuidedResult,
+  price as formatPrice,
+} from './GuidedCreate';
 import { PriceForm } from './PriceForm';
+import { AttributeFields, useAttributeDefinitions } from './AttributeFields';
+import {
+  type AttributeValues,
+  attributeChanges,
+  buildAttributes,
+  toFormValues,
+} from './attribute-rules';
 import { ProductPicker } from '../counter/ProductPicker';
+import { formatCreated } from '../../counter/format';
 import styles from './ProductScreen.module.css';
 
 export function ProductScreen() {
@@ -37,6 +58,7 @@ function Products({ me }: { me: Me }) {
   const navigate = useNavigate();
   const canCreate = me.permissions.includes('producto.crear');
   const canEdit = me.permissions.includes('producto.editar');
+  const lacking = GUIDED_PERMISSIONS.filter((p) => !me.permissions.includes(p));
   // Lo guarda el padre: el formulario se vuelve a montar al pasar de alta a edición.
   const [created, setCreated] = useState('');
 
@@ -46,6 +68,7 @@ function Products({ me }: { me: Me }) {
         <ProductPicker
           label="Buscar un producto para editar"
           onlySellable={false}
+          suggest
           onPick={(item) => void navigate({ to: '/productos', search: { id: item.id } })}
         />
       )}
@@ -54,21 +77,40 @@ function Products({ me }: { me: Me }) {
         <>
           <ProductForm key={id} me={me} id={id} />
           {me.permissions.includes('precio.editar') && (
-            <PriceForm key={`precio-${id}`} productId={id} />
+            <PriceForm
+              key={`precio-${id}`}
+              productId={id}
+              canSeeMargin={me.permissions.includes('margen.ver')}
+            />
           )}
         </>
-      ) : canCreate ? (
-        <ProductForm
+      ) : canCreate && lacking.length === 0 ? (
+        <GuidedCreate
           key="nuevo"
           me={me}
-          onCreated={(product) => {
-            setCreated(`Producto creado: ${product.sku}.`);
-            void navigate({ to: '/productos', search: { id: product.id } });
+          onCreated={(result) => {
+            setCreated(createdSummary(result, me));
+            void navigate({ to: '/productos', search: { id: result.product.id } });
           }}
         />
+      ) : canCreate ? (
+        <Notice tone="warning">
+          {`Dar de alta un producto pide además: ${lacking.join(', ')}. Lo asigna el administrador.`}
+        </Notice>
       ) : null}
     </div>
   );
+}
+
+function createdSummary(result: GuidedResult, me: Me): string {
+  const { product } = result;
+  const branch = me.branches.find((b) => b.id === result.branchId)?.name ?? 'la sucursal';
+  const place = product.locations.find((l) => l.branchId === result.branchId)?.location;
+  return [
+    `Producto creado: ${product.sku}.`,
+    `Se puede vender a ${formatPrice(result.price)}.`,
+    `Stock inicial: ${result.quantity} en ${branch}${place ? ` (${place})` : ''}.`,
+  ].join(' ');
 }
 
 interface NewCode {
@@ -80,30 +122,34 @@ interface NewCode {
 type Message = { tone: 'success' | 'danger'; text: string } | null;
 
 /**
- * Alta (sin id) o edición. En la edición viaja solo lo que cambió, con agregar y quitar códigos. La
+ * Edición (el alta es GuidedCreate). Viaja solo lo que cambió, con agregar y quitar códigos. La
  * ubicación ya asignada no se cambia aquí: es una reubicación con motivo (stock.reubicar, D-07).
  */
-function ProductForm(props: { me: Me; id?: string; onCreated?: (product: Product) => void }) {
+function ProductForm(props: { me: Me; id: string }) {
   const { me, id } = props;
   const canMargin =
     me.permissions.includes('precio.editar') && me.permissions.includes('margen.ver');
+  const [zones, setZones] = useState<Record<string, Zone[]>>({});
   const [brands, setBrands] = useState<{ id: string; name: string }[]>([]);
   const [categories, setCategories] = useState<{ id: string; name: string }[]>([]);
   const [original, setOriginal] = useState<Product | null>(null);
   const [name, setName] = useState('');
-  const [sku, setSku] = useState('');
   const [brandId, setBrandId] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [status, setStatus] = useState<'ACTIVE' | 'DISCONTINUED'>('ACTIVE');
+  const attributeDefs = useAttributeDefinitions();
+  const [attributeValues, setAttributeValues] = useState<AttributeValues>({});
+  const [attributeErrors, setAttributeErrors] = useState<Record<string, string>>({});
   const [margin, setMargin] = useState('');
   const [marginError, setMarginError] = useState('');
   const [removed, setRemoved] = useState<{ type: string; code: string }[]>([]);
   const [newCodes, setNewCodes] = useState<NewCode[]>([]);
   const [nextKey, setNextKey] = useState(1);
-  const [locations, setLocations] = useState<Record<string, string>>({});
+  const [locations, setLocations] = useState<Record<string, LocationChoice>>({});
   const [reason, setReason] = useState('');
   const [message, setMessage] = useState<Message>(null);
   const [sending, setSending] = useState(false);
+  const [confirmingDiscontinue, setConfirmingDiscontinue] = useState(false);
 
   useEffect(() => {
     let mounted = true;
@@ -117,7 +163,7 @@ function ProductForm(props: { me: Me; id?: string; onCreated?: (product: Product
         mounted &&
         setMessage({ tone: 'danger', text: 'No se pudieron cargar marcas y categorías.' }),
     );
-    if (id) {
+    {
       fetchProduct(id).then(
         (p) => {
           if (!mounted) return;
@@ -126,6 +172,7 @@ function ProductForm(props: { me: Me; id?: string; onCreated?: (product: Product
           setBrandId(p.brandId ?? '');
           setCategoryId(p.categoryId ?? '');
           setStatus(p.status);
+          setAttributeValues(toFormValues(p.attributes));
           setMargin(p.minMargin ? rateToPercent(p.minMargin) : '');
         },
         (error: unknown) =>
@@ -140,6 +187,20 @@ function ProductForm(props: { me: Me; id?: string; onCreated?: (product: Product
       mounted = false;
     };
   }, [id]);
+
+  // Zonas de cada sucursal para elegir la ubicación; si no cargan, igual se puede escribir una.
+  useEffect(() => {
+    let mounted = true;
+    for (const b of me.branches) {
+      fetchZones(b.id).then(
+        ({ items }) => mounted && setZones((before) => ({ ...before, [b.id]: items })),
+        () => undefined,
+      );
+    }
+    return () => {
+      mounted = false;
+    };
+  }, [me.branches]);
 
   const assigned = new Map(original?.locations.map((l) => [l.branchId, l.location]) ?? []);
   const codes = (original?.codes ?? []).filter(
@@ -162,24 +223,25 @@ function ProductForm(props: { me: Me; id?: string; onCreated?: (product: Product
       .filter((c) => c.code.trim() !== '')
       .map((c) => ({ type: c.type, code: c.code.trim() }));
     const newLocations = me.branches
-      .filter((b) => !assigned.has(b.id) && (locations[b.id] ?? '').trim() !== '')
-      .map((b) => ({ branchId: b.id, location: locations[b.id]!.trim() }));
+      .filter((b) => !assigned.has(b.id) && chosenLocation(locations[b.id] ?? NO_LOCATION) !== '')
+      .map((b) => ({ branchId: b.id, location: chosenLocation(locations[b.id]!) }));
     const body: Record<string, unknown> = {};
 
-    if (!original) {
-      body['name'] = name.trim();
-      if (sku.trim() !== '') body['sku'] = sku.trim();
-      if (brandId) body['brandId'] = brandId;
-      if (categoryId) body['categoryId'] = categoryId;
-      if (added.length > 0) body['codes'] = added;
-      if (newLocations.length > 0) body['locations'] = newLocations;
-      if (minMargin) body['minMargin'] = minMargin;
-      return body;
-    }
+    if (!original) return null;
     if (name.trim() !== original.name) body['name'] = name.trim();
     if ((brandId || null) !== original.brandId) body['brandId'] = brandId || null;
     if ((categoryId || null) !== original.categoryId) body['categoryId'] = categoryId || null;
     if (status !== original.status) body['status'] = status;
+    const typed = buildAttributes(attributeDefs, categoryId, attributeValues);
+    setAttributeErrors(typed.errors);
+    if (Object.keys(typed.errors).length > 0) return null;
+    const changes = attributeChanges(
+      attributeDefs,
+      categoryId,
+      original.attributes,
+      attributeValues,
+    );
+    if (Object.keys(changes).length > 0) body['attributes'] = changes;
     if (added.length > 0) body['addCodes'] = added;
     if (removed.length > 0) body['removeCodes'] = removed;
     if (newLocations.length > 0) body['locations'] = newLocations;
@@ -188,31 +250,33 @@ function ProductForm(props: { me: Me; id?: string; onCreated?: (product: Product
     return body;
   }
 
-  async function submit() {
+  async function submit(confirmed = false) {
     setMessage(null);
     if (name.trim() === '') {
       setMessage({ tone: 'danger', text: 'El nombre es obligatorio.' });
       return;
     }
     const body = buildBody();
-    if (body === null) return;
-    if (original && Object.keys(body).length === 0) {
+    if (body === null || !original) return;
+    if (Object.keys(body).length === 0) {
       setMessage({ tone: 'danger', text: 'No hay cambios para guardar.' });
       return;
     }
+    // Descontinuar saca el producto de la venta: se confirma (auditoría de flujos admin).
+    if (body['status'] === 'DISCONTINUED' && !confirmed) {
+      setConfirmingDiscontinue(true);
+      return;
+    }
+    setConfirmingDiscontinue(false);
     setSending(true);
     try {
-      if (original) {
-        const saved = await updateProduct(original.id, body);
-        setOriginal(saved);
-        setRemoved([]);
-        setNewCodes([]);
-        setLocations({});
-        setReason('');
-        setMessage({ tone: 'success', text: 'Cambios guardados.' });
-      } else {
-        props.onCreated?.(await createProduct(body));
-      }
+      const saved = await updateProduct(original.id, body);
+      setOriginal(saved);
+      setRemoved([]);
+      setNewCodes([]);
+      setLocations({});
+      setReason('');
+      setMessage({ tone: 'success', text: 'Cambios guardados.' });
     } catch (error) {
       setMessage({ tone: 'danger', text: describeError(error, 'No se pudo guardar el producto.') });
     } finally {
@@ -224,15 +288,18 @@ function ProductForm(props: { me: Me; id?: string; onCreated?: (product: Product
     <form
       className={styles.form}
       noValidate
-      aria-label={original ? `Editar ${original.name}` : 'Nuevo producto'}
+      aria-label={original ? `Editar ${original.name}` : 'Cargando el producto'}
       onSubmit={(event) => {
         event.preventDefault();
         void submit();
       }}
     >
-      <h2 className={styles.subtitle}>
-        {original ? `Editar ${original.sku}` : id ? 'Cargando…' : 'Nuevo producto'}
-      </h2>
+      <h2 className={styles.subtitle}>{original ? `Editar ${original.sku}` : 'Cargando…'}</h2>
+      {original && (
+        <p className={styles.created}>
+          {formatCreated(original.createdAt, original.createdBy?.username ?? null)}
+        </p>
+      )}
       <div className={styles.grid}>
         <Field
           label="Nombre"
@@ -240,14 +307,6 @@ function ProductForm(props: { me: Me; id?: string; onCreated?: (product: Product
           maxLength={200}
           onChange={(e) => setName(e.target.value)}
         />
-        {!original && (
-          <Field
-            label="SKU (vacío: lo genera el sistema)"
-            value={sku}
-            maxLength={64}
-            onChange={(e) => setSku(e.target.value)}
-          />
-        )}
         <Select label="Marca" value={brandId} onChange={(e) => setBrandId(e.target.value)}>
           <option value="">Sin marca</option>
           {brands.map((b) => (
@@ -288,6 +347,20 @@ function ProductForm(props: { me: Me; id?: string; onCreated?: (product: Product
           />
         )}
       </div>
+      {canMargin && (
+        <p className={styles.help}>
+          Margen mínimo propio: si lo dejas vacío, el producto usa el de su categoría o, si no
+          tiene, el global (Configuración). Si lo pones, manda sobre los dos.
+        </p>
+      )}
+
+      <AttributeFields
+        defs={attributeDefs}
+        categoryId={categoryId}
+        values={attributeValues}
+        errors={attributeErrors}
+        onChange={(key, value) => setAttributeValues((before) => ({ ...before, [key]: value }))}
+      />
 
       <fieldset className={styles.group}>
         <legend>Códigos</legend>
@@ -296,17 +369,14 @@ function ProductForm(props: { me: Me; id?: string; onCreated?: (product: Product
             {codes.map((c) => (
               <li key={`${c.type}|${c.code}`} className={styles.row}>
                 <span>
-                  {c.type === 'INTERNAL' ? 'Interno (SKU)' : CODE_LABELS[c.type as CodeType]}:{' '}
+                  {c.type === 'INTERNAL' ? PRODUCT.internalCode : CODE_LABELS[c.type as CodeType]}:{' '}
                   {c.code}
                 </span>
                 {c.type !== 'INTERNAL' && (
-                  <Button
-                    variant="secondary"
+                  <RemoveButton
                     aria-label={`Quitar ${c.code}`}
                     onClick={() => setRemoved((before) => [...before, c])}
-                  >
-                    Quitar
-                  </Button>
+                  />
                 )}
               </li>
             ))}
@@ -358,23 +428,40 @@ function ProductForm(props: { me: Me; id?: string; onCreated?: (product: Product
 
       <fieldset className={styles.group}>
         <legend>Ubicación por sucursal</legend>
-        <p className={styles.help}>
-          Una zona por sucursal. Para cambiar una ya asignada se registra una reubicación.
-        </p>
+        <p className={styles.help}>{PRODUCT.locationsHelp}</p>
         <div className={styles.grid}>
           {me.branches.map((b) =>
             assigned.has(b.id) ? (
-              <p key={b.id}>
-                {b.name}: {assigned.get(b.id)}
-              </p>
-            ) : (
-              <Field
+              <Relocate
                 key={b.id}
-                label={`Ubicación en ${b.name}`}
-                value={locations[b.id] ?? ''}
-                maxLength={40}
-                onChange={(e) => setLocations((before) => ({ ...before, [b.id]: e.target.value }))}
+                productId={original!.id}
+                branch={b}
+                current={assigned.get(b.id)!}
+                zones={zones[b.id] ?? []}
+                canRelocate={me.permissions.includes('stock.reubicar')}
+                onMoved={(to) =>
+                  setOriginal((before) =>
+                    before
+                      ? {
+                          ...before,
+                          locations: before.locations.map((l) =>
+                            l.branchId === b.id ? { ...l, location: to } : l,
+                          ),
+                        }
+                      : before,
+                  )
+                }
               />
+            ) : (
+              <div key={b.id}>
+                <LocationPicker
+                  label={`Ubicación en ${b.name}`}
+                  newCodeLabel={PRODUCT.newLocationCodeIn(b.name)}
+                  zones={zones[b.id] ?? []}
+                  choice={locations[b.id] ?? NO_LOCATION}
+                  onChange={(choice) => setLocations((before) => ({ ...before, [b.id]: choice }))}
+                />
+              </div>
             ),
           )}
         </div>
@@ -390,10 +477,120 @@ function ProductForm(props: { me: Me; id?: string; onCreated?: (product: Product
       )}
       <Notice tone={message?.tone ?? 'danger'}>{message?.text}</Notice>
       <div>
-        <Button type="submit" loading={sending} disabled={Boolean(id) && !original}>
-          {original ? 'Guardar cambios' : 'Crear producto'}
+        <Button type="submit" loading={sending} disabled={!original}>
+          Guardar cambios
         </Button>
       </div>
+      <ConfirmDialog
+        open={confirmingDiscontinue}
+        title={PRODUCT.discontinueTitle(original?.name ?? '')}
+        confirmLabel={PRODUCT.discontinueLabel}
+        sending={sending}
+        onConfirm={() => void submit(true)}
+        onCancel={() => setConfirmingDiscontinue(false)}
+      >
+        <p>{PRODUCT.discontinueBody}</p>
+      </ConfirmDialog>
     </form>
+  );
+}
+
+/**
+ * Zona asignada en una sucursal y, con stock.reubicar, el cambio de zona con motivo (D-07). No es un
+ * formulario aparte: va dentro del de edición, así que sus botones no lo envían.
+ */
+function Relocate(props: {
+  productId: string;
+  branch: { id: string; name: string };
+  current: string;
+  zones: Zone[];
+  canRelocate: boolean;
+  onMoved: (to: string) => void;
+}) {
+  const { productId, branch, current, zones, canRelocate } = props;
+  const [open, setOpen] = useState(false);
+  const [to, setTo] = useState<LocationChoice>(NO_LOCATION);
+  const [reason, setReason] = useState('');
+  const [message, setMessage] = useState<Message>(null);
+  const [sending, setSending] = useState(false);
+
+  // Enter aquí reubica: no envía el formulario de edición que lo contiene.
+  const enterMoves = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    void move();
+  };
+
+  async function move() {
+    if (chosenLocation(to) === '' || reason.trim().length < REASON_MIN_LENGTH) {
+      setMessage({ tone: 'danger', text: PRODUCT.relocateMissing });
+      return;
+    }
+    setSending(true);
+    setMessage(null);
+    try {
+      const done = await relocateProduct({
+        productId,
+        branchId: branch.id,
+        location: chosenLocation(to),
+        reason: reason.trim(),
+      });
+      const moved =
+        done.movementIds.length > 0
+          ? PRODUCT.relocatedMoved(done.quantity)
+          : PRODUCT.relocatedEmpty;
+      setMessage({
+        tone: 'success',
+        text: `Reubicado en ${branch.name}: de ${done.from} a ${done.to}.${moved}`,
+      });
+      setOpen(false);
+      setTo(NO_LOCATION);
+      setReason('');
+      props.onMoved(done.to);
+    } catch (error) {
+      setMessage({ tone: 'danger', text: describeError(error, 'No se pudo reubicar.') });
+    } finally {
+      setSending(false);
+    }
+  }
+
+  return (
+    <div className={styles.relocate}>
+      <p>
+        {branch.name}: <strong>{current}</strong>
+      </p>
+      {canRelocate && !open && (
+        <Button variant="secondary" onClick={() => setOpen(true)}>
+          {PRODUCT.relocate(branch.name)}
+        </Button>
+      )}
+      {open && (
+        <div className={styles.grid}>
+          <LocationPicker
+            label={PRODUCT.relocateTo(branch.name)}
+            newCodeLabel={PRODUCT.newLocationCodeIn(branch.name)}
+            zones={zones}
+            exclude={current}
+            choice={to}
+            onKeyDown={enterMoves}
+            onChange={setTo}
+          />
+          <Field
+            label="Motivo de la reubicación"
+            value={reason}
+            maxLength={500}
+            onKeyDown={enterMoves}
+            onChange={(e) => setReason(e.target.value)}
+          />
+          <Button loading={sending} onClick={() => void move()}>
+            Reubicar
+          </Button>
+          <Button variant="secondary" onClick={() => setOpen(false)}>
+            Cancelar
+          </Button>
+        </div>
+      )}
+      <Notice tone={message?.tone ?? 'danger'}>{message?.text}</Notice>
+    </div>
   );
 }

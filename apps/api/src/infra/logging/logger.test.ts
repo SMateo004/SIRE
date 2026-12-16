@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { Writable } from 'node:stream';
 import { describe, expect, it } from 'vitest';
-import { createLogger } from './logger.js';
+import { createLogger, serializeError } from './logger.js';
 
 function captureLogger() {
   const lines: string[] = [];
@@ -41,9 +41,53 @@ describe('logger (SEC-10)', () => {
     expect(out).toContain('[REDACTED]');
   });
 
+  it('redacta la contraseña temporal y la del administrador que la entrega', () => {
+    const { logger, lines } = captureLogger();
+    const temporary = randomBytes(12).toString('base64url');
+    const actor = randomBytes(12).toString('base64url');
+    logger.info({ temporaryPassword: temporary, body: { actorPassword: actor } }, 'alta');
+    logger.info({ result: { user: { id: 'u' }, temporaryPassword: temporary } }, 'respuesta');
+    const out = lines.join('');
+    expect(out).not.toContain(temporary);
+    expect(out).not.toContain(actor);
+  });
+
   it('escribe JSON con nivel, mensaje y servicio', () => {
     const { logger, lines } = captureLogger();
     logger.info('hola');
     expect(JSON.parse(lines[0]!)).toMatchObject({ level: 30, msg: 'hola', service: 'api' });
+  });
+
+  it('redacta costos y márgenes, en el primer nivel y anidados', () => {
+    const { logger, lines } = captureLogger();
+    // Cifras distintas en cada corrida, con formato de dinero.
+    const money = () => (1000 + (randomBytes(3).readUIntBE(0, 3) % 90000) / 100).toFixed(2);
+    const [unit, real, avg, margin, total] = [money(), money(), money(), money(), money()];
+    logger.info(
+      {
+        unitCost: unit,
+        item: { realUnitCost: real, averageCost: avg },
+        purchase: { items: { totalCost: total }, margin },
+      },
+      'compra',
+    );
+    const out = lines.join('');
+    for (const value of [unit, real, avg, margin, total]) expect(out).not.toContain(value);
+  });
+
+  it('un error de la base no escribe los valores de la fila que falló', () => {
+    const { logger, lines } = captureLogger();
+    const secretCost = '4321.57';
+    const error = Object.assign(new Error('new row violates check constraint'), {
+      code: '23514',
+      detail: `Failing row contains (${secretCost})`,
+      where: `valor ${secretCost}`,
+      parameters: [secretCost],
+    });
+    logger.error({ err: error }, 'Error interno');
+    const out = lines.join('');
+    expect(out).toContain('check constraint');
+    expect(out).not.toContain(secretCost);
+    expect(serializeError(error)).not.toHaveProperty('detail');
   });
 });

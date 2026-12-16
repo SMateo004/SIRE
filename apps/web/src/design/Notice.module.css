@@ -1,13 +1,28 @@
 .notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
+  border: 1px solid currentcolor;
+  border-left-width: var(--space-1);
   border-radius: var(--radius-md);
-  font-size: var(--text-sm);
+  font-size: var(--text-md);
+  font-weight: var(--weight-strong);
+}
+
+.notice > svg {
+  margin-top: var(--space-1);
+}
+
+.text {
+  min-width: 0;
 }
 
 /* Vacío no ocupa lugar, pero sigue en el árbol de accesibilidad (por eso no display: none). */
 .notice:empty {
   position: absolute;
   padding: 0;
+  border: 0;
 }
 
 .notice[data-tone='warning'] {

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { money } from '@sisrep/shared';
 import { clearAccessToken } from '../../session/access-token';
 import {
   ADMIN_PERMISSIONS,
@@ -15,10 +16,12 @@ import {
   type Handler,
 } from '../../testing/api-stub';
 import { installFakeLocks, removeFakeLocks } from '../../testing/fake-locks';
+import { installDialogPolyfill } from '../../testing/api-stub';
 import { todayInBolivia } from './CashScreen';
 
 beforeEach(() => {
   installFakeLocks();
+  installDialogPolyfill();
 });
 
 afterEach(() => {
@@ -134,6 +137,19 @@ function setUp(
   return stubApi({
     'GET /auth/me': () => json(meBody(permissions, { branches: [SC1, SC2] })),
     'GET /reportes/ventas-del-dia': handler,
+    // Hace de la API: la diferencia se calcula allí, en decimal, y la web solo la muestra.
+    'POST /caja/diferencia': async (request) => {
+      const body = request.body as { countedCash: string; correcting: boolean };
+      const day = (await (await handler(request)).json()) as ReturnType<typeof report>;
+      const expected = day.cashClose.expectedCash;
+      const difference = money(body.countedCash).minus(money(expected)).toFixed(2);
+      return json({
+        expectedCash: expected,
+        countedCash: body.countedCash,
+        difference,
+        reasonRequired: difference !== '0.00' || body.correcting,
+      });
+    },
     ...routes,
   });
 }
@@ -187,7 +203,7 @@ describe('caja del día', () => {
     fireEvent.change(within(form).getByLabelText('Efectivo contado (Bs)'), {
       target: { value: '110' },
     });
-    expect(within(form).getByText('Diferencia con lo esperado: Bs -10,00.')).toBeTruthy();
+    expect(await within(form).findByText('Diferencia con lo esperado: Bs -10,00.')).toBeTruthy();
     fireEvent.click(within(form).getByRole('button', { name: 'Cerrar caja' }));
     expect(await within(form).findByText('Hay diferencia: escribe el motivo.')).toBeTruthy();
     expect(api.requests('POST', '/caja/cierres')).toHaveLength(0);
@@ -199,6 +215,13 @@ describe('caja del día', () => {
       },
     );
     fireEvent.click(within(form).getByRole('button', { name: 'Cerrar caja' }));
+    // El cierre no se edita: se confirma con el resumen antes de registrarlo.
+    const dialog = await screen.findByRole('dialog', { name: /¿Cerrar la caja del/ });
+    expect(dialog.textContent).toContain(
+      'Contado Bs 110,00, esperado Bs 120,00, diferencia Bs -10,00. El cierre no se edita: si hay un error, se corrige con otro cierre.',
+    );
+    expect(api.requests('POST', '/caja/cierres')).toHaveLength(0);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Sí, cerrar caja' }));
     const summary = await screen.findByRole('group', { name: 'Cierre registrado' });
     expect(api.requests('POST', '/caja/cierres')[0]!.body).toEqual({
       fecha: todayInBolivia(),
@@ -232,12 +255,37 @@ describe('caja del día', () => {
       target: { value: '120' },
     });
     fireEvent.click(within(form).getByRole('button', { name: 'Cerrar caja' }));
+    fireEvent.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Sí, cerrar caja' }),
+    );
     await waitFor(() => expect(api.requests('POST', '/caja/cierres')).toHaveLength(1));
     expect(api.requests('POST', '/caja/cierres')[0]!.body).toEqual({
       fecha: todayInBolivia(),
       branchId: SC1.id,
       countedCash: '120.00',
     });
+  });
+
+  it('la diferencia se calcula en decimal, como la API: 100 contra 99,9950 pide motivo (H5)', async () => {
+    // expected_cash es numeric(18,4). Con Number la vista previa decía 0,00, no pedía motivo y la API
+    // (cash-close.service.ts, en decimal: 0,01) rechazaba el cierre.
+    const base = report();
+    const api = setUp(CASHIER, () =>
+      json({ ...base, cashClose: { ...base.cashClose, expectedCash: '99.9950' } }),
+    );
+    await openScreen('/caja', 'Caja del día');
+    const form = await screen.findByRole('form', { name: 'Cerrar caja' });
+    fireEvent.change(within(form).getByLabelText('Efectivo contado (Bs)'), {
+      target: { value: '100' },
+    });
+    expect(await within(form).findByText('Diferencia con lo esperado: Bs 0,01.')).toBeTruthy();
+    // La cuenta se hizo en la API: la web mandó solo lo contado.
+    expect(api.requests('POST', '/caja/diferencia').at(-1)!.body).toMatchObject({
+      countedCash: '100.00',
+    });
+    fireEvent.click(within(form).getByRole('button', { name: 'Cerrar caja' }));
+    expect(await within(form).findByText('Hay diferencia: escribe el motivo.')).toBeTruthy();
+    expect(api.requests('POST', '/caja/cierres')).toHaveLength(0);
   });
 
   it('con un cierre: se muestra, avisa si cambió después y corregir manda el cierre que reemplaza', async () => {
@@ -268,6 +316,10 @@ describe('caja del día', () => {
       },
     );
     fireEvent.click(within(form).getByRole('button', { name: 'Registrar corrección' }));
+    const dialog = await screen.findByRole('dialog', {
+      name: '¿Registrar la corrección del cierre?',
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Sí, registrar corrección' }));
     await waitFor(() => expect(api.requests('POST', '/caja/cierres')).toHaveLength(1));
     expect(api.requests('POST', '/caja/cierres')[0]!.body).toEqual({
       fecha: todayInBolivia(),
@@ -287,6 +339,14 @@ describe('caja del día', () => {
     setUp([...ADMIN_PERMISSIONS, 'reporte.ver']);
     await openScreen('/caja', 'Caja del día');
     expect(await screen.findByText('Costo de lo vendido: Bs 120,00.')).toBeTruthy();
+  });
+
+  it('un día sin ventas lo dice y cómo ver otro día', async () => {
+    setUp(REPORTER, () => json({ ...report(), sales: [] }));
+    await openScreen('/caja', 'Caja del día');
+    const empty = await screen.findByText('No hubo ventas ese día.');
+    expect(empty.parentElement!.textContent).toContain('cambia la fecha y pulsa «Ver reporte»');
+    expect(screen.queryByRole('table', { name: 'Ventas del día' })).toBeNull();
   });
 
   it('otra fecha y otra sucursal piden otro reporte', async () => {
@@ -322,5 +382,202 @@ describe('caja del día', () => {
     await openScreen('/caja', 'Caja del día');
     expect(await screen.findByText('No tienes permiso para usar esta pantalla.')).toBeTruthy();
     expect(api.requests('GET', '/reportes/ventas-del-dia')).toHaveLength(0);
+  });
+});
+
+// Casos límite que las mutaciones de OLEADA 5 mostraron sin cubrir.
+describe('caja: casos límite', () => {
+  const fillCounted = (form: HTMLElement, value: string) =>
+    fireEvent.change(within(form).getByLabelText('Efectivo contado (Bs)'), { target: { value } });
+  const closeButton = (form: HTMLElement) =>
+    within(form).getByRole('button', { name: 'Cerrar caja' });
+
+  it('sin importe válido no se abre el diálogo ni se pide la vista previa; al abrir no hay diálogo', async () => {
+    const api = setUp(CASHIER, () => json(report()));
+    await openScreen('/caja', 'Caja del día');
+    const form = await screen.findByRole('form', { name: 'Cerrar caja' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(closeButton(form));
+    expect(await within(form).findByText(/Escribe el efectivo contado/)).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fillCounted(form, '12,345');
+    fireEvent.click(closeButton(form));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // Esperar más que la pausa de la vista previa: con un importe inválido no se pide nada.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(api.requests('POST', '/caja/diferencia')).toHaveLength(0);
+    expect(api.requests('POST', '/caja/cierres')).toHaveLength(0);
+  });
+
+  it('escribir rápido pide una sola vista previa, con lo último escrito', async () => {
+    const api = setUp(CASHIER, () => json(report()));
+    await openScreen('/caja', 'Caja del día');
+    const form = await screen.findByRole('form', { name: 'Cerrar caja' });
+    fillCounted(form, '1');
+    fillCounted(form, '12');
+    fillCounted(form, '120');
+    expect(await within(form).findByText('Diferencia con lo esperado: Bs 0,00.')).toBeTruthy();
+    const previews = api.requests('POST', '/caja/diferencia');
+    expect(previews).toHaveLength(1);
+    expect(previews[0]!.body).toMatchObject({ countedCash: '120.00' });
+  });
+
+  it('Cancelar cierra el diálogo y no registra nada', async () => {
+    const api = setUp(CASHIER, () => json(report()));
+    await openScreen('/caja', 'Caja del día');
+    const form = await screen.findByRole('form', { name: 'Cerrar caja' });
+    fillCounted(form, '120');
+    fireEvent.click(closeButton(form));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(api.requests('POST', '/caja/cierres')).toHaveLength(0);
+  });
+
+  it('doble clic en confirmar: un solo cierre, con el botón ocupado; si falla, se puede reintentar', async () => {
+    let release: () => void = () => undefined;
+    let attempts = 0;
+    const api = setUp(CASHIER, () => json(report()), {
+      'POST /caja/cierres': async () => {
+        attempts += 1;
+        if (attempts === 1) await new Promise<void>((resolve) => (release = resolve));
+        return attempts === 1
+          ? apiError(500, 'INTERNAL_ERROR', 'Error interno del servidor')
+          : json({ ...CLOSE, countedCash: '120.00', difference: '0.00' }, 201);
+      },
+    });
+    await openScreen('/caja', 'Caja del día');
+    const form = await screen.findByRole('form', { name: 'Cerrar caja' });
+    fillCounted(form, '120');
+    fireEvent.click(closeButton(form));
+    const dialog = await screen.findByRole('dialog');
+    const confirm = within(dialog).getByRole('button', { name: 'Sí, cerrar caja' });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    await waitFor(() => expect(api.requests('POST', '/caja/cierres')).toHaveLength(1));
+    // Mientras la API no responde, el botón está ocupado.
+    expect(confirm.getAttribute('aria-busy')).toBe('true');
+    expect(confirm.hasAttribute('disabled')).toBe(true);
+    release();
+    // Falló: el diálogo se cierra, el botón del formulario vuelve a estar libre y el aviso se ve.
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(
+      (await screen.findAllByRole('alert')).some((a) => /Error interno/.test(a.textContent ?? '')),
+    ).toBe(true);
+    expect(api.requests('POST', '/caja/cierres')).toHaveLength(1);
+    // El reintento sí se envía (la guarda de doble clic se libera al terminar).
+    fireEvent.click(closeButton(form));
+    fireEvent.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Sí, cerrar caja' }),
+    );
+    await waitFor(() => expect(api.requests('POST', '/caja/cierres')).toHaveLength(2));
+  });
+
+  it('el motivo admite hasta 500 caracteres', async () => {
+    setUp(CASHIER, () => json(report()));
+    await openScreen('/caja', 'Caja del día');
+    const form = await screen.findByRole('form', { name: 'Cerrar caja' });
+    expect(
+      within(form)
+        .getByLabelText('Motivo del cierre (obligatorio si hay diferencia)')
+        .getAttribute('maxlength'),
+    ).toBe('500');
+  });
+
+  it('un cierre que corrige a otro lo dice; uno normal no', async () => {
+    setUp(CASHIER, () =>
+      json(report({ close: { ...CLOSE, supersedesId: CLOSE.id } as unknown as typeof CLOSE })),
+    );
+    await openScreen('/caja', 'Caja del día');
+    const summary = await screen.findByRole('group', { name: 'Cierre registrado' });
+    expect(within(summary).getByText('Este cierre corrige uno anterior.')).toBeTruthy();
+    cleanup();
+    setUp(CASHIER, () => json(report({ close: CLOSE })));
+    await openScreen('/caja', 'Caja del día');
+    const plain = await screen.findByRole('group', { name: 'Cierre registrado' });
+    expect(within(plain).queryByText('Este cierre corrige uno anterior.')).toBeNull();
+  });
+
+  it('sin sucursal activa elige la primera de la lista; sin sucursales no hay selector', async () => {
+    const two = stubApi({
+      'GET /auth/me': () => json(meBody(REPORTER, { activeBranchId: null, branches: [SC1, SC2] })),
+      'GET /reportes/ventas-del-dia': () => json(report()),
+    });
+    await openScreen('/caja', 'Caja del día');
+    await screen.findByRole('table', { name: 'Caja por forma de pago' });
+    expect(two.requests('GET', '/reportes/ventas-del-dia')[0]!.path).toContain(
+      `branchId=${SC1.id}`,
+    );
+    expect(screen.getByLabelText<HTMLSelectElement>('Sucursal del reporte').value).toBe(SC1.id);
+    cleanup();
+    stubApi({
+      'GET /auth/me': () => json(meBody(REPORTER, { activeBranchId: null, branches: [] })),
+      'GET /reportes/ventas-del-dia': () => json(report()),
+    });
+    await openScreen('/caja', 'Caja del día');
+    await screen.findByRole('table', { name: 'Caja por forma de pago' });
+    expect(screen.queryByLabelText('Sucursal del reporte')).toBeNull();
+  });
+
+  it('mientras carga el reporte, el botón Ver reporte está ocupado; al terminar, libre', async () => {
+    let release: () => void = () => undefined;
+    setUp(REPORTER, async () => {
+      await new Promise<void>((resolve) => (release = resolve));
+      return json(report());
+    });
+    await openScreen('/caja', 'Caja del día');
+    const show = await screen.findByRole('button', { name: 'Ver reporte' });
+    await waitFor(() => expect(show.getAttribute('aria-busy')).toBe('true'));
+    release();
+    await screen.findByRole('table', { name: 'Caja por forma de pago' });
+    await waitFor(() => expect(show.getAttribute('aria-busy')).toBeNull());
+  });
+});
+
+describe('caja: más casos límite (OLEADA 6)', () => {
+  const fillCounted = (form: HTMLElement, value: string) =>
+    fireEvent.change(within(form).getByLabelText('Efectivo contado (Bs)'), { target: { value } });
+  const closeButton = (form: HTMLElement) =>
+    within(form).getByRole('button', { name: 'Cerrar caja' });
+
+  it('con diferencia y sin motivo se avisa y NO se abre la confirmación', async () => {
+    const api = setUp(CASHIER, () => json(report()));
+    await openScreen('/caja', 'Caja del día');
+    const form = await screen.findByRole('form', { name: 'Cerrar caja' });
+    fillCounted(form, '100');
+    expect(await within(form).findByText('Diferencia con lo esperado: Bs -20,00.')).toBeTruthy();
+    fireEvent.click(closeButton(form));
+    expect(await within(form).findByText('Hay diferencia: escribe el motivo.')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(api.requests('POST', '/caja/cierres')).toHaveLength(0);
+  });
+
+  it('la vista previa de un importe anterior que llega tarde no pisa la del importe actual', async () => {
+    let release: () => void = () => undefined;
+    let calls = 0;
+    const api = setUp(CASHIER, () => json(report()), {
+      'POST /caja/diferencia': async (request) => {
+        const body = request.body as { countedCash: string };
+        calls += 1;
+        if (calls === 1) await new Promise<void>((resolve) => (release = resolve));
+        const difference = money(body.countedCash).minus(money('120.00')).toFixed(2);
+        return json({
+          expectedCash: '120.00',
+          countedCash: body.countedCash,
+          difference,
+          reasonRequired: difference !== '0.00',
+        });
+      },
+    });
+    await openScreen('/caja', 'Caja del día');
+    const form = await screen.findByRole('form', { name: 'Cerrar caja' });
+    fillCounted(form, '100');
+    await waitFor(() => expect(api.requests('POST', '/caja/diferencia')).toHaveLength(1));
+    fillCounted(form, '110');
+    expect(await within(form).findByText('Diferencia con lo esperado: Bs -10,00.')).toBeTruthy();
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(within(form).queryByText('Diferencia con lo esperado: Bs -20,00.')).toBeNull();
+    expect(within(form).getByText('Diferencia con lo esperado: Bs -10,00.')).toBeTruthy();
   });
 });

@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { appUser, type Database, loginAttempt, type Transaction } from '@sisrep/db';
+import { appUser, type Database, loginAttempt, platformAdmin, type Transaction } from '@sisrep/db';
 import { LOGIN_FAILED_MESSAGE, LOGIN_THROTTLED_MESSAGE } from '@sisrep/shared';
 import { eq, type SQL, sql } from 'drizzle-orm';
 import { AuditService } from '../../../infra/audit/index.js';
@@ -130,7 +130,7 @@ export class CredentialAttempts {
   ): Promise<void> {
     await tx
       .update(loginAttempt)
-      .set({ userId, reason, success })
+      .set({ userId, reason: success ? this.unlessPlatformName(reason) : reason, success })
       .where(eq(loginAttempt.id, attemptId));
   }
 
@@ -147,13 +147,31 @@ export class CredentialAttempts {
       userId: account.id,
       ip,
       success: true,
-      reason: LOGIN_ATTEMPT_REASONS.success,
+      reason: await this.reasonOfFullLogin(tx, account.username),
       occurredAt: this.clock.now(),
     });
     await tx
       .update(appUser)
       .set({ failedLoginCount: 0, lastLoginAt: sql`now()` })
       .where(eq(appUser.id, account.id));
+  }
+
+  // ADR-039: un admin de plataforma y un usuario de tienda pueden llamarse igual y entran por la
+  // misma puerta, sin código. Un acierto de tienda con ese nombre no reinicia los contadores (queda
+  // como parcial): si no, quien tenga esa cuenta podría borrar la espera del admin de plataforma.
+  private unlessPlatformName(reason: string): SQL {
+    return sql`case when exists (
+      select 1 from ${platformAdmin}
+      where lower(${platformAdmin.username}) = lower(login_attempt.username_attempted)
+    ) then ${LOGIN_ATTEMPT_REASONS.partial} else ${reason} end`;
+  }
+
+  private async reasonOfFullLogin(tx: Transaction, username: string): Promise<string> {
+    const [taken] = await tx
+      .select({ id: platformAdmin.id })
+      .from(platformAdmin)
+      .where(sql`lower(${platformAdmin.username}) = lower(${username})`);
+    return taken ? LOGIN_ATTEMPT_REASONS.partial : LOGIN_ATTEMPT_REASONS.success;
   }
 
   // Cierra el intento como fallo y suma al contador de la cuenta, en una transacción.

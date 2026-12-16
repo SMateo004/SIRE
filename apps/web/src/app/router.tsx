@@ -7,6 +7,7 @@ import {
 } from '@tanstack/react-router';
 import { COUNTER_TITLES, type CounterPath } from '../counter/rules';
 import { CashScreen } from '../screens/cash/CashScreen';
+import { ReversalScreen } from '../screens/reversal/ReversalScreen';
 import { ImportScreen } from '../screens/import/ImportScreen';
 import { ChangePasswordScreen } from '../screens/change-password/ChangePasswordScreen';
 import { ConfigScreen } from '../screens/config/ConfigScreen';
@@ -15,18 +16,22 @@ import { PurchaseScreen } from '../screens/purchase/PurchaseScreen';
 import { QuoteScreen } from '../screens/quote/QuoteScreen';
 import { SaleScreen } from '../screens/sale/SaleScreen';
 import { SearchScreen } from '../screens/search/SearchScreen';
+import { UsersScreen } from '../screens/users/UsersScreen';
+import { AttributesScreen } from '../screens/attributes/AttributesScreen';
+import { AuditScreen } from '../screens/audit/AuditScreen';
+import { RolesScreen } from '../screens/users/RolesScreen';
+import { TransfersScreen } from '../screens/transfer/TransfersScreen';
 import { StockScreen } from '../screens/stock/StockScreen';
+import { PlatformAuditScreen } from '../screens/platform/PlatformAuditScreen';
+import { StoreScreen } from '../screens/platform/StoreScreen';
+import { StoresScreen } from '../screens/platform/StoresScreen';
+import { SystemScreen } from '../screens/platform/SystemScreen';
 import { HomeScreen } from '../screens/home/HomeScreen';
 import { EnrollMfaScreen } from '../screens/enroll-mfa/EnrollMfaScreen';
 import { LoginScreen } from '../screens/login/LoginScreen';
 import { VerifyMfaScreen } from '../screens/verify-mfa/VerifyMfaScreen';
-import { getTokenScope } from '../session/access-token';
-import {
-  isAllowedPath,
-  LOGIN_PATH,
-  type ScreenPath,
-  screenForScope,
-} from '../session/scope-screen';
+import { getSessionKind, getTokenScope } from '../session/access-token';
+import { isAllowedPath, LOGIN_PATH, type ScreenPath, homeFor } from '../session/scope-screen';
 
 export type AppPath = ScreenPath | CounterPath;
 
@@ -49,17 +54,41 @@ const SCREENS: Record<AppPath, () => React.JSX.Element> = {
   '/venta': SaleScreen,
   '/cotizacion': QuoteScreen,
   '/compra': PurchaseScreen,
+  '/transferencias': TransfersScreen,
   '/productos': ProductScreen,
   '/stock': StockScreen,
   '/caja': CashScreen,
+  '/ventas': ReversalScreen,
   '/importacion': ImportScreen,
   '/configuracion': ConfigScreen,
+  '/usuarios': UsersScreen,
+  '/roles': RolesScreen,
+  '/auditoria': AuditScreen,
+  '/atributos': AttributesScreen,
 };
 
 export const COUNTER_PATHS = Object.keys(COUNTER_TITLES) as CounterPath[];
 
+// La zona de plataforma (ADR-039): aparte de las pantallas de tienda.
+const PLATFORM_SCREENS = {
+  '/plataforma': StoresScreen,
+  '/plataforma/tiendas/$storeId': StoreScreen,
+  '/plataforma/auditoria': PlatformAuditScreen,
+  '/plataforma/sistema': SystemScreen,
+} as const;
+
 function redirectToAllowedScreen(): void {
-  redirect({ to: screenForScope(getTokenScope()), replace: true, throw: true });
+  redirect({
+    to: homeFor(getTokenScope(), getSessionKind()),
+    replace: true,
+    throw: true,
+  });
+}
+
+function guard(path: string): void {
+  if (!isAllowedPath(getTokenScope(), path, COUNTER_PATHS, getSessionKind())) {
+    redirectToAllowedScreen();
+  }
 }
 
 export function createAppRouter(history?: RouterHistory) {
@@ -70,11 +99,18 @@ export function createAppRouter(history?: RouterHistory) {
     createRoute({
       getParentRoute: () => rootRoute,
       path,
-      beforeLoad: () => {
-        if (!isAllowedPath(getTokenScope(), path, COUNTER_PATHS)) redirectToAllowedScreen();
-      },
+      beforeLoad: () => guard(path),
       component: SCREENS[path],
     }),
+  );
+  const platformScreens = (Object.keys(PLATFORM_SCREENS) as (keyof typeof PLATFORM_SCREENS)[]).map(
+    (path) =>
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path,
+        beforeLoad: () => guard(path),
+        component: PLATFORM_SCREENS[path],
+      }),
   );
   const unknownPath = createRoute({
     getParentRoute: () => rootRoute,
@@ -83,7 +119,7 @@ export function createAppRouter(history?: RouterHistory) {
   });
 
   return createRouter({
-    routeTree: rootRoute.addChildren([...screens, unknownPath]),
+    routeTree: rootRoute.addChildren([...screens, ...platformScreens, unknownPath]),
     ...(history && { history }),
   });
 }

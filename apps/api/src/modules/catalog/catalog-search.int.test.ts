@@ -23,11 +23,17 @@ interface Item {
   realCost?: string | null;
   margin?: string | null;
   equivalenceType?: string;
+  compatibility?: { status: string; notes: string | null };
 }
 interface SearchBody {
   view: 'BASIC' | 'WITH_COST';
   items: Item[];
-  query: { raw: string; mode: string; normalizedCode: string | null };
+  query: {
+    raw: string;
+    mode: string;
+    normalizedCode: string | null;
+    detectedVehicle?: { make: string; model: string; year: number | null } | null;
+  };
   facets: { brands: { id: string; count: number }[]; categories: unknown[] };
   nextCursor: string | null;
 }
@@ -183,6 +189,22 @@ describe('GET /catalog/search y equivalentes', () => {
     });
   });
 
+  // Criterio literal de PLAN.md, fase 1. En los dos sentidos: guardado con separadores y sin ellos.
+  it('«0 986-AF 0143» y «0986AF0143» devuelven el mismo producto', async () => {
+    const spaced = await product({
+      name: 'Filtro criterio uno',
+      codes: [{ type: 'OEM', code: '0 986-AF 0143' }],
+    });
+    for (const text of ['0 986-AF 0143', '0986AF0143']) {
+      const body = await ok(admin, `q=${encodeURIComponent(text)}`);
+      expect(
+        body.items.filter((i) => i.match === 'EXACT').map((i) => i.id),
+        text,
+      ).toEqual([spaced]);
+      expect(body.query, text).toMatchObject({ mode: 'CODE', normalizedCode: '0986AF0143' });
+    }
+  });
+
   it('precio aprobado y estado de precio', async () => {
     const items = (await ok(admin, 'q=bujia%20kalmar')).items;
     expect(items.find((i) => i.id === id.iridio)).toMatchObject({
@@ -257,6 +279,64 @@ describe('GET /catalog/search y equivalentes', () => {
     expect(back.json<{ items: Item[] }>().items.map((i) => i.id)).toEqual(
       expect.arrayContaining([id.platino, id.other]),
     );
+  });
+
+  // PD-15: el vehículo se reconoce dentro del texto («corolla 2010 bujía»), sin elegirlo aparte.
+  it('vehículo en el texto: filtra por compatibilidad y por el año dentro del rango', async () => {
+    const [{ organization_id: org }] = (await f.q<{ organization_id: string }>(
+      'select organization_id from product where id = $1',
+      [id.iridio],
+    )) as [{ organization_id: string }];
+    const vehicle = async (model: string, from: number, to: number) =>
+      (
+        await f.q<{ id: string }>(
+          `insert into vehicle (organization_id, make, model, generation, year_from, year_to)
+           values ($1, 'Toyota', $2, $3, $4, $5) returning id`,
+          [org, model, `${from}-${to}`, from, to],
+        )
+      )[0]!.id;
+    const fit = (productId: string, vehicleId: string, notes: string | null = null) =>
+      f.q(
+        `insert into product_compatibility (organization_id, product_id, vehicle_id, notes)
+         values ($1, $2, $3, $4)`,
+        [org, productId, vehicleId, notes],
+      );
+    const corollaOld = await vehicle('Corolla', 2008, 2013);
+    const corollaNew = await vehicle('Corolla', 2014, 2019);
+    const hilux = await vehicle('Hilux', 2005, 2015);
+    await fit(id.iridio, corollaOld, 'Motor 1.8');
+    await fit(id.platino, corollaNew);
+    await fit(id.cobre, hilux);
+
+    const ids = (body: SearchBody) => body.items.map((i) => i.id).sort();
+    const in2010 = await ok(admin, `q=${encodeURIComponent('corolla 2010 bujia')}`);
+    expect(in2010.query.detectedVehicle).toEqual({ make: 'Toyota', model: 'Corolla', year: 2010 });
+    expect(ids(in2010)).toEqual([id.iridio]);
+    expect(in2010.items[0]).toMatchObject({
+      compatibility: { status: 'COMPATIBLE', notes: 'Motor 1.8' },
+    });
+
+    expect(ids(await ok(admin, `q=${encodeURIComponent('Bujía COROLLA 2016')}`))).toEqual([
+      id.platino,
+    ]);
+    // Sin año: todos los rangos del modelo. Sin más palabras: todo lo compatible.
+    expect(ids(await ok(admin, `q=${encodeURIComponent('bujia corolla')}`))).toEqual(
+      [id.iridio, id.platino].sort(),
+    );
+    const onlyModel = await ok(admin, 'q=corolla');
+    expect(ids(onlyModel)).toEqual([id.iridio, id.platino].sort());
+    expect(onlyModel.query.detectedVehicle).toEqual({
+      make: 'Toyota',
+      model: 'Corolla',
+      year: null,
+    });
+    expect(ids(await ok(admin, `q=${encodeURIComponent('toyota hilux 2010')}`))).toEqual([
+      id.cobre,
+    ]);
+    // Un año fuera de todos los rangos: nada compatible.
+    expect((await ok(admin, `q=${encodeURIComponent('corolla 2030 bujia')}`)).items).toEqual([]);
+    // Sin un modelo conocido, la búsqueda de texto no cambia.
+    expect((await ok(admin, 'q=bujia%20kalmar')).query.detectedVehicle).toBeNull();
   });
 
   it('sin producto.ver: 403; parámetros inválidos: 422; producto inexistente: 404', async () => {

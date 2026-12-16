@@ -12,6 +12,14 @@ export const MOVEMENT_TYPES = [
   'CANCELLATION',
   // Stock inicial del importador (IMP-23): entrada, siempre con costo.
   'INITIAL_STOCK',
+  // Reubicación (D-07): un par salida/entrada entre zonas de la misma sucursal.
+  'RELOCATION',
+  // Transferencias (OLEADA 2): salida del origen, y entrada/salida de EN_TRÁNSITO del destino y
+  // entrada en su zona. Las de tránsito no pasan por recordMovement (no tocan costo).
+  'TRANSFER_OUT',
+  'TRANSIT_IN',
+  'TRANSIT_OUT',
+  'TRANSFER_IN',
 ] as const;
 export type MovementType = (typeof MOVEMENT_TYPES)[number];
 
@@ -29,13 +37,20 @@ export function signedQuantity(type: MovementType, quantity: string): string {
     case 'PURCHASE_ENTRY':
     case 'RETURN':
     case 'INITIAL_STOCK':
+    case 'TRANSFER_IN':
+    case 'TRANSIT_IN':
       if (negative) throw new Error(`${type} lleva una cantidad positiva`);
       return magnitude;
+    case 'TRANSFER_OUT':
+    case 'TRANSIT_OUT':
+      if (negative) throw new Error(`${type} recibe la cantidad que sale, en positivo`);
+      return `-${magnitude}`;
     case 'SALE_EXIT':
       if (negative) throw new Error('SALE_EXIT recibe la cantidad que sale, en positivo');
       return `-${magnitude}`;
     case 'ADJUSTMENT':
     case 'CANCELLATION':
+    case 'RELOCATION':
       return quantity;
   }
 }

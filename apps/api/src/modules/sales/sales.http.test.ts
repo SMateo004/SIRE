@@ -253,6 +253,21 @@ describe('GET /ventas/:id, anular y devolver', () => {
     expect((await call('vendedor', 'GET', 'ventas/no-es-uuid')).statusCode).toBe(422);
   });
 
+  it('GET /ventas?numero= encuentra la venta por su número; uno que no existe es 404', async () => {
+    const sale = await newSale();
+    const { number } = (await call('vendedor', 'GET', `ventas/${sale.id}`)).json<{
+      number: number;
+    }>();
+    const res = await call('vendedor', 'GET', `ventas?numero=${number}`);
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ id: sale.id, number, returns: [] });
+    expect(sensitiveKeysIn(res.json())).toEqual([]);
+    expect((await call('vendedor', 'GET', 'ventas?numero=999999')).statusCode).toBe(404);
+    expect((await call('vendedor', 'GET', 'ventas?numero=0')).statusCode).toBe(422);
+    expect((await call('vendedor', 'GET', 'ventas?numero=abc')).statusCode).toBe(422);
+    expect((await call('vendedor', 'GET', 'ventas')).statusCode).toBe(422);
+  });
+
   it('anular: 200; la segunda vez 409; sin venta.anular 403; sin motivo 422', async () => {
     const sale = await newSale();
     expect(

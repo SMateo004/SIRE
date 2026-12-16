@@ -31,7 +31,7 @@ import { MfaService } from './mfa.service.js';
 import { normalizePassword, type PasswordIssue, PasswordPolicy } from './password-policy.js';
 import { type ClientMeta, type IssuedTokens, SessionService } from './session.service.js';
 
-const ISSUE_MESSAGES: Record<PasswordIssue, string> = {
+export const ISSUE_MESSAGES: Record<PasswordIssue, string> = {
   TOO_SHORT: 'Debe tener al menos 12 caracteres.',
   TOO_LONG: 'Debe tener como máximo 128 caracteres.',
   SAME_AS_CURRENT: 'Debe ser distinta de la actual.',
@@ -55,6 +55,7 @@ export async function assertAdminCanLogIn(tx: Transaction, organizationId: strin
     join ${role} on ${role.id} = ${userRoleAssignment.roleId}
     where ${appUser.organizationId} = ${organizationId}
       and ${role.systemKey} = ${ADMIN_ROLE_KEY}
+      and not ${appUser.isSupport}
       and (${appUser.status} = 'ACTIVE'
            or (${appUser.status} = 'PENDING_PASSWORD_CHANGE'
                and (${appUser.passwordExpiresAt} is null or ${appUser.passwordExpiresAt} > now())))
@@ -267,7 +268,9 @@ export class PasswordService {
     await this.confirmCurrentPassword(actor, normalizePassword(actorPassword), meta);
 
     const target = await loadAccountState(this.db, targetId).catch(() => null);
-    if (!target || target.organizationId !== actor.organizationId) throw new NotFoundException();
+    if (!target || target.organizationId !== actor.organizationId || target.isSupport) {
+      throw new NotFoundException();
+    }
     if (target.id === actor.id) {
       throw new ConflictException('Para tu propia cuenta usa el cambio de contraseña.');
     }

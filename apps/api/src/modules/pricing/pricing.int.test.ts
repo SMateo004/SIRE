@@ -63,6 +63,18 @@ describe('F13: precio aprobado del producto', () => {
     expect(foreign.statusCode).toBe(404);
   });
 
+  it('el historial de un producto que no existe, o de otra organización, da 404', async () => {
+    const [other] = await f.q<{ id: string }>(
+      "insert into product (organization_id, sku, name) values ($1, 'AJENO-2', 'Ajeno 2') returning id",
+      [f.otherOrgId],
+    );
+    for (const id of [other!.id, '018f0000-0000-7000-8000-00000000dead']) {
+      expect((await f.request('GET', `/api/v1/productos/${id}/precios`, admin)).statusCode).toBe(
+        404,
+      );
+    }
+  });
+
   it('fijar el precio lo vuelve vendible, queda en el historial y en la auditoría', async () => {
     const res = await f.request('POST', `/api/v1/productos/${productId}/precio`, admin, {
       price: '150',
@@ -135,6 +147,77 @@ describe('F13: precio aprobado del producto', () => {
       totals: { total: '160.5000' },
       payment: { change: '39.5000' },
     });
+  });
+
+  it('bajo el margen mínimo avisa con el margen por sucursal y aprueba solo con confirmación', async () => {
+    // Costo promedio 80 en SC1 (la compra de arriba) y mínimo global 10 %: con 90 Bs el margen
+    // después de IVA e IT es negativo.
+    const preview = await f.request('POST', `/api/v1/productos/${productId}/precio/vista`, admin, {
+      price: '90',
+    });
+    expect(preview.statusCode, preview.body).toBe(200);
+    const seen = preview.json<{
+      belowMinimum: boolean;
+      branches: { branchId: string; belowMinimum: boolean; unitCost?: string; margin?: string }[];
+    }>();
+    expect(seen.belowMinimum).toBe(true);
+    expect(seen.branches).toEqual([
+      expect.objectContaining({ branchId: SC1.id, belowMinimum: true, unitCost: '80.0000' }),
+    ]);
+    expect(Number(seen.branches[0]!.margin)).toBeLessThan(0);
+
+    // Sin margen.ver la vista previa no responde: probar precios revelaría el costo.
+    const [role] = await f.q<{ id: string }>(
+      "insert into role (organization_id, name, scope) values ($1, 'Precios sin margen', 'ORGANIZATION') returning id",
+      [ORG],
+    );
+    await f.q(
+      "insert into role_permission (role_id, permission_key) values ($1, 'precio.editar'), ($1, 'producto.ver')",
+      [role!.id],
+    );
+    const pricer = (await f.login((await f.createUser(role!.id, null)).username)).token;
+    const blind = await f.request('POST', `/api/v1/productos/${productId}/precio/vista`, pricer, {
+      price: '90',
+    });
+    expect(blind.statusCode).toBe(403);
+
+    const url = `/api/v1/productos/${productId}/precio`;
+    const refused = await f.request('POST', url, admin, { price: '90' });
+    expect(refused.statusCode, refused.body).toBe(422);
+    expect(refused.json()).toMatchObject({ error: { code: 'PRICE_BELOW_MINIMUM' } });
+    expect(refused.body).toContain('Confirma para aprobarlo igual');
+    const before = await f.q<{ n: string }>(
+      'select count(*)::text as n from price_history where product_id = $1',
+      [productId],
+    );
+
+    const confirmed = await f.request('POST', url, admin, {
+      price: '90',
+      reason: 'Liquidación',
+      confirmBelowMinimum: true,
+    });
+    expect(confirmed.statusCode, confirmed.body).toBe(201);
+    expect(confirmed.json()).toMatchObject({
+      price: '90.0000',
+      assessment: { belowMinimum: true },
+    });
+    const after = await f.q<{ n: string }>(
+      'select count(*)::text as n from price_history where product_id = $1',
+      [productId],
+    );
+    expect(Number(after[0]!.n)).toBe(Number(before[0]!.n) + 1);
+    const [audit] = await f.q<{ after: Record<string, unknown> }>(
+      "select after from audit_event where entity_id = $1 and action = 'price.changed' order by occurred_at desc limit 1",
+      [productId],
+    );
+    expect(audit!.after).toMatchObject({
+      price: '90.0000',
+      belowMinimum: true,
+      belowMinimumBranchIds: [SC1.id],
+    });
+    // La auditoría no lleva costos ni márgenes (ADR-007): con el margen se despejaría el costo.
+    expect(audit!.after).not.toHaveProperty('margins');
+    expect(JSON.stringify(audit!.after)).not.toContain('80.0000');
   });
 
   it('un producto sin precio aprobado sigue sin venderse (409)', async () => {

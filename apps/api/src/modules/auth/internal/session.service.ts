@@ -1,5 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { authSession, type Database, refreshToken, type Transaction } from '@sisrep/db';
+import {
+  authSession,
+  type Database,
+  platformAdmin,
+  refreshToken,
+  type Transaction,
+} from '@sisrep/db';
 import type { TokenScope } from '@sisrep/shared';
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import { AuditService } from '../../../infra/audit/index.js';
@@ -9,7 +15,12 @@ import { AuthPolicyService } from './auth-policy.js';
 import { generateRefreshToken, hashRefreshToken } from './refresh-token.js';
 import { ACCESS_TOKEN_TTL_SECONDS, TokenService } from './token.service.js';
 
+// ADR-039: una sesión de soporte dura poco y no se refresca.
+export const SUPPORT_SESSION_SECONDS = 30 * 60;
+
 export interface IssuedTokens {
+  // De quién es el token: la web elige con esto qué mostrar.
+  kind: 'platform' | 'store';
   sessionId: string;
   accessToken: string;
   expiresIn: number;
@@ -75,15 +86,44 @@ export class SessionService {
     mfaVerified = false,
   ): Promise<IssuedTokens> {
     const scope = scopeFor(account, mfaVerified);
-    const accessToken = await this.tokens.sign({
-      sub: account.id,
-      org: account.organizationId,
-      sid: sessionId,
-      branch: branchId,
-      pv: account.permVersion,
-      scope,
-    });
-    return { sessionId, accessToken, expiresIn: ACCESS_TOKEN_TTL_SECONDS, scope };
+    // Sin refresh, el access token del soporte dura lo que dura su sesión.
+    const expiresIn = account.isSupport ? SUPPORT_SESSION_SECONDS : ACCESS_TOKEN_TTL_SECONDS;
+    const accessToken = await this.tokens.sign(
+      {
+        sub: account.id,
+        org: account.organizationId,
+        sid: sessionId,
+        branch: branchId,
+        pv: account.permVersion,
+        scope,
+      },
+      expiresIn,
+    );
+    return { kind: 'store', sessionId, accessToken, expiresIn, scope };
+  }
+
+  // Sesión de soporte (ADR-039): corta, sin refresh y atada al admin de plataforma que la abrió.
+  async createSupport(
+    tx: Transaction,
+    account: AccountState,
+    branchId: string | null,
+    support: { platformAdminId: string; reason: string },
+    meta: ClientMeta,
+  ): Promise<IssuedTokens> {
+    const [session] = await tx
+      .insert(authSession)
+      .values({
+        userId: account.id,
+        activeBranchId: branchId,
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+        absoluteExpiresAt: sql`now() + make_interval(secs => ${SUPPORT_SESSION_SECONDS})`,
+        mfaVerifiedAt: sql`now()`,
+        platformAdminId: support.platformAdminId,
+        supportReason: support.reason,
+      })
+      .returning({ id: authSession.id });
+    return this.accessToken(account, session!.id, branchId, true);
   }
 
   // Rotación (ADR-005 §2). El refresh se marca usado con un UPDATE condicional: si no actualiza
@@ -159,14 +199,22 @@ export class SessionService {
         absoluteExpiresAt: authSession.absoluteExpiresAt,
         revokedAt: authSession.revokedAt,
         mfaVerifiedAt: authSession.mfaVerifiedAt,
+        platformAdminId: authSession.platformAdminId,
+        platformAdminStatus: platformAdmin.status,
       })
       .from(authSession)
+      .leftJoin(platformAdmin, eq(platformAdmin.id, authSession.platformAdminId))
       .where(eq(authSession.id, sessionId));
     if (!row || row.revokedAt) return null;
     const now = Date.now();
     if (row.absoluteExpiresAt.getTime() <= now) return null;
     const account = await loadAccountState(db, row.userId);
     if (!account || account.status === 'DISABLED') return null;
+    // Tienda suspendida: no opera nadie, ni el soporte.
+    if (account.organizationStatus !== 'ACTIVE') return null;
+    // El usuario de soporte solo existe dentro de una sesión abierta por un admin de plataforma
+    // vigente.
+    if (account.isSupport && row.platformAdminStatus !== 'ACTIVE') return null;
     const policy = await this.policies.get(account.organizationId);
     if (row.lastSeenAt.getTime() + policy.idleMinutes * 60_000 <= now) return null;
     return { ...row, account };

@@ -9,6 +9,7 @@ import { QuotesService } from './quotes.service.js';
 import { CashController } from './cash.controller.js';
 import { CashCloseService } from './cash-close.service.js';
 import { DailyReportService } from './daily-report.service.js';
+import { MarginPreviewService } from './margin-preview.service.js';
 import { ReportsController } from './reports.controller.js';
 import { SalesController } from './sales.controller.js';
 import { SalesService } from './sales.service.js';
@@ -25,9 +26,12 @@ const systemClock: SalesClock = { now: () => new Date() };
     DailyReportService,
     CashCloseService,
     QuotesService,
+    MarginPreviewService,
     { provide: SALES_UNIT_OF_WORK, useClass: PostgresSalesUnitOfWork },
     { provide: SALES_CLOCK, useValue: systemClock },
     { provide: SALES_CATALOG_FACTORY, useFactory: pricedCatalog, inject: [PricingService] },
   ],
+  // La vista previa del margen la usa el alta de producto en un paso (catálogo).
+  exports: [MarginPreviewService],
 })
 export class SalesModule {}

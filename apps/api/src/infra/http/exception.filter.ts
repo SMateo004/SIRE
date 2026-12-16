@@ -19,6 +19,11 @@ function clientErrorStatus(exception: unknown): number | undefined {
     : undefined;
 }
 
+// Errores 500 desde que arrancó el proceso: cada línea de error lleva el número, y pnpm estado cuenta
+// las líneas de los últimos días (docs/monitoreo.md).
+let serverErrorCount = 0;
+export const serverErrors = (): number => serverErrorCount;
+
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
   constructor(private readonly logger: Logger) {}
@@ -54,9 +59,14 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
     if (status >= 500) {
       // La traza completa queda solo en el log del servidor, ligada al requestId.
-      this.logger.error({ err: exception, requestId: request.id }, INTERNAL_ERROR_MESSAGE);
+      serverErrorCount += 1;
+      this.logger.error(
+        { err: exception, requestId: request.id, errorCount: serverErrorCount },
+        INTERNAL_ERROR_MESSAGE,
+      );
     }
 
-    void reply.status(status).send(body);
+    // Una ruta que declara otro Content-Type (la impresión en HTML) ya lo dejó puesto: el error es JSON.
+    void reply.status(status).type('application/json; charset=utf-8').send(body);
   }
 }

@@ -1,0 +1,48 @@
+/* Variante A «Sobria»: la paleta azul de hoy, más aire y jerarquía; Segoe UI a 16 px.
+   Maqueta para las capturas: se inyecta sobre la hoja real (los selectores [class*=...] apuntan a
+   los nombres de los módulos CSS). No es código de la aplicación. */
+:root {
+  --font-sans: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --text-md: 1rem;
+  --text-lg: 1.25rem;
+  --text-xl: 1.75rem;
+  --color-bg: #eef1f5;
+  --color-accent: #1d4f91;
+  --color-accent-hover: #163d70;
+  --color-focus: #1d4f91;
+  --radius-md: 0.5rem;
+}
+[class*='_header_'] {
+  box-shadow: 0 1px 3px rgb(16 24 40 / 10%);
+  border-bottom-color: transparent;
+}
+[class*='_link_'] {
+  font-weight: 600;
+}
+[class*='_link_'][aria-current='page'] {
+  border-radius: 999px;
+}
+[class*='_card_'] {
+  border-color: transparent;
+  box-shadow: 0 1px 3px rgb(16 24 40 / 12%);
+  padding: 1.25rem;
+}
+[class*='_price_'] {
+  font-size: 1.75rem;
+  color: var(--color-accent);
+  font-variant-numeric: tabular-nums;
+}
+[class*='_total_'] {
+  font-size: 2rem;
+  font-variant-numeric: tabular-nums;
+}
+table th {
+  background: #f6f8fb;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+td {
+  font-variant-numeric: tabular-nums;
+}

@@ -20,6 +20,7 @@ const EXPECTED_TABLES = [
   'cash_close',
   'category',
   'cost_history',
+  'document_counter',
   'idempotency_key',
   'import_apply_job',
   'import_batch',
@@ -33,6 +34,12 @@ const EXPECTED_TABLES = [
   'organization',
   'organization_setting',
   'permission',
+  'platform_admin',
+  'platform_admin_mfa',
+  'platform_audit_event',
+  'platform_recovery_code',
+  'platform_refresh_token',
+  'platform_session',
   'price_history',
   'product',
   'product_branch',
@@ -56,6 +63,9 @@ const EXPECTED_TABLES = [
   'stock_balance',
   'stock_movement',
   'tax_rule',
+  'transfer',
+  'transfer_difference',
+  'transfer_item',
   'unit',
   'user_mfa',
   'user_mfa_recovery_code',
@@ -257,7 +267,7 @@ describe('esquema base (migraciones 0000–0004)', () => {
     });
   });
 
-  it('el slug de la organización es único, opcional y en minúsculas con guiones (0004)', async () => {
+  it('el slug de la organización es único, obligatorio y en minúsculas con guiones (0004, 0033)', async () => {
     await withClient(db, 'app_rw', async (c) => {
       await c.query("insert into organization (name, slug) values ('Con slug', 'repuestos-sc')");
       await c.query("insert into organization (name) values ('Sin slug'), ('Sin slug 2')");
@@ -341,7 +351,7 @@ describe('esquema base (migraciones 0000–0004)', () => {
       f = await withClient(db, 'app_rw', insertRbacFixture);
     });
 
-    it('siembra los permisos con su alcance (49 de 0003, caja.cerrar de 0020 e importacion.revertir de 0023)', async () => {
+    it('siembra los permisos con su alcance (49 de 0003, caja.cerrar de 0020, importacion.revertir de 0023, transferencia.ver de 0030 y transferencia.resolver de 0031)', async () => {
       const rows = await withClient(db, 'app_rw', async (c) => {
         const r = await c.query<{ scope: string; n: string }>(
           'select scope, count(*) as n from permission group by scope order by scope',
@@ -350,7 +360,7 @@ describe('esquema base (migraciones 0000–0004)', () => {
       });
       expect(rows).toEqual([
         { scope: 'ORGANIZATION', n: '31' },
-        { scope: 'BRANCH', n: '20' },
+        { scope: 'BRANCH', n: '22' },
       ]);
     });
 
@@ -485,7 +495,7 @@ describe('esquema base (migraciones 0000–0004)', () => {
     // runMigrations sigue hasta la última: desde 0017, producto.ver y cliente.gestionar llegan por los
     // roles de organización "Consulta de catálogo" y "Clientes", que no son de sistema.
     expect(roles).toEqual([
-      { name: 'Admin', scope: 'ORGANIZATION', system_key: 'ADMIN', permissions: 51 },
+      { name: 'Admin', scope: 'ORGANIZATION', system_key: 'ADMIN', permissions: 53 },
       { name: 'Almacenista', scope: 'BRANCH', system_key: null, permissions: 4 },
       { name: 'Clientes', scope: 'ORGANIZATION', system_key: null, permissions: 1 },
       { name: 'Consulta de catálogo', scope: 'ORGANIZATION', system_key: null, permissions: 1 },

@@ -34,10 +34,14 @@ import {
   kardexQuery,
   kardexResponse,
   stockQuery,
+  relocationBody,
+  relocationResponse,
+  zonesQuery,
+  zonesResponse,
   stockResponse,
 } from './schemas.js';
-import { decodeStockCursor } from './stock-cursor.js';
-import { StockService } from './stock.service.js';
+import { decodeStockPageCursor } from './stock-cursor.js';
+import { StockService, stockFilterPrint } from './stock.service.js';
 
 // Costos: el interceptor quita estos campos de toda respuesta si el usuario no tiene
 // producto.ver_costo (ADR-006 §4). No viajan ni en nulo.
@@ -56,6 +60,22 @@ export class StockController {
     private readonly audit: AuditService,
     @Inject(DATABASE) private readonly db: Database,
   ) {}
+
+  @Get('ubicaciones')
+  @RequirePermission('producto.ver')
+  @ApiDoc({
+    summary: 'Zonas de una sucursal y cuántos productos hay en cada una (para elegir ubicación)',
+    tags: ['inventario'],
+    query: zonesQuery,
+    responses: { 200: { description: 'Zonas por código', schema: zonesResponse } },
+  })
+  async zones(
+    @Query(new ZodPipe(zonesQuery)) query: z.infer<typeof zonesQuery>,
+    @Req() request: FastifyRequest,
+  ): Promise<z.infer<typeof zonesResponse>> {
+    const { account } = authOf(request);
+    return { items: await this.stock.listZones(account.organizationId, query.branchId) };
+  }
 
   @Get()
   @RequirePermission('stock.ver')
@@ -84,8 +104,14 @@ export class StockController {
         { path: 'cursor', message: 'Con productId no hay paginación: sin cursor ni limit' },
       ]);
     }
-    const after = query.cursor === undefined ? null : decodeStockCursor(query.cursor);
-    if (query.cursor !== undefined && after === null) {
+    const after = query.cursor === undefined ? null : decodeStockPageCursor(query.cursor);
+    // Un cursor de otro orden o de otros filtros tampoco vale: la página siguiente sería otra lista.
+    const stale =
+      after !== null &&
+      (after.sort !== (query.sort ?? 'product') ||
+        after.dir !== (query.dir ?? 'asc') ||
+        after.filter !== stockFilterPrint(query));
+    if (query.cursor !== undefined && (after === null || stale)) {
       throw new PublicHttpError(
         HttpStatus.UNPROCESSABLE_ENTITY,
         'INVALID_CURSOR',
@@ -106,6 +132,74 @@ export class StockController {
       productId: query.productId,
       ...(query.limit === undefined ? {} : { limit: query.limit }),
       after,
+      q: query.q,
+      location: query.location,
+      inStock: query.inStock,
+      sort: query.sort,
+      dir: query.dir,
+    });
+  }
+
+  @Post('reubicaciones')
+  @RequirePermission('stock.reubicar')
+  @HttpCode(201)
+  @ApiDoc({
+    summary:
+      'Reubica un producto en otra zona de la sucursal (D-07): con stock, dos movimientos RELOCATION en el kardex; siempre auditada',
+    tags: ['inventario'],
+    body: relocationBody,
+    responses: {
+      201: { description: 'Producto reubicado', schema: relocationResponse },
+      404: {
+        description:
+          'El producto o la sucursal no existen, o no tiene stock.reubicar en la sucursal',
+      },
+      409: { description: 'Ya está en esa zona (SAME_LOCATION)' },
+      422: { description: 'El producto no tiene ubicación en la sucursal (LOCATION_REQUIRED)' },
+    },
+  })
+  async relocate(
+    @Body(new ZodPipe(relocationBody)) body: z.infer<typeof relocationBody>,
+    @Req() request: FastifyRequest,
+  ): Promise<z.infer<typeof relocationResponse>> {
+    const auth = authOf(request);
+    await this.permissions.requireInBranch(auth, 'stock.reubicar', body.branchId);
+    return this.db.transaction(async (tx) => {
+      const moved = await this.stock.relocate(tx, {
+        organizationId: auth.account.organizationId,
+        branchId: body.branchId,
+        productId: body.productId,
+        location: body.location,
+        reason: body.reason,
+        userId: auth.account.id,
+      });
+      await this.audit.record(tx, {
+        action: 'stock.relocated',
+        entityType: 'product_branch',
+        entityId: moved.productBranchId,
+        before: {
+          productId: body.productId,
+          branchId: body.branchId,
+          location: moved.from,
+          quantity: moved.quantity,
+        },
+        after: {
+          productId: body.productId,
+          branchId: body.branchId,
+          location: moved.to,
+          quantity: moved.quantity,
+        },
+        reason: body.reason,
+        branchId: body.branchId,
+      });
+      return {
+        productId: body.productId,
+        branchId: body.branchId,
+        from: moved.from,
+        to: moved.to,
+        quantity: moved.quantity,
+        movementIds: moved.movementIds,
+      };
     });
   }
 
@@ -233,7 +327,7 @@ export class ProductKardexController {
     return {
       productId: params.id,
       branchId,
-      stock: await this.stock.availableStock(params.id, branchId),
+      stock: await this.stock.availableStock(organizationId, params.id, branchId),
       movements: await this.stock.kardex(organizationId, params.id, branchId),
     };
   }

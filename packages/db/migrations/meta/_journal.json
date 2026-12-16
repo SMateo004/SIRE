@@ -183,6 +183,62 @@
       "when": 1795571317341,
       "tag": "0025_import_job_kind",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1795723408685,
+      "tag": "0026_import_new_vehicles",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796245301002,
+      "tag": "0027_catalog_names_icu",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1796253465517,
+      "tag": "0028_product_created_by",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796256680758,
+      "tag": "0029_stock_relocation",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1796440375378,
+      "tag": "0030_transfers",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1796448124596,
+      "tag": "0031_transfer_differences",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1796562563782,
+      "tag": "0032_stock_list_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1796915202696,
+      "tag": "0033_platform_multi_store",
+      "breakpoints": true
     }
   ]
 }

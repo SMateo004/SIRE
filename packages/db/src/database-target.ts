@@ -41,3 +41,15 @@ export function announceDatabaseTarget(
     );
   }
 }
+
+/**
+ * La URL del mismo servidor y base, con otro usuario y contraseña. En Render solo existe la URL del
+ * administrador de la base: las de app_owner y app_rw se arman con esto (PD-18). Conserva el host,
+ * el puerto, la base y los parámetros (sslmode).
+ */
+export function roleDatabaseUrl(adminUrl: string, role: string, password: string): string {
+  const url = new URL(adminUrl);
+  url.username = encodeURIComponent(role);
+  url.password = encodeURIComponent(password);
+  return url.toString();
+}

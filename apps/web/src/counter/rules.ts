@@ -1,4 +1,4 @@
-import { allocateExtraCosts, money, realUnitCosts } from '@sisrep/shared';
+import { allocateExtraCosts, money, MoneyDecimal, realUnitCosts } from '@sisrep/shared';
 import { ApiError } from '../api/errors';
 
 // Reglas de la interfaz del mostrador. Solo ordenan lo que se muestra: quien hace cumplir permisos,
@@ -10,39 +10,72 @@ export type CounterPath =
   | '/venta'
   | '/cotizacion'
   | '/compra'
+  | '/transferencias'
   | '/productos'
   | '/stock'
   | '/caja'
+  | '/ventas'
   | '/configuracion'
-  | '/importacion';
+  | '/importacion'
+  | '/usuarios'
+  | '/roles'
+  | '/auditoria'
+  | '/atributos';
 
 export interface CounterScreen {
   path: CounterPath;
   title: string;
 }
 
-type Need = { all: readonly string[] } | { any: readonly string[] };
+type Need =
+  | { all: readonly string[] }
+  | { any: readonly string[] }
+  | { all: readonly string[]; any: readonly string[] };
 
 const SCREENS: readonly (CounterScreen & { need: Need })[] = [
   { path: '/buscar', title: 'Buscar repuestos', need: { all: ['producto.ver'] } },
   { path: '/venta', title: 'Venta rápida', need: { all: ['producto.ver', 'venta.crear'] } },
   { path: '/cotizacion', title: 'Cotización', need: { all: ['producto.ver', 'venta.crear'] } },
-  // La API pide los tres permisos para registrar una compra (A-M18).
+  // La API pide los tres permisos para registrar una compra (A-M18) y compra.recepcionar en la
+  // sucursal; /auth/me da los permisos de la sucursal activa (auditoría de flujos admin).
   {
     path: '/compra',
     title: 'Compra',
-    need: { all: ['producto.ver', 'compra.crear', 'compra.registrar_costo', 'compra.confirmar'] },
+    need: {
+      all: [
+        'producto.ver',
+        'compra.crear',
+        'compra.registrar_costo',
+        'compra.confirmar',
+        'compra.recepcionar',
+      ],
+    },
+  },
+  {
+    path: '/transferencias',
+    title: 'Transferencias',
+    need: { all: ['transferencia.ver'] },
   },
   { path: '/productos', title: 'Productos', need: { any: ['producto.crear', 'producto.editar'] } },
   { path: '/stock', title: 'Stock por sucursal', need: { all: ['stock.ver'] } },
   // Solo lectura: ventas del día y cierre de caja.
   { path: '/caja', title: 'Caja del día', need: { all: ['reporte.ver'] } },
+  // Encontrar la venta pide venta.crear en su sucursal (GET /ventas?numero=, PD-13).
+  {
+    path: '/ventas',
+    title: 'Anular o devolver',
+    need: { all: ['venta.crear'], any: ['venta.anular', 'venta.devolver'] },
+  },
   {
     path: '/configuracion',
     title: 'Configuración',
     need: { any: ['configuracion.gestionar', 'tipo_cambio.gestionar', 'precio.editar'] },
   },
   { path: '/importacion', title: 'Importación', need: { all: ['importacion.ejecutar'] } },
+  { path: '/usuarios', title: 'Usuarios', need: { all: ['usuario.gestionar'] } },
+  { path: '/roles', title: 'Roles y permisos', need: { all: ['rol.gestionar'] } },
+  { path: '/auditoria', title: 'Auditoría', need: { all: ['auditoria.ver'] } },
+  { path: '/atributos', title: 'Atributos', need: { all: ['atributo.gestionar'] } },
 ];
 
 export const COUNTER_TITLES = Object.fromEntries(SCREENS.map((s) => [s.path, s.title])) as Record<
@@ -51,9 +84,8 @@ export const COUNTER_TITLES = Object.fromEntries(SCREENS.map((s) => [s.path, s.t
 >;
 
 const meets = (permissions: readonly string[], need: Need) =>
-  'all' in need
-    ? need.all.every((p) => permissions.includes(p))
-    : need.any.some((p) => permissions.includes(p));
+  ('all' in need ? need.all.every((p) => permissions.includes(p)) : true) &&
+  ('any' in need ? need.any.some((p) => permissions.includes(p)) : true);
 
 /** Las pantallas que el usuario puede usar, en el orden del menú. */
 export function screensFor(permissions: readonly string[]): CounterScreen[] {
@@ -94,6 +126,33 @@ export function canCloseCash(permissions: readonly string[]): boolean {
   return permissions.includes('caja.cerrar');
 }
 
+export function canVoidSale(permissions: readonly string[]): boolean {
+  return permissions.includes('venta.anular');
+}
+
+export function canReturnSale(permissions: readonly string[]): boolean {
+  return permissions.includes('venta.devolver');
+}
+
+/**
+ * Lo que queda por devolver de cada línea: lo vendido menos lo ya devuelto. Solo ordena la pantalla;
+ * la API vuelve a comprobarlo (RETURN_EXCEEDS_SOLD).
+ */
+export function returnableByLine(sale: {
+  lines: readonly { id: string; quantity: number }[];
+  returns: readonly { items: readonly { saleItemId: string; quantity: number }[] }[];
+}): Map<string, number> {
+  const returned = new Map<string, number>();
+  for (const ret of sale.returns) {
+    for (const item of ret.items) {
+      returned.set(item.saleItemId, (returned.get(item.saleItemId) ?? 0) + item.quantity);
+    }
+  }
+  return new Map(
+    sale.lines.map((line) => [line.id, Math.max(0, line.quantity - (returned.get(line.id) ?? 0))]),
+  );
+}
+
 /**
  * Bolivianos escritos en la caja ("1.234,5", "1234.50", "90") → "1234.50"; null si no es un importe
  * con hasta 2 decimales.
@@ -126,6 +185,7 @@ export function configSections(permissions: readonly string[]) {
     margins: has('precio.editar') && has('margen.ver'),
     alertSwitch: has('configuracion.gestionar') && has('margen.ver'),
     taxes: has('configuracion.gestionar'),
+    rules: has('configuracion.gestionar'),
     exchangeRate: has('tipo_cambio.gestionar'),
   };
 }
@@ -212,7 +272,18 @@ export function percentToRate(percent: string): string | null {
   return money(text).div(100).toFixed(4);
 }
 
-/** "0.2500" → "25". */
+/** "0.2500" → "25". Con MoneyDecimal: un margen puede ser negativo (precio bajo el costo). */
 export function rateToPercent(rate: string): string {
-  return money(rate).times(100).toFixed();
+  return new MoneyDecimal(rate).times(100).toFixed();
+}
+
+/**
+ * Importe escrito en el mostrador ("156,25", "1.234,5" o "156.25") → texto de la API con punto, o
+ * null si no es un importe mayor que 0 con hasta 4 decimales.
+ */
+export function moneyInput(text: string): string | null {
+  const clean = text.trim().replace(/\s/g, '');
+  const normalized = clean.includes(',') ? clean.replace(/\./g, '').replace(',', '.') : clean;
+  if (!/^\d{1,12}(\.\d{1,4})?$/.test(normalized) || /^0+(\.0+)?$/.test(normalized)) return null;
+  return normalized.replace(/^0+(?=\d)/, '');
 }

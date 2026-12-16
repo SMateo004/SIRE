@@ -11,6 +11,7 @@ import { Notice } from '../../design/Notice';
 import { setAccessToken } from '../../session/access-token';
 import { authedRequest } from '../../session/authed-request';
 import { announceRenewal } from '../../session/tab-sync';
+import { authPath } from '../../session/auth-path';
 import styles from './VerifyMfaScreen.module.css';
 
 const tokenResponse = z.object({ accessToken: z.string(), scope: z.enum(TOKEN_SCOPES) });
@@ -70,7 +71,7 @@ export function VerifyMfaScreen() {
     setNotice('');
     setSubmitting(true);
     try {
-      const { accessToken, scope } = await authedRequest('/auth/mfa/verify', {
+      const { accessToken, scope } = await authedRequest(authPath('/mfa/verify'), {
         method: 'POST',
         schema: tokenResponse,
         body: mode === 'totp' ? { code: parsed.data } : { recoveryCode: parsed.data },

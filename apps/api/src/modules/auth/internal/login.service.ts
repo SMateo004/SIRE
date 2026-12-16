@@ -1,15 +1,15 @@
 import { Inject, Injectable, type OnModuleInit } from '@nestjs/common';
-import { appUser, type Database, organization } from '@sisrep/db';
+import { appUser, type Database, organization, platformAdmin } from '@sisrep/db';
 import { randomBytes } from 'node:crypto';
 import { and, eq, sql } from 'drizzle-orm';
 import { AuditService } from '../../../infra/audit/index.js';
 import { PasswordHasher } from '../../../infra/crypto/index.js';
 import { DATABASE } from '../../../infra/database/index.js';
-import { PublicHttpError } from '../../../infra/http/index.js';
 import { defaultBranchId, loadAccountState } from './account-state.js';
 import { AuthPolicyService } from './auth-policy.js';
 import { CredentialAttempts, LOGIN_ATTEMPT_REASONS, loginFailed } from './credential-attempts.js';
 import { normalizePassword } from './password-policy.js';
+import { PlatformSessionService } from './platform-session.service.js';
 import { type ClientMeta, type IssuedTokens, SessionService } from './session.service.js';
 
 export { LOGIN_ATTEMPT_REASONS, LoginThrottledError, loginFailed } from './credential-attempts.js';
@@ -32,6 +32,7 @@ export class LoginService implements OnModuleInit {
     private readonly policies: AuthPolicyService,
     private readonly attempts: CredentialAttempts,
     private readonly sessions: SessionService,
+    private readonly platformSessions: PlatformSessionService,
     private readonly audit: AuditService,
   ) {}
 
@@ -45,6 +46,8 @@ export class LoginService implements OnModuleInit {
     return this.hasher.verify(passwordHash ?? this.dummyHash, normalizePassword(password));
   }
 
+  // Un solo formulario (ADR-039). Sin código de tienda se prueba primero como admin de plataforma;
+  // con código, como usuario de esa tienda. Todo rechazo responde lo mismo.
   async login(input: LoginInput, meta: ClientMeta): Promise<IssuedTokens> {
     const organizationId = await this.resolveOrganization(input.organization);
     const policy = await this.policies.get(organizationId);
@@ -57,6 +60,12 @@ export class LoginService implements OnModuleInit {
 
     // 2. Verificación, fuera de la transacción: siempre se verifica una contraseña, exista o no el
     //    usuario.
+    const platform =
+      input.organization === undefined ? await this.platformCandidate(input.username) : null;
+    // La misma cantidad de verificaciones exista o no la cuenta: la de plataforma (o su relleno) y,
+    // si hay una tienda que probar, la de la tienda (o su relleno).
+    const platformOk =
+      platform !== null && (await this.verifyOrDummy(platform.admin?.passwordHash, input.password));
     const [user] = organizationId
       ? await this.db
           .select({
@@ -69,17 +78,23 @@ export class LoginService implements OnModuleInit {
           .where(
             and(
               eq(appUser.organizationId, organizationId),
+              eq(appUser.isSupport, false),
               sql`lower(${appUser.username}) = lower(${input.username})`,
+              sql`exists (select 1 from ${organization} where ${organization.id} = ${appUser.organizationId} and ${organization.status} = 'ACTIVE')`,
             ),
           )
       : [];
-    const passwordOk = await this.verifyOrDummy(user?.passwordHash, input.password);
+    const passwordOk =
+      organizationId !== null || platform === null
+        ? await this.verifyOrDummy(user?.passwordHash, input.password)
+        : false;
+    const admin = platform?.admin;
+    if (admin && platformOk && admin.status !== 'DISABLED' && !isExpiredTemporary(admin)) {
+      return this.platformSessions.signIn(admin.id, attemptId, meta);
+    }
     // ADR-024 §3: el vencimiento se mira recién después del hash, para que el tiempo de una temporal
     // vencida sea el mismo que el de una contraseña incorrecta.
-    const expired =
-      user?.status === 'PENDING_PASSWORD_CHANGE' &&
-      user.passwordExpiresAt !== null &&
-      user.passwordExpiresAt.getTime() <= Date.now();
+    const expired = user !== undefined && isExpiredTemporary(user);
     const reason = !user
       ? LOGIN_ATTEMPT_REASONS.unknownUser
       : user.status === 'DISABLED'
@@ -146,24 +161,38 @@ export class LoginService implements OnModuleInit {
     });
   }
 
-  // Con una sola organización, el servidor la resuelve; con más de una, el login exige su slug.
-  // Un slug desconocido sigue el camino del usuario inexistente (mismo 401).
+  // null si no hay admins de plataforma: entonces el login es exactamente el de una tienda.
+  private async platformCandidate(username: string) {
+    const [any] = await this.db.select({ id: platformAdmin.id }).from(platformAdmin).limit(1);
+    if (!any) return null;
+    const [admin] = await this.db
+      .select({
+        id: platformAdmin.id,
+        passwordHash: platformAdmin.passwordHash,
+        status: platformAdmin.status,
+        passwordExpiresAt: platformAdmin.passwordExpiresAt,
+      })
+      .from(platformAdmin)
+      .where(sql`lower(${platformAdmin.username}) = lower(${username})`);
+    return { admin };
+  }
+
+  // Con código, esa tienda. Sin código, la única que haya; con varias, ninguna (el mismo 401 que un
+  // usuario que no existe: no se revela cuántas tiendas hay ni cuáles).
   private async resolveOrganization(slug: string | undefined): Promise<string | null> {
     const orgs = await this.db
-      .select({ id: organization.id, slug: organization.slug })
-      .from(organization)
-      .limit(2);
-    if (orgs.length === 1) {
-      return slug === undefined || orgs[0]!.slug === slug ? orgs[0]!.id : null;
-    }
-    if (orgs.length === 0) return null;
-    if (slug === undefined) {
-      throw new PublicHttpError(400, 'ORGANIZATION_REQUIRED', 'Indica la organización.');
-    }
-    const [match] = await this.db
       .select({ id: organization.id })
       .from(organization)
-      .where(eq(organization.slug, slug));
-    return match?.id ?? null;
+      .where(slug === undefined ? undefined : eq(organization.slug, slug))
+      .limit(2);
+    return orgs.length === 1 ? orgs[0]!.id : null;
   }
+}
+
+function isExpiredTemporary(account: { status: string; passwordExpiresAt: Date | null }): boolean {
+  return (
+    account.status === 'PENDING_PASSWORD_CHANGE' &&
+    account.passwordExpiresAt !== null &&
+    account.passwordExpiresAt.getTime() <= Date.now()
+  );
 }

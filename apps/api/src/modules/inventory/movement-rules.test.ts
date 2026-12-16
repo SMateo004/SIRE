@@ -28,3 +28,12 @@ describe('signo de los movimientos del kardex', () => {
     expect(() => signedQuantity('SALE_EXIT', 'abc')).toThrow();
   });
 });
+
+describe('salidas con signo equivocado (OLEADA 5)', () => {
+  it('las salidas de traslado y tránsito rechazan una cantidad negativa', () => {
+    expect(() => signedQuantity('TRANSFER_OUT', '-5')).toThrow();
+    expect(() => signedQuantity('TRANSIT_OUT', '-5')).toThrow();
+    expect(() => signedQuantity('SALE_EXIT', '-5')).toThrow();
+    expect(signedQuantity('TRANSFER_OUT', '5')).toBe('-5');
+  });
+});

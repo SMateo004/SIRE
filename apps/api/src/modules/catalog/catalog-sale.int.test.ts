@@ -93,7 +93,11 @@ describe('venta con el margen mínimo del catálogo', () => {
     });
     ok(purchase, 201);
     ok(
-      await f.request('POST', `/api/v1/productos/${productId}/precio`, admin, { price: '100' }),
+      // 100 Bs queda bajo el margen propio (0,40): desde 2026-12-03 se aprueba con confirmación.
+      await f.request('POST', `/api/v1/productos/${productId}/precio`, admin, {
+        price: '100',
+        confirmBelowMinimum: true,
+      }),
       201,
     );
   });

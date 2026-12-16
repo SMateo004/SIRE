@@ -1,4 +1,4 @@
-import { parseMoney } from '@sisrep/shared';
+import { LOCATION_MAX_LENGTH, parseMoney } from '@sisrep/shared';
 import { PRODUCT_COLUMNS, PRODUCTS_SHEET } from './columns.js';
 import type { NormalizedProductRow } from './normalize-row.js';
 
@@ -15,11 +15,17 @@ export const ROW_ISSUE_CODES = [
   'EXAMPLE_ROW',
   'INVALID_CODE',
   'MISSING_LOCATION',
+  'LOCATION_TOO_LONG',
   'INVALID_QUANTITY',
   'INVALID_COST',
   'INVALID_CURRENCY',
   'CELL_ERROR',
   'COMPATIBILITY_NOT_IMPORTED',
+  // Hoja Compatibilidad (PD-14).
+  'COMPATIBILITY_PRODUCT_NOT_FOUND',
+  'COMPATIBILITY_AMBIGUOUS_CODE',
+  'MISSING_VEHICLE',
+  'INVALID_YEARS',
   // Contra la base (IMP-12).
   'EXISTING_PRODUCT',
   'POSSIBLE_DUPLICATE',
@@ -42,6 +48,12 @@ export function normalizeImportCode(code: string): string {
 }
 
 const QUANTITY = /^\d{1,9}$/;
+
+/** La cantidad de la fila si es válida; si no, 0 (la fila ya tiene su INVALID_QUANTITY). */
+export function quantityOrZero(quantity: string | null | undefined): string {
+  return quantity && QUANTITY.test(quantity) ? quantity : '0';
+}
+
 const CODE_FIELDS = ['internalCode', 'oem', 'supplierCode'] as const;
 const byColumnLetter = new Map(
   PRODUCT_COLUMNS.map((c, i) => [String.fromCharCode(65 + i), c.key] as const),
@@ -115,12 +127,19 @@ export function validateProductRows(rows: readonly NormalizedProductRow[]): RowI
         row,
         'vehicles',
         'COMPATIBILITY_NOT_IMPORTED',
-        'Los vehículos compatibles todavía no se importan: el producto se carga sin ellos.',
+        'Los vehículos de esta columna no se importan: cárgalos en la hoja Compatibilidad, una fila por vehículo.',
         'WARNING',
       );
     }
     if (!row.location) {
       issue(row, 'location', 'MISSING_LOCATION', 'Falta la ubicación: sin ubicación no hay stock.');
+    } else if (row.location.length > LOCATION_MAX_LENGTH) {
+      issue(
+        row,
+        'location',
+        'LOCATION_TOO_LONG',
+        `La ubicación tiene más de ${LOCATION_MAX_LENGTH} caracteres: acórtala (por ejemplo, «A-02-2»).`,
+      );
     }
     if (!row.quantity || !QUANTITY.test(row.quantity)) {
       issue(row, 'quantity', 'INVALID_QUANTITY', 'La cantidad tiene que ser un entero, 0 o más.');

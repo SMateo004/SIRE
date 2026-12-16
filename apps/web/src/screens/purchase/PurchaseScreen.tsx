@@ -1,26 +1,46 @@
-import { useState } from 'react';
+import { RemoveButton } from '../../design/RemoveButton';
+import { MissingList } from '../../design/MissingList';
+import { EmptyState } from '../../design/EmptyState';
+import { EMPTY, PURCHASE, RULES, SHORTCUTS } from '../../copy/glossary';
+import { useRef, useState } from 'react';
 import {
   type Allocation,
   createPurchase,
   type ExtraCostKind,
+  type MarginWarning,
   type Me,
+  previewPurchaseMargins,
   type PurchaseInput,
   type SearchItem,
 } from '../../api/counter';
 import { ApiError } from '../../api/errors';
-import { formatBs } from '../../counter/format';
-import { canSeePurchaseCost, previewRealCosts } from '../../counter/rules';
+import { formatBs, formatPrice } from '../../counter/format';
+import {
+  canSeePurchaseCost,
+  cashAmount,
+  moneyInput,
+  previewRealCosts,
+  rateToPercent,
+} from '../../counter/rules';
+import { ConfirmDialog } from '../../design/ConfirmDialog';
 import { Button } from '../../design/Button';
 import { Field } from '../../design/Field';
 import { Notice } from '../../design/Notice';
 import { Select } from '../../design/Select';
 import { CounterLayout } from '../counter/CounterLayout';
 import { ProductPicker } from '../counter/ProductPicker';
+import {
+  chosenLocation,
+  type LocationChoice,
+  LocationPicker,
+  NO_LOCATION,
+  useZones,
+} from '../product/LocationPicker';
 import styles from './PurchaseScreen.module.css';
 
 export function PurchaseScreen() {
   return (
-    <CounterLayout path="/compra" needsBranch>
+    <CounterLayout path="/compra" needsBranch shortcuts={[SHORTCUTS.addPart, SHORTCUTS.move]}>
       {(me) => <Purchase me={me} />}
     </CounterLayout>
   );
@@ -30,7 +50,7 @@ interface Line {
   item: SearchItem;
   quantity: string;
   unitCost: string;
-  location: string;
+  location: LocationChoice;
 }
 
 interface Extra {
@@ -50,7 +70,61 @@ const ALLOCATION_LABELS: Record<Allocation, string> = {
   BY_UNIT: 'Por unidad',
 };
 
-type Result = { realCosts: { name: string; cost: string }[] | null } | null;
+/**
+ * Lo que falta para registrar, a la vista junto al botón. Solo guía: no bloquea (la API valida y
+ * responde con su mensaje), así que no cambia qué compras se aceptan.
+ */
+export function purchaseMissing(
+  lines: readonly { item: { name: string }; quantity: string; unitCost: string }[],
+  extras: readonly { amount: string }[],
+): string[] {
+  if (lines.length === 0) return [PURCHASE.missingLines];
+  return [
+    ...lines.flatMap((l) => {
+      if (l.quantity.trim() === '' || l.unitCost.trim() === '') {
+        return [PURCHASE.missingLine(l.item.name)];
+      }
+      // Costo 0: la regla común del 2026-12-03 (PLAN.md §1), la misma que aplica la API.
+      return /^[0.,\s]+$/.test(l.unitCost) ? [RULES.costNotPositive(l.item.name)] : [];
+    }),
+    ...extras.flatMap((e, i) => (e.amount.trim() === '' ? [PURCHASE.missingExtra(i + 1)] : [])),
+  ];
+}
+
+interface NamedWarning extends MarginWarning {
+  name: string;
+}
+/** null: no corresponde (sin margen.ver); 'failed': no se pudo revisar. */
+type MarginCheck = NamedWarning[] | 'loading' | 'failed' | null;
+
+type Result = {
+  realCosts: { name: string; cost: string }[] | null;
+  margins: MarginCheck;
+} | null;
+
+const percent = (rate: string) => `${rateToPercent(rate).replace('.', ',')} %`;
+
+function MarginList({ title, warnings }: { title: string; warnings: NamedWarning[] }) {
+  return (
+    <Notice>
+      <p>{title}</p>
+      <ul>
+        {warnings.map((w) => (
+          <li key={w.productId}>
+            {PURCHASE.margin.line(
+              w.name,
+              formatPrice(w.price),
+              percent(w.margin),
+              PURCHASE.margin.level[w.level],
+              percent(w.minMargin),
+            )}
+          </li>
+        ))}
+      </ul>
+      <p>{PURCHASE.margin.advice}</p>
+    </Notice>
+  );
+}
 
 /**
  * Ingreso de mercadería en la sucursal activa con flete, aduana u otros costos (CLAUDE.md §2.4).
@@ -59,6 +133,10 @@ type Result = { realCosts: { name: string; cost: string }[] | null } | null;
  */
 function Purchase({ me }: { me: Me }) {
   const showCost = canSeePurchaseCost(me.permissions);
+  const showMargin = me.permissions.includes('margen.ver');
+  const [foreseen, setForeseen] = useState<MarginCheck>(null);
+  // La vista previa que cuenta es la de la última vez que se abrió la confirmación.
+  const check = useRef(0);
   const branch = me.branches.find((b) => b.id === me.activeBranchId);
   const [supplier, setSupplier] = useState('');
   const [lines, setLines] = useState<Line[]>([]);
@@ -67,15 +145,26 @@ function Purchase({ me }: { me: Me }) {
   const [notice, setNotice] = useState('');
   const [result, setResult] = useState<Result>(null);
   const [sending, setSending] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const zones = useZones(me.activeBranchId ? [me.activeBranchId] : []);
+  const branchZones = me.activeBranchId ? (zones[me.activeBranchId] ?? []) : [];
 
-  const preview = showCost ? previewRealCosts(lines, extras) : null;
+  // La coma sirve como separador decimal: lo que viaja a la API y a la vista previa va con punto.
+  const costText = (text: string) => moneyInput(text) ?? text.trim();
+  const amountText = (text: string) => cashAmount(text) ?? text.trim();
+  const preview = showCost
+    ? previewRealCosts(
+        lines.map((l) => ({ quantity: l.quantity.trim(), unitCost: costText(l.unitCost) })),
+        extras.map((e) => ({ amount: amountText(e.amount), allocation: e.allocation })),
+      )
+    : null;
 
   function add(item: SearchItem) {
     setResult(null);
     setLines((before) =>
       before.some((l) => l.item.id === item.id)
         ? before
-        : [...before, { item, quantity: '1', unitCost: '', location: '' }],
+        : [...before, { item, quantity: '1', unitCost: '', location: NO_LOCATION }],
     );
   }
 
@@ -85,33 +174,55 @@ function Purchase({ me }: { me: Me }) {
   const updateExtra = (key: number, change: Partial<Extra>) =>
     setExtras((before) => before.map((e) => (e.key === key ? { ...e, ...change } : e)));
 
-  async function submit() {
-    if (lines.length === 0) {
-      setNotice('Agrega al menos un repuesto.');
-      return;
-    }
-    setNotice('');
-    setSending(true);
+  function purchaseInput(): PurchaseInput {
     const supplierName = supplier.trim();
-    const input: PurchaseInput = {
+    return {
       branchId: me.activeBranchId!,
       ...(supplierName !== '' && { supplierName }),
       items: lines.map((l) => ({
         productId: l.item.id,
         quantity: l.quantity.trim(),
-        unitCost: l.unitCost.trim(),
-        ...(l.location.trim() !== '' && { location: l.location.trim() }),
+        unitCost: costText(l.unitCost),
+        ...(chosenLocation(l.location) !== '' && { location: chosenLocation(l.location) }),
       })),
       extraCosts: extras.map((e) => ({
         kind: e.kind,
-        amount: e.amount.trim(),
+        amount: amountText(e.amount),
         allocation: e.allocation,
       })),
     };
+  }
+
+  const named = (warnings: MarginWarning[]): NamedWarning[] => {
+    const names = new Map(lines.map((l) => [l.item.id, l.item.name]));
+    return warnings.map((w) => ({ ...w, name: names.get(w.productId) ?? w.productId }));
+  };
+
+  function ask() {
+    if (lines.length === 0) {
+      setNotice('Agrega al menos un repuesto.');
+      return;
+    }
+    setNotice('');
+    setConfirming(true);
+    if (!showMargin) return;
+    const asked = ++check.current;
+    setForeseen('loading');
+    previewPurchaseMargins(purchaseInput()).then(
+      (r) => check.current === asked && setForeseen(named(r.marginWarnings)),
+      () => check.current === asked && setForeseen('failed'),
+    );
+  }
+
+  async function submit() {
+    setConfirming(false);
+    setSending(true);
+    const input = purchaseInput();
     try {
       const saved = await createPurchase(input);
       const names = new Map(lines.map((l) => [l.item.id, l.item.name]));
       setResult({
+        margins: !showMargin ? null : saved.marginWarnings ? named(saved.marginWarnings) : 'failed',
         realCosts: showCost
           ? saved.items
               .filter((i) => i.realUnitCost !== undefined)
@@ -130,7 +241,7 @@ function Purchase({ me }: { me: Me }) {
 
   return (
     <div className={styles.screen}>
-      <p>Ingresa en {branch?.name ?? 'la sucursal activa'}.</p>
+      <p>{PURCHASE.entersIn(branch?.name ?? 'la sucursal activa')}</p>
       <Field
         label="Proveedor (opcional)"
         value={supplier}
@@ -143,16 +254,17 @@ function Purchase({ me }: { me: Me }) {
         onlySellable={false}
         autoFocus
       />
+      {lines.length === 0 && <EmptyState title={EMPTY.purchase.title} hint={EMPTY.purchase.hint} />}
       {lines.length > 0 && (
-        <table className={styles.table}>
-          <caption className={styles.caption}>Líneas de la compra</caption>
+        <table>
+          <caption>Líneas de la compra</caption>
           <thead>
             <tr>
               <th scope="col">Repuesto</th>
               <th scope="col">Cantidad</th>
               <th scope="col">Costo unitario (Bs)</th>
-              <th scope="col">Ubicación</th>
-              {showCost && <th scope="col">Costo real (vista previa)</th>}
+              <th scope="col">{PURCHASE.locationColumn}</th>
+              {showCost && <th scope="col">{PURCHASE.realCostColumn}</th>}
               <th scope="col">
                 <span className={styles.hidden}>Acciones</span>
               </th>
@@ -184,13 +296,14 @@ function Purchase({ me }: { me: Me }) {
                   />
                 </td>
                 <td>
-                  <input
-                    className={styles.input}
-                    aria-label={`Ubicación de ${l.item.name}`}
-                    placeholder="La de la sucursal"
-                    maxLength={60}
-                    value={l.location}
-                    onChange={(event) => update(l.item.id, { location: event.target.value })}
+                  <LocationPicker
+                    compact={{ className: styles.input }}
+                    label={`Ubicación de ${l.item.name}`}
+                    newCodeLabel={`Código de la ubicación nueva de ${l.item.name}`}
+                    emptyLabel={PURCHASE.keepLocation}
+                    zones={branchZones}
+                    choice={l.location}
+                    onChange={(location) => update(l.item.id, { location })}
                   />
                 </td>
                 {showCost && (
@@ -198,19 +311,15 @@ function Purchase({ me }: { me: Me }) {
                     {preview ? (
                       formatBs(preview[index]!, 4)
                     ) : (
-                      <span className={styles.muted}>Completa cantidad y costo</span>
+                      <span className={styles.muted}>{PURCHASE.fillLine}</span>
                     )}
                   </td>
                 )}
                 <td>
-                  <button
-                    type="button"
-                    className={styles.remove}
+                  <RemoveButton
                     aria-label={`Quitar ${l.item.name}`}
                     onClick={() => setLines((before) => before.filter((x) => x !== l))}
-                  >
-                    Quitar
-                  </button>
+                  />
                 </td>
               </tr>
             ))}
@@ -255,13 +364,11 @@ function Purchase({ me }: { me: Me }) {
                 </option>
               ))}
             </Select>
-            <Button
-              variant="secondary"
+            <RemoveButton
+              className={styles.extraRemove}
               aria-label={`Quitar el costo adicional ${index + 1}`}
               onClick={() => setExtras((before) => before.filter((x) => x.key !== e.key))}
-            >
-              Quitar
-            </Button>
+            />
           </div>
         ))}
         <div>
@@ -279,15 +386,41 @@ function Purchase({ me }: { me: Me }) {
           </Button>
         </div>
       </section>
+      <MissingList intro={PURCHASE.missingIntro} items={purchaseMissing(lines, extras)} />
       <Notice tone="danger">{notice}</Notice>
       <div>
-        <Button loading={sending} onClick={() => void submit()}>
+        <Button loading={sending} onClick={ask}>
           Registrar compra
         </Button>
       </div>
+      <ConfirmDialog
+        open={confirming}
+        title={PURCHASE.confirmTitle}
+        confirmLabel={PURCHASE.confirmLabel}
+        sending={sending}
+        onConfirm={() => void submit()}
+        onCancel={() => setConfirming(false)}
+      >
+        <p>
+          {PURCHASE.confirmBody(
+            lines.length,
+            lines.reduce((sum, l) => sum + (Number(l.quantity.trim()) || 0), 0),
+            branch?.name ?? 'la sucursal activa',
+          )}
+        </p>
+        {foreseen === 'loading' && <p>{PURCHASE.margin.checking}</p>}
+        {foreseen === 'failed' && <p>{PURCHASE.margin.previewFailed}</p>}
+        {Array.isArray(foreseen) && foreseen.length > 0 && (
+          <MarginList title={PURCHASE.margin.wouldBeBelow} warnings={foreseen} />
+        )}
+      </ConfirmDialog>
       {result && (
         <div className={styles.result} role="status">
           <p>Compra registrada.</p>
+          {result.margins === 'failed' && <Notice>{PURCHASE.margin.unchecked}</Notice>}
+          {Array.isArray(result.margins) && result.margins.length > 0 && (
+            <MarginList title={PURCHASE.margin.isBelow} warnings={result.margins} />
+          )}
           {result.realCosts && (
             <ul aria-label="Costo real por unidad">
               {result.realCosts.map((r) => (

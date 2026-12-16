@@ -73,6 +73,9 @@ export class MemorySalesStore implements SalesUnitOfWork {
     names: new Map(),
   };
 
+  // Días con la caja cerrada (organización|sucursal|AAAA-MM-DD), para probar la regla de anulación.
+  readonly closedDays = new Set<string>();
+
   // Falla inyectada para probar el "todo o nada".
   failOnMovement = false;
 
@@ -192,6 +195,11 @@ export class MemorySalesStore implements SalesUnitOfWork {
           s().sales.push(record);
           return Promise.resolve(structuredClone(record));
         },
+        idByNumber: (organizationId, number) =>
+          Promise.resolve(
+            s().sales.find((x) => x.number === number && x.organizationId === organizationId)?.id ??
+              null,
+          ),
         find: (organizationId, id) => {
           const found = s().sales.find((x) => x.id === id && x.organizationId === organizationId);
           return Promise.resolve(found ? structuredClone(found) : null);
@@ -204,6 +212,8 @@ export class MemorySalesStore implements SalesUnitOfWork {
           }
           return Promise.resolve();
         },
+        isCashClosed: (organizationId, branchId, businessDate) =>
+          Promise.resolve(this.closedDays.has(key(organizationId, branchId, businessDate))),
         returnsOf: (organizationId, saleId) =>
           Promise.resolve(
             structuredClone(

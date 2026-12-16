@@ -10,6 +10,8 @@ const ORG = DEV_SEED.organization.id;
 interface StockItem {
   productId: string;
   productName: string;
+  sku: string;
+  quantity: string;
   branchId: string;
   branchName: string;
   location: string;
@@ -112,6 +114,105 @@ describe('GET /stock sin producto, paginado', () => {
     const res = await f.request('GET', `/api/v1/stock?productId=${productId}`, admin);
     expect(res.json<StockPage>()).toMatchObject({ nextCursor: null });
     expect(res.json<StockPage>().items).toHaveLength(2);
+  });
+
+  it('filtros en el servidor: texto en nombre o código, ubicación por prefijo y solo con stock', async () => {
+    const ids = [...mine];
+    const stockIn = async (productId: string, quantity: string) => {
+      const res = await f.request('POST', '/api/v1/stock/ajustes', admin, {
+        productId,
+        branchId: SC1.id,
+        quantity,
+        reason: 'conteo inicial',
+        unitCost: '10.00',
+      });
+      expect(res.statusCode, res.body).toBe(201);
+    };
+    await stockIn(ids[2]!, '5');
+    await stockIn(ids[3]!, '12');
+    await stockIn(ids[4]!, '1');
+
+    // Sin importar tildes ni mayúsculas, palabra por palabra.
+    const { rows: correa } = await allPages(admin, 'q=pag%20CORREA&limit=1');
+    expect(correa.map((r) => r.productId)).toEqual([ids[2], ids[2]]);
+    const { rows: guia } = await allPages(admin, 'q=guia');
+    expect(guia.map((r) => r.productId)).toEqual([ids[6]]);
+    // Por SKU, aunque se escriba con otros guiones o en minúsculas.
+    const sku = guia[0]!.sku;
+    const { rows: bySku } = await allPages(admin, `q=${encodeURIComponent(sku.toLowerCase())}`);
+    expect(bySku.map((r) => r.productId)).toEqual([ids[6]]);
+
+    const { rows: q } = await allPages(admin, 'location=q-&limit=2');
+    expect(q).toHaveLength(3);
+    expect(q.every((r) => r.branchId === SC2.id && r.location.startsWith('Q-'))).toBe(true);
+
+    const { rows: withStock } = await allPages(admin, 'inStock=true&limit=1');
+    expect(withStock.map((r) => r.productId).sort()).toEqual([ids[2], ids[3], ids[4]].sort());
+    const { rows: anyStock } = await allPages(admin, 'inStock=false');
+    expect(anyStock).toHaveLength(10);
+
+    // Un texto con comodines de LIKE no los usa como comodines.
+    const { rows: none } = await allPages(admin, 'q=PAG%25Correa');
+    expect(none).toHaveLength(0);
+  });
+
+  it.each([
+    ['quantity', 'desc'],
+    ['quantity', 'asc'],
+    ['sku', 'asc'],
+    ['location', 'desc'],
+    ['branch', 'asc'],
+    ['product', 'desc'],
+  ] as const)('orden por %s %s: de a 2, cada fila una vez y en orden', async (sort, dir) => {
+    const { all, pages } = await allPages(admin, `sort=${sort}&dir=${dir}&limit=2`);
+    expect(new Set(all.map((r) => `${r.productId}|${r.branchId}`)).size).toBe(all.length);
+    expect(pages).toBe(Math.max(1, Math.ceil(all.length / 2)));
+    const value = (r: StockItem) =>
+      ({
+        quantity: r.quantity,
+        sku: r.sku,
+        location: r.location,
+        branch: r.branchName,
+        product: r.productName,
+      })[sort];
+    const sign = dir === 'asc' ? 1 : -1;
+    for (let i = 1; i < all.length; i++) {
+      const [a, b] = [value(all[i - 1]!), value(all[i]!)];
+      const c =
+        sort === 'quantity'
+          ? Number(a) - Number(b)
+          : a.localeCompare(b, 'en', { sensitivity: 'variant' });
+      // Solo se compara la columna elegida; los empates siguen por producto y sucursal.
+      if (sort === 'quantity') expect(Math.sign(c) * sign).not.toBe(1);
+      else if (a !== b)
+        expect([a, b], `${sort} ${dir}`).toEqual(
+          sign === 1 ? [a, b].sort() : [a, b].sort().reverse(),
+        );
+    }
+  });
+
+  it('422 INVALID_CURSOR si el cursor es de otro orden o de otros filtros', async () => {
+    const code = async (query: string) => {
+      const res = await f.request('GET', `/api/v1/stock?${query}`, admin);
+      return [res.statusCode, res.json<Partial<ErrorBody>>().error?.code];
+    };
+    const bySku = (
+      await f.request('GET', '/api/v1/stock?sort=sku&limit=1', admin)
+    ).json<StockPage>();
+    expect(await code(`sort=sku&limit=1&cursor=${bySku.nextCursor}`)).toEqual([200, undefined]);
+    expect(await code(`limit=1&cursor=${bySku.nextCursor}`)).toEqual([422, 'INVALID_CURSOR']);
+    expect(await code(`sort=sku&dir=desc&limit=1&cursor=${bySku.nextCursor}`)).toEqual([
+      422,
+      'INVALID_CURSOR',
+    ]);
+    const pag = (await f.request('GET', '/api/v1/stock?q=PAG&limit=1', admin)).json<StockPage>();
+    expect(await code(`q=PAG%20B&limit=1&cursor=${pag.nextCursor}`)).toEqual([
+      422,
+      'INVALID_CURSOR',
+    ]);
+    expect(await code(`limit=1&cursor=${pag.nextCursor}`)).toEqual([422, 'INVALID_CURSOR']);
+    expect(await code('sort=precio')).toEqual([422, 'VALIDATION_ERROR']);
+    expect(await code('inStock=si')).toEqual([422, 'VALIDATION_ERROR']);
   });
 
   it('422: limit fuera de 1 a 200, cursor ilegible, o cursor con producto', async () => {

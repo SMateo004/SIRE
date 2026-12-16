@@ -18,9 +18,41 @@ const credentials = z.object({
   password: z.string().min(1, 'Escribe tu contraseña.').max(128, 'Máximo 128 caracteres.'),
 });
 
-const tokenResponse = z.object({ accessToken: z.string(), scope: z.enum(TOKEN_SCOPES) });
+const tokenResponse = z.object({
+  accessToken: z.string(),
+  scope: z.enum(TOKEN_SCOPES),
+  kind: z.enum(['store', 'platform']).default('store'),
+});
 
-type FieldErrors = { username?: string | undefined; password?: string | undefined };
+// El código de tienda se recuerda en este navegador; la contraseña, nunca.
+export const STORE_CODE_KEY = 'sisrep-store-code';
+const STORE_CODE = /^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$/;
+export const STORE_CODE_HELP = 'Déjalo vacío si administras la plataforma.';
+export const SUSPENDED_HINT =
+  'Si los datos son correctos, puede que la tienda esté suspendida: consulta con quien administra la plataforma.';
+
+function rememberedStoreCode(): string {
+  try {
+    return localStorage.getItem(STORE_CODE_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function rememberStoreCode(code: string): void {
+  try {
+    if (code) localStorage.setItem(STORE_CODE_KEY, code);
+    else localStorage.removeItem(STORE_CODE_KEY);
+  } catch {
+    // Sin almacenamiento (modo privado): solo no se recuerda.
+  }
+}
+
+type FieldErrors = {
+  username?: string | undefined;
+  password?: string | undefined;
+  organization?: string | undefined;
+};
 
 function describeError(error: unknown): string {
   if (!(error instanceof ApiError)) return 'No se pudo entrar. Vuelve a intentarlo.';
@@ -36,6 +68,7 @@ function waitUntil(error: unknown): number | null {
 }
 
 export function LoginScreen() {
+  const [organization, setOrganization] = useState(rememberedStoreCode);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
@@ -45,25 +78,35 @@ export function LoginScreen() {
 
   async function submit() {
     const parsed = credentials.safeParse({ username, password });
-    if (!parsed.success) {
-      const errors = z.flattenError(parsed.error).fieldErrors;
-      setFieldErrors({ username: errors.username?.[0], password: errors.password?.[0] });
+    const store = organization.trim().toLowerCase();
+    const badStore = store !== '' && !STORE_CODE.test(store);
+    if (!parsed.success || badStore) {
+      const errors = parsed.success ? {} : z.flattenError(parsed.error).fieldErrors;
+      setFieldErrors({
+        username: errors.username?.[0],
+        password: errors.password?.[0],
+        organization: badStore
+          ? 'El código de tienda lleva solo letras, números y guiones.'
+          : undefined,
+      });
       return;
     }
     setFieldErrors({});
     setNotice('');
     setSubmitting(true);
     try {
-      const { accessToken, scope } = await apiRequest('/auth/login', {
+      const { accessToken, scope, kind } = await apiRequest('/auth/login', {
         method: 'POST',
         schema: tokenResponse,
-        body: parsed.data,
+        body: { ...parsed.data, ...(store && { organization: store }) },
       });
+      rememberStoreCode(store);
       // Las guardias llevan a la pantalla del alcance (W-14).
-      setAccessToken(accessToken, scope);
+      setAccessToken(accessToken, scope, kind);
     } catch (error) {
       setPassword('');
-      setNotice(describeError(error));
+      const suspendedPossible = store !== '' && error instanceof ApiError && error.status === 401;
+      setNotice(describeError(error) + (suspendedPossible ? ` ${SUSPENDED_HINT}` : ''));
       setRetryAt(waitUntil(error));
     } finally {
       setSubmitting(false);
@@ -103,6 +146,19 @@ export function LoginScreen() {
               </>
             )}
           </Notice>
+          <Field
+            label="Código de tienda (opcional)"
+            name="organization"
+            autoComplete="organization"
+            autoCapitalize="none"
+            aria-describedby="login-store-help"
+            value={organization}
+            error={fieldErrors.organization}
+            onChange={(event) => setOrganization(event.target.value)}
+          />
+          <p id="login-store-help" className={styles.hint}>
+            {STORE_CODE_HELP}
+          </p>
           <Field
             label="Usuario"
             name="username"

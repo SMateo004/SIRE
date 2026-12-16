@@ -67,15 +67,23 @@ test('ADMIN: configura márgenes, interruptor, impuestos y tipo de cambio, y ve 
     await goTo(page, 'Productos');
     await page.getByLabel('Sucursal activa').selectOption('SC1');
     await expect(page.getByLabel('Sucursal activa')).toHaveValue('SC1');
-    await page.getByLabel('Nombre', { exact: true }).fill(PRODUCT);
-    await page.getByLabel('Categoría').selectOption({ label: CATEGORY });
-    await page.getByLabel('Ubicación en Sucursal 1').fill('Z-9');
-    await page.getByRole('button', { name: 'Crear producto' }).click();
-    await expect(page.getByText(/^Producto creado: /)).toBeVisible();
-    const price = page.getByRole('form', { name: 'Precio de venta' });
-    await price.getByLabel('Precio nuevo (Bs)').fill('100');
-    await price.getByRole('button', { name: 'Aprobar precio' }).click();
-    await expect(price.getByText('Precio vigente: Bs 100,00.')).toBeVisible();
+    // Alta guiada: una unidad inicial en una zona nueva de Sucursal 1, precio por margen objetivo.
+    const form = page.getByRole('form', { name: 'Nuevo producto' });
+    await form.getByLabel('Nombre', { exact: true }).fill(PRODUCT);
+    await form.getByLabel('Categoría').selectOption({ label: CATEGORY });
+    await form.getByLabel('Ubicación en Sucursal 1').selectOption({ label: 'Ubicación nueva…' });
+    await form.getByLabel('Código de la ubicación nueva').fill('Z-9');
+    await form.getByLabel('Precio de compra unitario (Bs)').fill('40');
+    await form.getByLabel('Cantidad inicial').fill('1');
+    // 40 ÷ (1 − 0,16 − 0,44) = 100.
+    await form.getByLabel('Margen objetivo (%)').fill('44');
+    await expect(form.getByLabel('Precio y margen')).toContainText('Bs 100,00');
+    await form.getByRole('button', { name: 'Crear producto' }).click();
+    await expect(
+      page.getByText(
+        /^Producto creado: .* Se puede vender a Bs 100,00\. Stock inicial: 1 en Sucursal 1 \(Z-9\)\.$/,
+      ),
+    ).toBeVisible();
 
     await goTo(page, 'Compra');
     const buy = page.getByRole('combobox', { name: 'Agregar repuesto a la compra' });
@@ -86,6 +94,11 @@ test('ADMIN: configura márgenes, interruptor, impuestos y tipo de cambio, y ve 
     await page.getByLabel(`Cantidad de ${PRODUCT}`).fill('2');
     await page.getByLabel(`Costo unitario de ${PRODUCT} (Bs)`).fill('40');
     await page.getByRole('button', { name: 'Registrar compra' }).click();
+    // Una compra no se anula: la pantalla pide confirmar antes de registrarla.
+    await page
+      .getByRole('dialog', { name: '¿Registrar la compra?' })
+      .getByRole('button', { name: 'Sí, registrar' })
+      .click();
     await expect(page.getByText('Compra registrada.')).toBeVisible();
 
     await goTo(page, 'Venta rápida');

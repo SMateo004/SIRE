@@ -203,3 +203,43 @@ describe('promedio al anular una entrada [SUPUESTO IC-11]', () => {
     expect(averageAfterReversal({ stock: '11', average: '7.0000' }, '10', '12.0000')).toBeNull();
   });
 });
+
+describe('bordes del costeo (OLEADA 5, supervivientes de la mutación)', () => {
+  it('con restos iguales, los centavos que faltan van a las primeras líneas', () => {
+    const lines = [1, 2, 3].map(() => ({ quantity: '1', unitCost: '10' }));
+    expect(allocateExtraCosts(lines, [{ amount: '0.02', method: 'BY_VALUE' }])).toEqual([
+      '0.01',
+      '0.01',
+      '0.00',
+    ]);
+    expect(allocateExtraCosts(lines, [{ amount: '0.01', method: 'BY_UNIT' }])).toEqual([
+      '0.01',
+      '0.00',
+      '0.00',
+    ]);
+  });
+
+  it('el empate se resuelve por posición con cualquier cantidad de líneas', () => {
+    for (const count of [2, 4, 5, 8]) {
+      const lines = Array.from({ length: count }, () => ({ quantity: '1', unitCost: '10' }));
+      for (let cents = 1; cents < count; cents++) {
+        const shares = allocateExtraCosts(lines, [
+          { amount: (cents / 100).toFixed(2), method: 'BY_VALUE' },
+        ]);
+        expect(shares, `${count} líneas, ${cents} centavos`).toEqual(
+          Array.from({ length: count }, (_, i) => (i < cents ? '0.01' : '0.00')),
+        );
+      }
+    }
+  });
+
+  it('sin líneas no hay entre quién repartir, aunque no haya costos adicionales', () => {
+    expect(() => allocateExtraCosts([], [])).toThrow('No hay líneas');
+  });
+
+  it('el promedio arranca en el costo de la entrada con saldo negativo o sin promedio previo', () => {
+    expect(weightedAverageCost({ stock: '-2', average: '8' }, '5', '10')).toBe('10.0000');
+    expect(weightedAverageCost({ stock: '5', average: null }, '5', '10')).toBe('10.0000');
+    expect(weightedAverageCost({ stock: '5', average: '8' }, '5', '10')).toBe('9.0000');
+  });
+});

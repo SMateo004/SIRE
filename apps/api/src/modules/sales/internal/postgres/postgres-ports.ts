@@ -3,6 +3,7 @@ import {
   appUser,
   branch,
   type Database,
+  cashClose,
   marginPolicy,
   organization,
   organizationSetting,
@@ -20,6 +21,7 @@ import { and, asc, desc, eq, inArray, lt, lte, or } from 'drizzle-orm';
 import { z } from 'zod';
 import { recordAuditEvent } from '../../../../infra/audit/index.js';
 import { DATABASE } from '../../../../infra/database/index.js';
+import { readRuleValues } from '../../../../infra/settings/index.js';
 import { StockService } from '../../../inventory/index.js';
 import type { MarginPolicy, SaleSettings } from '../domain/index.js';
 import type {
@@ -107,6 +109,7 @@ export function settingsPort(tx: Transaction): SalesSettingsPort {
         belowMarginRequiresAuthorization: below.success
           ? below.data
           : DEFAULT_SALE_SETTINGS.belowMarginRequiresAuthorization,
+        rules: await readRuleValues(tx, organizationId),
       };
     },
   };
@@ -254,6 +257,14 @@ export function salesRepository(tx: Transaction): SaleRepository {
       };
     },
 
+    async idByNumber(organizationId, number) {
+      const [row] = await tx
+        .select({ id: sale.id })
+        .from(sale)
+        .where(and(eq(sale.organizationId, organizationId), eq(sale.number, number)));
+      return row?.id ?? null;
+    },
+
     async find(organizationId, id, options) {
       const query = tx
         .select()
@@ -345,6 +356,21 @@ export function salesRepository(tx: Transaction): SaleRepository {
     },
 
     returnsOf,
+
+    async isCashClosed(organizationId, branchId, businessDate) {
+      const [row] = await tx
+        .select({ id: cashClose.id })
+        .from(cashClose)
+        .where(
+          and(
+            eq(cashClose.organizationId, organizationId),
+            eq(cashClose.branchId, branchId),
+            eq(cashClose.businessDate, businessDate),
+          ),
+        )
+        .limit(1);
+      return row !== undefined;
+    },
 
     async insertReturn(record) {
       const [row] = await tx

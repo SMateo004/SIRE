@@ -1,6 +1,6 @@
 import { apiRequest } from '../api/client';
 import { ApiError } from '../api/errors';
-import { clearAccessToken, getAccessToken } from './access-token';
+import { clearAccessToken, getAccessToken, getSupportStore } from './access-token';
 import { refreshSession } from './refresh';
 
 type Options<T> = Parameters<typeof apiRequest<T>>[1];
@@ -19,12 +19,15 @@ function endSessionIfMfaExhausted(error: unknown): void {
 /** Para rutas con sesión: ante un access token rechazado, un refresh y un solo reintento. */
 export async function authedRequest<T>(path: string, options: Options<T>): Promise<T> {
   const sentToken = getAccessToken();
+  const inSupport = getSupportStore() !== null;
   try {
     return await apiRequest(path, options);
   } catch (error) {
     endSessionIfMfaExhausted(error);
     if (!isAccessRejected(error)) throw error;
     if (!(await refreshSession(sentToken))) throw error;
+    // El soporte venció: la cookie devuelve a la plataforma, y la petición era de la tienda.
+    if (inSupport) throw error;
   }
 
   try {

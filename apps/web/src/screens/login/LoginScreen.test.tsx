@@ -188,3 +188,74 @@ describe('login rechazado', () => {
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Entrar' }).disabled).toBe(false);
   });
 });
+
+describe('código de tienda y plataforma', () => {
+  const body = (fetchMock: ReturnType<typeof stubApi>) =>
+    JSON.parse(loginCalls(fetchMock)[0]![1]!.body as string) as Record<string, string>;
+
+  it('lo envía en minúsculas, lo recuerda y no guarda la contraseña', async () => {
+    const password = crypto.randomUUID();
+    const fetchMock = stubApi(() => tokenResponse('password_change'));
+    await openLogin();
+    expect(screen.getByText('Déjalo vacío si administras la plataforma.')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Código de tienda (opcional)'), {
+      target: { value: ' Mi-Tienda ' },
+    });
+    fill('vendedor', password);
+    submit();
+    await screen.findByRole('heading', { name: 'Cambiar contraseña' });
+    expect(body(fetchMock)).toEqual({ username: 'vendedor', password, organization: 'mi-tienda' });
+    expect(localStorage.getItem('sisrep-store-code')).toBe('mi-tienda');
+    expect(JSON.stringify(Object.entries(localStorage))).not.toContain(password);
+
+    cleanup();
+    clearAccessToken();
+    await openLogin();
+    expect(screen.getByLabelText<HTMLInputElement>('Código de tienda (opcional)').value).toBe(
+      'mi-tienda',
+    );
+    localStorage.clear();
+  });
+
+  it('con código, un rechazo menciona que la tienda puede estar suspendida', async () => {
+    stubApi(() => apiError(401, 'LOGIN_FAILED'));
+    await openLogin();
+    fireEvent.change(screen.getByLabelText('Código de tienda (opcional)'), {
+      target: { value: 'cerrada' },
+    });
+    fill('vendedor', crypto.randomUUID());
+    submit();
+    expect(await screen.findByText(/puede que la tienda esté suspendida/)).toBeTruthy();
+    localStorage.clear();
+  });
+
+  it('un admin de plataforma cambia su contraseña en las rutas de plataforma', async () => {
+    const fetchMock = stubApi(
+      () =>
+        new Response(
+          JSON.stringify({
+            accessToken: crypto.randomUUID(),
+            scope: 'password_change',
+            kind: 'platform',
+          }),
+        ),
+    );
+    await openLogin();
+    fill('jefe', crypto.randomUUID());
+    submit();
+    await screen.findByRole('heading', { name: 'Cambiar contraseña' });
+    expect(body(fetchMock)).not.toHaveProperty('organization');
+    const next = crypto.randomUUID();
+    fireEvent.change(screen.getByLabelText(/actual/i), { target: { value: crypto.randomUUID() } });
+    fireEvent.change(screen.getByLabelText(/^(contraseña nueva|nueva contraseña)/i), {
+      target: { value: next },
+    });
+    fireEvent.change(screen.getByLabelText(/repite|confirma/i), { target: { value: next } });
+    fireEvent.submit(screen.getByLabelText(/actual/i).closest('form')!);
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([url]) => urlOf(url).endsWith('/plataforma/auth/password')),
+      ).toBe(true),
+    );
+  });
+});

@@ -9,4 +9,6 @@ export {
   normalizeLocation,
   type RecordedMovement,
   StockService,
+  TRANSIT_LOCATION_CODE,
 } from './internal/stock.service.js';
+export { QUANTITY, UNIT_COST } from './internal/schemas.js';

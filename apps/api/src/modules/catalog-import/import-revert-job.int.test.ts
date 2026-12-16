@@ -11,6 +11,9 @@ import { StockService } from '../inventory/index.js';
 import { PRODUCT_COLUMNS } from './internal/columns.js';
 import { IMPORT_REVERT_CHUNK, ImportBatchService } from './internal/import-batch.service.js';
 
+/** Lo que se espera a que un trabajo de importación llegue a un estado (testTimeout es 120 s). */
+const JOB_WAIT_MS = 60_000;
+
 type Row = Partial<Record<(typeof PRODUCT_COLUMNS)[number]['key'], string | undefined>>;
 
 const csv = (rows: Row[]) =>
@@ -65,7 +68,8 @@ describe('importador: reversión en segundo plano', () => {
     return res.json<{ id: string }>().id;
   };
   async function waitFor(path: string, done: (job: Job) => boolean) {
-    for (let i = 0; i < 200; i++) {
+    // Con plazo y no con vueltas contadas: en CI, con otros archivos en paralelo, cada consulta tarda más.
+    for (const deadline = Date.now() + JOB_WAIT_MS; Date.now() < deadline;) {
       const res = await f.get(path, admin);
       expect(res.statusCode, res.body).toBe(200);
       const job = res.json<Job>();
@@ -269,6 +273,52 @@ describe('importador: reversión en segundo plano', () => {
     expect(
       await f.q("select id from import_apply_job where batch_id = $1 and kind = 'REVERT'", [id]),
     ).toEqual([]);
+  });
+
+  // H4: un producto importado con cantidad 0 no tiene fila de costo, y el cerrojo de costo no lo
+  // cubría. Su compra podía confirmarse entre la comprobación de «otros movimientos» y el final de la
+  // reversión: el lote revertido y el producto DISCONTINUED con stock que la reversión no vio.
+  it('H4: la compra de un producto de cantidad 0 espera a la reversión en curso, no se cuela en el medio', async () => {
+    const id = await applied([product('H4-1'), product('H4-2', { quantity: '0' })]);
+    const [zero] = await f.q<{ id: string }>("select id from product where sku = 'H4-2'");
+    expect(await f.q('select 1 from product_cost where product_id = $1', [zero!.id])).toEqual([]);
+
+    // La reversión se detiene en su primera anulación: ya pasó la comprobación y tomó los cerrojos.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let paused!: () => void;
+    const checked = new Promise<void>((resolve) => (paused = resolve));
+    const stock = f.app.get(StockService);
+    const original = stock.cancelMovement.bind(stock);
+    vi.spyOn(stock, 'cancelMovement').mockImplementation(async (...args) => {
+      paused();
+      await gate;
+      return original(...args);
+    });
+    expect((await revert(id)).statusCode).toBe(202);
+    await checked;
+
+    let settled = false;
+    const purchase = f
+      .request('POST', '/api/v1/compras', admin, {
+        branchId: SC1.id,
+        items: [{ productId: zero!.id, quantity: '2', unitCost: '10', location: 'rev-1' }],
+      })
+      .finally(() => (settled = true));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    // Antes del arreglo la compra terminaba aquí, con la reversión a medio camino.
+    expect(settled).toBe(false);
+
+    release();
+    expect(await waitFor(reversion(id), finished)).toMatchObject({
+      status: 'SUCCEEDED',
+      summary: { cancelledMovements: 1, discontinuedProducts: 2 },
+    });
+    // Quedó después: la reversión ya terminó cuando la compra registró su entrada.
+    const bought = await purchase;
+    expect(bought.statusCode, bought.body).toBe(201);
+    expect(await batchStatus(id)).toBe('REVERTED');
+    await balanceIsSumOfMovements();
   });
 
   it('un trabajo huérfano (el servidor se reinició) se informa interrumpido y no bloquea otro intento', async () => {

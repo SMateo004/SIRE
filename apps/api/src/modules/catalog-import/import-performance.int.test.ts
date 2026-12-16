@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { requestContext } from '../../infra/http/index.js';
 import { SC1, useIdorFixture } from '../../testing/idor-fixture.js';
+import { backupRestoreTiming, measureReads } from '../../testing/perf-reads.js';
 import { csvLine, utf8 } from '../../testing/xlsx-builder.js';
 import { PRODUCT_COLUMNS } from './internal/columns.js';
 import { type ImportActor, ImportBatchService } from './internal/import-batch.service.js';
@@ -14,6 +15,14 @@ import { type ImportActor, ImportBatchService } from './internal/import-batch.se
 const ROWS = Number(process.env.SISREP_PERF_ROWS ?? 50_000);
 const LOCATIONS = 200;
 const APPLY_LIMIT_SECONDS = 180;
+
+// Excepciones conocidas al límite de 300 ms (ADR-038): no se desactivan; tienen un techo propio y la prueba
+// falla si se supera. Palabras de 1–2 dígitos con faceta de atributo, y una errata de una sola palabra:
+// en los dos casos la parte «parecidos» recorre casi todo el catálogo.
+const KNOWN_EXCEPTIONS: Record<string, number> = {
+  'búsqueda con faceta de atributo': 450,
+  'errata que coincide con todo': 600,
+};
 
 function fileWith(rows: number): Uint8Array {
   const lines = [csvLine(PRODUCT_COLUMNS.map((c) => c.header))];
@@ -109,6 +118,49 @@ describe.skipIf(!process.env.SISREP_PERF)(`importador con ${ROWS} filas`, () => 
       if (ROWS === 50_000) expect(Number(apply)).toBeLessThan(APPLY_LIMIT_SECONDS);
       await balanceIsSumOfMovements();
 
+      // Lecturas con el catálogo lleno (OLEADA 5): búsqueda con facetas, stock, transferencias y auditoría.
+      // Las búsquedas lentas se informan al final, después de la copia y la reversión.
+      let slowSearches: string[] = [];
+      if (process.env.SISREP_PERF_READS) {
+        const results = await measureReads(f, await f.adminToken(), ROWS);
+        const reads = results
+          .map(
+            (m) => `  ${m.name}: p50 ${m.p50} ms, p95 ${m.p95} ms, máx ${m.max} ms (${m.samples})`,
+          )
+          .join('\n');
+        console.info(`MEDICION lecturas con ${ROWS} productos:\n${reads}`);
+        // Criterio del plan: p95 < 300 ms con 50.000 productos en búsqueda (códigos, texto, facetas) y en la
+        // lista de stock con sus filtros y su paginación. Si alguna lo supera, la prueba falla.
+        const search = results.filter(
+          (m) =>
+            m.name.startsWith('búsqueda') ||
+            m.name.startsWith('texto') ||
+            m.name.startsWith('facetas') ||
+            m.name.startsWith('stock'),
+        );
+        slowSearches = search
+          .filter((m) => m.p95 >= (KNOWN_EXCEPTIONS[m.name] ?? 300))
+          .map((m) => `${m.name}: p95 ${m.p95} ms (límite ${KNOWN_EXCEPTIONS[m.name] ?? 300})`);
+        const tolerated = search.filter((m) => KNOWN_EXCEPTIONS[m.name] && m.p95 >= 300);
+        if (tolerated.length > 0)
+          console.warn(
+            `EXCEPCION DOCUMENTADA (ADR-038): ${tolerated.map((m) => `${m.name}: p95 ${m.p95} ms`).join('; ')}`,
+          );
+        // SISREP_PERF_READS_ONLY=1: solo las lecturas (sin copia ni reversión), para comparar commits.
+        if (process.env.SISREP_PERF_READS_ONLY) {
+          if (slowSearches.length > 0)
+            console.warn(`MEDICION NO CUMPLE: ${slowSearches.join('; ')}`);
+          expect(slowSearches).toEqual([]);
+          return;
+        }
+        const b = await backupRestoreTiming(f);
+        console.info(
+          `MEDICION respaldo: ${b.tables} tablas, ${b.rows} filas, ${b.megabytes.toFixed(1)} MB; ` +
+            `pg_dump ${b.dumpSeconds.toFixed(1)} s, pg_restore ${b.restoreSeconds.toFixed(1)} s` +
+            `${process.env.SISREP_PERF_KEEP ? `; base restaurada: ${b.restored}` : ''}`,
+        );
+      }
+
       // La reversión también va por su trabajo (MW-21): 202 y consulta hasta el final.
       const t2 = performance.now();
       let undo = await as(() => service.requestRevert(actor, batch.id, 'Medición de la reversión'));
@@ -136,6 +188,10 @@ describe.skipIf(!process.env.SISREP_PERF)(`importador con ${ROWS} filas`, () => 
           `borrador ${draft} s; aplicación: 202 en ${accepted} s, terminada en ${apply} s; ` +
           `reversión ${revert} s`,
       );
+      // Criterio de 300 ms (p95) de búsqueda y de lista de stock: si no se cumple, la prueba falla.
+      if (slowSearches.length > 0)
+        console.warn(`MEDICION NO CUMPLE 300 ms: ${slowSearches.join('; ')}`);
+      expect(slowSearches).toEqual([]);
     },
     3 * 60 * 60 * 1000,
   );

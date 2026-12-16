@@ -114,6 +114,26 @@ describe('cotización', () => {
     });
   });
 
+  it('vacía, guía y muestra los atajos; F9 guarda como el botón', async () => {
+    const api = setUp(SELLER_PERMISSIONS, { 'POST /cotizaciones': () => json(quote(), 201) });
+    const router = await openScreen('/cotizacion', 'Cotización');
+    expect(screen.getByText('Todavía no hay repuestos en esta cotización.')).toBeTruthy();
+    expect(screen.getByRole('note', { name: 'Atajos del teclado' }).textContent).toBe(
+      'Enter agrega el repuesto↑ ↓ recorre las sugerenciasF9 guarda la cotización',
+    );
+    const box = await screen.findByRole('combobox', { name: 'Agregar repuesto' });
+    fireEvent.change(box, { target: { value: 'bujia' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await screen.findByRole('listbox');
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(screen.queryByText('Todavía no hay repuestos en esta cotización.')).toBeNull();
+
+    fireEvent.keyDown(box, { key: 'F9' });
+
+    await waitFor(() => expect(router.state.location.search).toEqual({ id: QUOTE_ID }));
+    expect(api.requests('POST', '/cotizaciones')).toHaveLength(1);
+  });
+
   it('Imprimir abre el diálogo de impresión del navegador', async () => {
     const print = vi.spyOn(window, 'print').mockImplementation(() => undefined);
     setUp(SELLER_PERMISSIONS);
@@ -141,7 +161,7 @@ describe('cotización', () => {
     });
     await openScreen(`/cotizacion?id=${QUOTE_ID}`, 'Cotización');
     await screen.findByRole('article', { name: 'Cotización N.º 3' });
-    expect(screen.getByLabelText<HTMLInputElement>('Monto recibido (Bs)').value).toBe('100.00');
+    expect(screen.getByLabelText<HTMLInputElement>('Monto recibido (Bs)').value).toBe('100,00');
 
     fireEvent.click(screen.getByRole('button', { name: 'Convertir en venta' }));
     const dialog = await screen.findByRole('dialog', { name: 'Autorizar venta bajo el margen' });

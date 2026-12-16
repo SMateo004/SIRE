@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { type PaymentMethod, PAYMENT_METHODS } from '../../api/counter';
+import { formatAmountInput } from '../../counter/format';
+import { cashAmount } from '../../counter/rules';
 import { Button } from '../../design/Button';
 import { Dialog } from '../../design/Dialog';
 import { Field } from '../../design/Field';
@@ -28,11 +30,18 @@ export interface Payment {
 
 export const EMPTY_PAYMENT: Payment = { method: 'CASH', amount: null, invoice: '' };
 
-/** El cuerpo de pago de POST /ventas y de convertir: el monto por defecto es el total. */
+/**
+ * El cuerpo de pago de POST /ventas y de convertir: sin tocar el campo, el total exacto; lo escrito
+ * viaja con punto («150,50» → «150.50»). Lo que no es un importe viaja tal cual y la API lo rechaza.
+ */
 export function paymentBody(payment: Payment, total: string) {
   const invoice = payment.invoice.trim();
+  const written = payment.amount?.trim();
   return {
-    payment: { method: payment.method, amount: (payment.amount ?? total).trim() },
+    payment: {
+      method: payment.method,
+      amount: written === undefined ? total : (cashAmount(written) ?? written),
+    },
     physicalInvoiceNumber: invoice === '' ? null : invoice,
   };
 }
@@ -59,7 +68,9 @@ export function PaymentFields(props: {
       <Field
         label="Monto recibido (Bs)"
         inputMode="decimal"
-        value={payment.amount ?? total}
+        value={payment.amount ?? formatAmountInput(total)}
+        // Trae el total: seleccionado, lo que se escribe lo reemplaza en vez de agregarse detrás.
+        onFocus={(event) => event.currentTarget.select()}
         onChange={(event) => onChange({ ...payment, amount: event.target.value })}
       />
       <Field

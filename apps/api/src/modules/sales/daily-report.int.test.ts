@@ -143,8 +143,8 @@ describe('reporte de ventas del día y cierre de caja', () => {
       voidedCount: 1,
       voidedTotal: '100.00',
       belowMinimumCount: 0,
-      // 3 unidades vendidas (sin la anulada) a costo 40.
-      cost: '120.00',
+      // 3 unidades vendidas (sin la anulada) a costo 40, menos la de QR, que se devolvió: 2 × 40.
+      cost: '80.00',
     });
   });
 

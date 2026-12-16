@@ -9,8 +9,11 @@ export function testAppConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     host: '127.0.0.1',
     port: 0,
     logLevel: 'silent',
+    logDir: null,
+    backupDir: null,
     databaseUrl: 'postgres://app_rw:x@127.0.0.1:1/sisrep',
     trustProxy: false,
+    webRoot: null,
     auth: {
       signingKey: null,
       allowEphemeralKey: true,

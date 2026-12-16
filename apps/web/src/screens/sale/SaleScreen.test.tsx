@@ -85,8 +85,11 @@ describe('venta rápida', () => {
     expect(screen.getByLabelText<HTMLInputElement>('Cantidad de Bujía iridio Kalmar').value).toBe(
       '2',
     );
-    expect(screen.getByText('Total estimado: Bs 135,50')).toBeTruthy();
-    expect(screen.getByLabelText<HTMLInputElement>('Monto recibido (Bs)').value).toBe('135.50');
+    // El total va en dos piezas (rótulo y monto grande) dentro del bloque de cobro.
+    const charge = screen.getByRole('region', { name: 'Cobro' });
+    expect(within(charge).getByText('Total')).toBeTruthy();
+    expect(within(charge).getByText('Bs 135,50')).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>('Monto recibido (Bs)').value).toBe('135,50');
     fireEvent.change(screen.getByLabelText('Monto recibido (Bs)'), {
       target: { value: '150' },
     });
@@ -100,10 +103,64 @@ describe('venta rápida', () => {
         { productId: bujia.id, quantity: 2 },
         { productId: filtro.id, quantity: 1 },
       ],
-      payment: { method: 'QR', amount: '150' },
+      payment: { method: 'QR', amount: '150.00' },
       physicalInvoiceNumber: null,
     });
     expect(screen.queryByRole('table', { name: 'Líneas de la venta' })).toBeNull();
+  });
+
+  it('al enfocar «Monto recibido», el total que trae queda seleccionado para reemplazarlo', async () => {
+    setUp(SELLER_PERMISSIONS, () => json(sale(false), 201));
+    await openScreen('/venta', 'Venta rápida');
+    await add('filtro');
+    const amount = screen.getByLabelText<HTMLInputElement>('Monto recibido (Bs)');
+    expect(amount.value).not.toBe('');
+
+    amount.focus();
+
+    // Todo seleccionado: lo que se escriba reemplaza el total en vez de agregarse detrás.
+    expect([amount.selectionStart, amount.selectionEnd]).toEqual([0, amount.value.length]);
+  });
+
+  it('después de cobrar, el cursor vuelve a «Agregar repuesto» para la venta siguiente', async () => {
+    // Guion de la demo, paso 6: se cobra desde la cantidad de una línea, que desaparece al cobrar;
+    // sin esto el cursor quedaba en ninguna parte y el código siguiente no se escribía.
+    setUp(SELLER_PERMISSIONS, () => json(sale(false), 201));
+    await openScreen('/venta', 'Venta rápida');
+    await add('bujia');
+    const quantity = screen.getByLabelText<HTMLInputElement>('Cantidad de Bujía iridio Kalmar');
+    quantity.focus();
+    fireEvent.keyDown(quantity, { key: 'F9' });
+
+    expect(await screen.findByText(/Venta N\.º 7 registrada/)).toBeTruthy();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole('combobox', { name: 'Agregar repuesto' }),
+      ),
+    );
+  });
+
+  it('vacía, guía con los pasos; con líneas, la guía se va; al cobrar, aviso de éxito y guía', async () => {
+    setUp(SELLER_PERMISSIONS, () => json(sale(false), 201));
+    await openScreen('/venta', 'Venta rápida');
+    const guide = 'Todavía no hay repuestos en esta venta.';
+    expect(await screen.findByText(guide)).toBeTruthy();
+    expect(screen.getByRole('note', { name: 'Atajos del teclado' }).textContent).toBe(
+      'Enter agrega el repuesto↑ ↓ recorre las sugerenciasF9 cobra',
+    );
+    // El total y «Cobrar» están desde el principio, aunque la venta esté vacía.
+    const charge = screen.getByRole('region', { name: 'Cobro' });
+    expect(within(charge).getByText('Bs 0,00')).toBeTruthy();
+    expect(within(charge).getByRole('button', { name: 'Cobrar (F9)' })).toBeTruthy();
+
+    await add('bujia');
+    expect(screen.queryByText(guide)).toBeNull();
+
+    fireEvent.keyDown(document.body, { key: 'F9' });
+
+    const notice = await within(charge).findByText(/Venta N\.º 7 registrada/);
+    expect(notice.closest('[role="alert"]')?.getAttribute('data-tone')).toBe('success');
+    expect(screen.getByText(guide)).toBeTruthy();
   });
 
   it('quitar una línea y cambiar la cantidad', async () => {
@@ -252,5 +309,46 @@ describe('venta rápida', () => {
     await openScreen('/venta', 'Venta rápida');
     expect(await screen.findByText('Elige la sucursal activa para continuar.')).toBeTruthy();
     expect(screen.queryByRole('combobox', { name: 'Agregar repuesto' })).toBeNull();
+  });
+});
+
+describe('venta: reintentos y errores (OLEADA 6)', () => {
+  it('tras un bloqueo por margen, un cobro que sí pasa quita el aviso y la opción de cotizar', async () => {
+    let attempts = 0;
+    setUp(SELLER_PERMISSIONS, () => {
+      attempts += 1;
+      return attempts === 1
+        ? apiError(403, 'BELOW_MARGIN_AUTHORIZATION_REQUIRED')
+        : json(sale(false, 12), 201);
+    });
+    await openScreen('/venta', 'Venta rápida');
+    await add('bujia');
+    fireEvent.click(screen.getByRole('button', { name: 'Cobrar (F9)' }));
+    expect(await screen.findByRole('button', { name: 'Guardar como cotización' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Cobrar (F9)' }));
+    expect(await screen.findByText(/Venta N\.º 12 registrada/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Guardar como cotización' })).toBeNull();
+  });
+
+  it('si no se puede guardar la cotización, lo dice, conserva las líneas y deja volver a intentar', async () => {
+    const api = setUp(
+      SELLER_PERMISSIONS,
+      () => apiError(403, 'BELOW_MARGIN_AUTHORIZATION_REQUIRED'),
+      { 'POST /cotizaciones': () => apiError(500, 'INTERNAL_ERROR', 'Error interno del servidor') },
+    );
+    await openScreen('/venta', 'Venta rápida');
+    await add('bujia');
+    fireEvent.click(screen.getByRole('button', { name: 'Cobrar (F9)' }));
+    const save = await screen.findByRole('button', { name: 'Guardar como cotización' });
+    fireEvent.click(save);
+    expect(await screen.findByText('Error interno del servidor')).toBeTruthy();
+    expect(lineRows()).toHaveLength(1);
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Guardar como cotización' }).hasAttribute('disabled'),
+      ).toBe(false),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar como cotización' }));
+    await waitFor(() => expect(api.requests('POST', '/cotizaciones')).toHaveLength(2));
   });
 });

@@ -12,7 +12,9 @@ import { PAYMENT_METHODS, type PaymentMethod } from './domain/index.js';
 // - Una venta anulada se lista, pero no suma a la caja ni al total.
 // - Las devoluciones del día en la sucursal se cuentan por su forma de reintegro (migración 0020):
 //   solo las de efectivo se restan del efectivo esperado.
-// - El costo (suma del costo congelado en las líneas) viaja solo con producto.ver_costo.
+// - El costo es el costo congelado de las unidades netas (vendidas menos devueltas, línea por línea)
+//   de las ventas completadas del día, y viaja solo con producto.ver_costo. Cuenta todas las
+//   devoluciones de esas ventas, también las de días posteriores ([SUPUESTO], PLAN.md §1).
 
 const two = (value: MoneyValue) => value.toDecimalPlaces(2).toFixed(2);
 const sum = (values: readonly string[]) =>
@@ -133,7 +135,12 @@ export class DailyReportService {
              (select json_agg(json_build_object('method', p.method, 'amount', p.amount::text,
                                                 'change', p.change::text) order by p.created_at)
               from sale_payment p where p.sale_id = s.id) as payments,
-             (select sum(i.cost)::text from sale_item i where i.sale_id = s.id) as cost
+             -- Costo congelado de las unidades netas: cada línea, por lo que no se devolvió.
+             -- Redondeado a 4 decimales: con costo promedio, 30,02 × 2/3 no es exacto.
+             (select round(sum(i.cost * (i.quantity - coalesce(
+                       (select sum(r.quantity) from sale_return_item r where r.sale_item_id = i.id),
+                       0)) / i.quantity), 4)::text
+              from sale_item i where i.sale_id = s.id) as cost
       from sale s join app_user u on u.id = s.seller_user_id
       where s.organization_id = ${organizationId} and s.branch_id = ${branchId}
         and s.created_at >= ${from} and s.created_at < ${to}

@@ -1,3 +1,6 @@
+import { ConfirmDialog } from '../../design/ConfirmDialog';
+import { REASON_MIN_LENGTH } from '@sisrep/shared';
+import { IMPORT, RULES } from '../../copy/glossary';
 import { useCallback, useEffect, useState } from 'react';
 import type { Me } from '../../api/counter';
 import {
@@ -40,20 +43,7 @@ const isActive = <J extends ApplyJob | RevertJob>(job: J | null): job is J =>
   job !== null && (job.status === 'QUEUED' || job.status === 'RUNNING');
 
 /** Columnas de la plantilla, como las ve quien llenó el archivo. */
-export const FIELD_LABELS: Record<string, string> = {
-  internalCode: 'Código interno',
-  oem: 'OEM',
-  supplierCode: 'Proveedor',
-  name: 'Nombre',
-  brand: 'Marca',
-  category: 'Categoría',
-  vehicles: 'Vehículos compatibles',
-  location: 'Ubicación',
-  quantity: 'Cantidad',
-  unitCost: 'Costo unitario',
-  currency: 'Moneda',
-  notes: 'Notas',
-};
+export const FIELD_LABELS = IMPORT.columns;
 
 const STATUS_TEXT: Record<ImportBatch['status'], string> = {
   VALIDATED: 'Validado: listo para aplicar',
@@ -76,6 +66,7 @@ function Importer({ me }: { me: Me }) {
   const [historyError, setHistoryError] = useState('');
   const [version, setVersion] = useState(0);
   const refresh = useCallback(() => setVersion((v) => v + 1), []);
+  const [revertedHere, setRevertedHere] = useState(false);
 
   useEffect(() => {
     let mounted = true;
@@ -114,8 +105,8 @@ function Importer({ me }: { me: Me }) {
         {history.length === 0 ? (
           <p>Todavía no hay lotes.</p>
         ) : (
-          <table className={styles.table}>
-            <caption className={styles.caption}>Lotes de importación</caption>
+          <table>
+            <caption>Lotes de importación</caption>
             <thead>
               <tr>
                 <th scope="col">Archivo</th>
@@ -143,9 +134,18 @@ function Importer({ me }: { me: Me }) {
           </table>
         )}
       </section>
-      {canRevertImport(me.permissions) && (
-        <Revert batches={history.filter((b) => b.status === 'APPLIED')} onReverted={refresh} />
-      )}
+      {/* Solo hay algo que revertir si algún lote está aplicado. Tras revertir el último, el
+          formulario sigue un momento para que se lea el resultado. */}
+      {canRevertImport(me.permissions) &&
+        (revertedHere || history.some((b) => b.status === 'APPLIED')) && (
+          <Revert
+            batches={history.filter((b) => b.status === 'APPLIED')}
+            onReverted={() => {
+              setRevertedHere(true);
+              refresh();
+            }}
+          />
+        )}
     </div>
   );
 }
@@ -231,8 +231,10 @@ function BatchPanel({
   const [notice, setNotice] = useState('');
   const [brands, setBrands] = useState<string[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
+  const [vehicles, setVehicles] = useState<string[]>([]);
   const [locations, setLocations] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [confirmingApply, setConfirmingApply] = useState(false);
   // Aplicación en segundo plano (MW-20): el último pedido del lote, si hay.
   const [job, setJob] = useState<ApplyJob | null>(null);
 
@@ -351,22 +353,41 @@ function BatchPanel({
             </label>
           ))}
           {pendingLocations.length > 0 && (
-            <Button
-              variant="secondary"
-              disabled={busy}
-              onClick={() =>
-                void run(async () => {
-                  const next = await acceptImportLocations(batch.id, [
-                    ...batch.acceptedLocations,
-                    ...locations,
-                  ]);
-                  setBatch(next);
-                  setLocations([]);
-                }, 'No se pudieron aceptar las ubicaciones.')
-              }
-            >
-              Aceptar ubicaciones
-            </Button>
+            <div className={styles.actions}>
+              {/* Todas de una vez: lo mismo que marcar cada casilla y «Aceptar ubicaciones». */}
+              <Button
+                variant="secondary"
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => {
+                    const next = await acceptImportLocations(
+                      batch.id,
+                      batch.newLocations.map((l) => l.name),
+                    );
+                    setBatch(next);
+                    setLocations([]);
+                  }, 'No se pudieron aceptar las ubicaciones.')
+                }
+              >
+                {IMPORT.acceptAllLocations}
+              </Button>
+              <Button
+                variant="secondary"
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => {
+                    const next = await acceptImportLocations(batch.id, [
+                      ...batch.acceptedLocations,
+                      ...locations,
+                    ]);
+                    setBatch(next);
+                    setLocations([]);
+                  }, 'No se pudieron aceptar las ubicaciones.')
+                }
+              >
+                Aceptar ubicaciones
+              </Button>
+            </div>
           )}
         </fieldset>
       )}
@@ -376,6 +397,7 @@ function BatchPanel({
           items={batch.newBrands}
           chosen={brands}
           onToggle={(name, on) => toggle(brands, setBrands, name, on)}
+          onAll={() => setBrands(batch.newBrands.map((i) => i.name))}
         />
       )}
       {pending && batch.newCategories.length > 0 && (
@@ -384,6 +406,16 @@ function BatchPanel({
           items={batch.newCategories}
           chosen={categories}
           onToggle={(name, on) => toggle(categories, setCategories, name, on)}
+          onAll={() => setCategories(batch.newCategories.map((i) => i.name))}
+        />
+      )}
+      {pending && batch.newVehicles.length > 0 && (
+        <Choices
+          legend="Vehículos nuevos que se crearán"
+          items={batch.newVehicles}
+          chosen={vehicles}
+          onToggle={(name, on) => toggle(vehicles, setVehicles, name, on)}
+          onAll={() => setVehicles(batch.newVehicles.map((i) => i.name))}
         />
       )}
       {pending && (
@@ -393,21 +425,34 @@ function BatchPanel({
           )}
           <Button
             disabled={busy || isActive(job) || pendingLocations.length > 0}
-            onClick={() =>
-              void run(async () => {
-                setJob(
-                  await applyImport(batch.id, {
-                    acceptBrands: brands,
-                    acceptCategories: categories,
-                  }),
-                );
-              }, 'No se pudo aplicar el lote.')
-            }
+            onClick={() => setConfirmingApply(true)}
           >
             Aplicar lote
           </Button>
         </div>
       )}
+      {/* Aplicar crea productos y stock: se confirma como «Revertir» (auditoría de flujos admin). */}
+      <ConfirmDialog
+        open={confirmingApply}
+        title={IMPORT.applyConfirmTitle}
+        confirmLabel={IMPORT.applyConfirmLabel}
+        sending={busy}
+        onConfirm={() => {
+          setConfirmingApply(false);
+          void run(async () => {
+            setJob(
+              await applyImport(batch.id, {
+                acceptBrands: brands,
+                acceptCategories: categories,
+                acceptVehicles: vehicles,
+              }),
+            );
+          }, 'No se pudo aplicar el lote.');
+        }}
+        onCancel={() => setConfirmingApply(false)}
+      >
+        <p>{IMPORT.applyConfirmBody(batch.summary.newProducts, batch.summary.units)}</p>
+      </ConfirmDialog>
       <Issues batchId={batch.id} />
     </article>
   );
@@ -418,12 +463,15 @@ function Choices({
   items,
   chosen,
   onToggle,
+  onAll,
 }: {
   legend: string;
   items: { name: string; rows: number }[];
   chosen: string[];
   onToggle: (name: string, on: boolean) => void;
+  onAll: () => void;
 }) {
+  const all = items.every((item) => chosen.includes(item.name));
   return (
     <fieldset className={styles.choices}>
       <legend>{legend}</legend>
@@ -437,6 +485,13 @@ function Choices({
           {`${item.name} (${item.rows} ${item.rows === 1 ? 'fila' : 'filas'})`}
         </label>
       ))}
+      {items.length > 1 && !all && (
+        <div>
+          <Button variant="secondary" onClick={onAll} aria-label={`${IMPORT.checkAll}: ${legend}`}>
+            {IMPORT.checkAll}
+          </Button>
+        </div>
+      )}
     </fieldset>
   );
 }
@@ -480,8 +535,8 @@ function Issues({ batchId }: { batchId: string }) {
       {page && page.total === 0 && <p>Sin incidencias.</p>}
       {page && page.total > 0 && (
         <>
-          <table className={styles.table}>
-            <caption className={styles.caption}>Incidencias por fila</caption>
+          <table>
+            <caption>Incidencias por fila</caption>
             <thead>
               <tr>
                 <th scope="col">Fila</th>
@@ -531,6 +586,7 @@ function Revert({ batches, onReverted }: { batches: ImportBatch[]; onReverted: (
   const [notice, setNotice] = useState('');
   const [done, setDone] = useState('');
   const [sending, setSending] = useState(false);
+  const [asking, setAsking] = useState(false);
   // La reversión corre en segundo plano (MW-21): el trabajo pedido y su progreso.
   const [running, setRunning] = useState<RevertJob | null>(null);
 
@@ -562,22 +618,22 @@ function Revert({ batches, onReverted }: { batches: ImportBatch[]; onReverted: (
     };
   }, [running, onReverted]);
 
-  async function submit() {
+  function submit() {
     setNotice('');
     setDone('');
     const found = {
       ...(batchId === '' && { batch: 'Elige el lote que se revierte.' }),
-      ...(reason.trim() === '' && { reason: 'Escribe el motivo de la reversión.' }),
+      ...(reason.trim().length < REASON_MIN_LENGTH && {
+        reason: RULES.reasonTooShort('de la reversión'),
+      }),
     };
     setErrors(found);
     if (Object.keys(found).length > 0) return;
-    if (
-      !window.confirm(
-        'Revertir anula el stock inicial del lote y discontinúa sus productos. ¿Seguir?',
-      )
-    ) {
-      return;
-    }
+    setAsking(true);
+  }
+
+  async function revert() {
+    setAsking(false);
     setSending(true);
     try {
       setRunning(await revertImport(batchId, reason.trim()));
@@ -594,12 +650,22 @@ function Revert({ batches, onReverted }: { batches: ImportBatch[]; onReverted: (
       className={styles.section}
       submitLabel="Revertir lote"
       submitting={sending || isActive(running)}
-      onSubmit={() => void submit()}
+      onSubmit={submit}
     >
       <h2 className={styles.subtitle}>Revertir un lote aplicado</h2>
+      <ConfirmDialog
+        open={asking}
+        title="¿Revertir el lote?"
+        confirmLabel="Sí, revertir"
+        onConfirm={() => void revert()}
+        onCancel={() => setAsking(false)}
+      >
+        <p>Revertir anula el stock inicial del lote y discontinúa sus productos.</p>
+      </ConfirmDialog>
       <p className={styles.help}>
-        No borra nada: anula el stock inicial con movimientos inversos en el kardex y deja los
-        productos discontinuados. Si un producto ya se vendió o se movió, no se puede revertir.
+        No borra nada: anula el stock inicial con movimientos inversos en el historial de
+        movimientos y deja los productos discontinuados. Si un producto ya se vendió o se movió, no
+        se puede revertir.
       </p>
       <Notice tone="danger">{notice}</Notice>
       {done && <p role="status">{done}</p>}

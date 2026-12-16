@@ -114,4 +114,15 @@ describe('PermissionService', () => {
       ).resolves.toBeUndefined();
     });
   });
+
+  describe('lo que no se concede (OLEADA 5)', () => {
+    it('un permiso que la cuenta no tiene da false, con y sin sucursal', async () => {
+      rows = [orgRow('usuario.gestionar'), branchRow('stock.ver', 'sc1')];
+      const account = subject();
+      expect(await service.has(account, 'venta.crear')).toBe(false);
+      expect(await service.has(account, 'venta.crear', 'sc1')).toBe(false);
+      expect(await service.has(account, 'stock.ver', 'sc2')).toBe(false);
+      expect(await service.has(account, 'stock.ver')).toBe(false);
+    });
+  });
 });

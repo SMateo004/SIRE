@@ -11,7 +11,8 @@ describe('CSS base', () => {
   it('aplica un contorno de foco visible a todo elemento', () => {
     const rule = /(?:^|\n):focus-visible\s*\{([^}]*)\}/.exec(baseCss)?.[1] ?? '';
 
-    expect(rule).toMatch(/outline:\s*[1-9]\d*px solid var\(--color-focus\)/);
+    // El grosor sale del token --focus-width (tokens.test.ts exige al menos 3 px).
+    expect(rule).toMatch(/outline:\s*var\(--focus-width\) solid var\(--color-focus\)/);
   });
 
   it('nunca quita el contorno de foco', () => {

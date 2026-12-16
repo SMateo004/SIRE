@@ -44,6 +44,7 @@ export async function unlockUser(
         and(
           eq(appUser.organizationId, organizationId),
           sql`lower(${appUser.username}) = lower(${input.username})`,
+          eq(appUser.isSupport, false),
         ),
       );
     if (!user) throw new UnlockUserError(`El usuario "${input.username}" no existe.`);

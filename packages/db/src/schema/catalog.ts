@@ -16,6 +16,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import { createdAt, id, updatedAt } from './columns.js';
+import { appUser } from './identity.js';
 import { organization } from './tenancy.js';
 
 // Catálogo (ADR-027; nombres físicos en docs/equivalencias-tablas.md).
@@ -66,11 +67,12 @@ export const category = pgTable(
       .on(t.organizationId, t.parentId, t.name)
       .nullsNotDistinct(),
     // Sin distinguir mayúsculas (2026-11-19): "Filtros" y "FILTROS" en el mismo nivel son la misma.
+    // Con la collation ICU raíz, no la de la base (H6, 0027).
     uniqueIndex('category_org_root_lower_name_uq')
-      .on(t.organizationId, sql`lower(${t.name})`)
+      .on(t.organizationId, sql`lower(${t.name} collate "und-x-icu")`)
       .where(sql`${t.parentId} is null`),
     uniqueIndex('category_org_parent_lower_name_uq')
-      .on(t.organizationId, t.parentId, sql`lower(${t.name})`)
+      .on(t.organizationId, t.parentId, sql`lower(${t.name} collate "und-x-icu")`)
       .where(sql`${t.parentId} is not null`),
     check('category_not_own_parent_check', sql`${t.parentId} is null or ${t.parentId} <> ${t.id}`),
   ],
@@ -91,8 +93,12 @@ export const brand = pgTable(
   (t) => [
     unique('brand_org_id_uq').on(t.organizationId, t.id),
     uniqueIndex('brand_org_name_uq').on(t.organizationId, t.name),
-    // Sin distinguir mayúsculas (2026-11-19): "Bosch" y "BOSCH" son la misma marca.
-    uniqueIndex('brand_org_lower_name_uq').on(t.organizationId, sql`lower(${t.name})`),
+    // Sin distinguir mayúsculas (2026-11-19): "Bosch" y "BOSCH" son la misma marca. Collation ICU
+    // raíz, no la de la base (H6, 0027).
+    uniqueIndex('brand_org_lower_name_uq').on(
+      t.organizationId,
+      sql`lower(${t.name} collate "und-x-icu")`,
+    ),
   ],
 );
 
@@ -145,6 +151,9 @@ export const product = pgTable(
       .notNull()
       .generatedAlwaysAs(sql`to_tsvector('spanish'::regconfig, immutable_unaccent(name))`),
     createdAt: createdAt(),
+    // Quién dio de alta el producto (ficha y listados). Nulo en los productos anteriores a la
+    // migración 0028 que no tienen evento product.created ni lote de importación.
+    createdBy: uuid().references(() => appUser.id),
     updatedAt: updatedAt(),
   },
   (t) => [
@@ -170,6 +179,8 @@ export const product = pgTable(
     index('product_org_category_idx').on(t.organizationId, t.categoryId),
     index('product_name_search_trgm_idx').using('gin', t.nameSearch.op('gin_trgm_ops')),
     index('product_name_tsv_idx').using('gin', t.nameTsv),
+    // Lista de stock por producto: recorrido ordenado (nombre, id) con cursor, sin ordenar el catálogo.
+    index('product_org_name_id_idx').on(t.organizationId, t.name, t.id),
     index('product_attributes_idx').using('gin', t.attributes.op('jsonb_path_ops')),
   ],
 );
@@ -210,6 +221,8 @@ export const productCode = pgTable(
       t.normalizedCode.op('text_pattern_ops'),
     ),
     index('product_code_product_idx').on(t.productId),
+    // Búsqueda «contiene» de la lista de stock sobre los códigos normalizados.
+    index('product_code_normalized_trgm_idx').using('gin', t.normalizedCode.op('gin_trgm_ops')),
   ],
 );
 

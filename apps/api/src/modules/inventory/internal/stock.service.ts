@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { HttpStatus, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import {
   branch,
@@ -18,11 +19,16 @@ import {
   UNIT_COST_DECIMALS,
   weightedAverageCost,
 } from '@sisrep/shared';
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, type SQL, sql } from 'drizzle-orm';
 import { DATABASE } from '../../../infra/database/index.js';
 import { PublicHttpError } from '../../../infra/http/index.js';
 import { isEntry, reversedQuantity, signedQuantity, type MovementType } from './movement-rules.js';
-import { encodeStockCursor, type StockCursor } from './stock-cursor.js';
+import {
+  encodeStockPageCursor,
+  type SortDirection,
+  type StockPageCursor,
+  type StockSort,
+} from './stock-cursor.js';
 
 /** Filas de GET /stock por página sin producto [SUPUESTO IC-18]. */
 export const STOCK_PAGE_DEFAULT = 100;
@@ -99,10 +105,26 @@ export interface RecordedMovement {
   readonly averageCost: string | null;
 }
 
+/**
+ * En qué orden se toman los cerrojos de costo: ids de producto distintos, de menor a mayor. El mismo
+ * orden que el de la venta (inventory-catalog.ts) y el de PostgreSQL para uuid (bytes = texto
+ * hexadecimal en minúsculas).
+ */
+export function lockOrder(productIds: readonly string[]): string[] {
+  return [...new Set(productIds.map((id) => id.toLowerCase()))].sort();
+}
+
 /** Texto de ubicación: sin espacios sobrantes y en mayúsculas [SUPUESTO]: Z-01 y z-01 son la misma. */
 export function normalizeLocation(text: string): string {
   return text.normalize('NFC').replace(/\s+/gu, ' ').trim().toUpperCase();
 }
+
+/**
+ * Código de la ubicación virtual EN_TRÁNSITO. En minúsculas a propósito: el código de una zona
+ * siempre pasa por normalizeLocation (mayúsculas), así que ninguna zona puede llamarse igual; la
+ * restricción location_transit_code (migración 0030) lo exige también en la base.
+ */
+export const TRANSIT_LOCATION_CODE = 'en tránsito';
 
 export const insufficientStock = (available: string, requested: string) =>
   new PublicHttpError(
@@ -130,6 +152,49 @@ const decimalText = (value: string | null): string | null =>
 const costText = (value: string | null): string | null =>
   value === null ? null : formatDecimal(value, UNIT_COST_DECIMALS);
 
+export interface StockListOptions {
+  productId?: string | undefined;
+  limit?: number;
+  after?: StockPageCursor | null;
+  q?: string | undefined;
+  location?: string | undefined;
+  inStock?: boolean | undefined;
+  sort?: StockSort | undefined;
+  dir?: SortDirection | undefined;
+}
+
+// Columna de orden de GET /stock (sobre la CTE r); el orden por producto no agrega columna.
+const SORT_COLUMNS: Record<StockSort, SQL | null> = {
+  product: null,
+  sku: sql`r.sku`,
+  branch: sql`r.branch_name`,
+  location: sql`r.location`,
+  quantity: sql`r.quantity`,
+};
+
+const sortKeyOf = (sort: StockSort, row: StockRow): string | null =>
+  ({
+    product: null,
+    sku: row.sku,
+    branch: row.branchName,
+    location: row.location,
+    quantity: row.quantity,
+  })[sort];
+
+/** Huella de los filtros de texto para el cursor: '' sin filtros (vale el cursor viejo). */
+export function stockFilterPrint(filters: {
+  q?: string | undefined;
+  location?: string | undefined;
+  inStock?: boolean | undefined;
+}): string {
+  const values = [filters.q ?? '', filters.location ?? '', filters.inStock ? '1' : ''];
+  if (values.every((v) => v === '')) return '';
+  return createHash('sha256').update(JSON.stringify(values)).digest('base64url').slice(0, 16);
+}
+
+/** Un texto del usuario dentro de LIKE: % y _ son literales. */
+const escapeLike = (text: string) => text.replace(/[\\%_]/gu, (c) => `\\${c}`);
+
 @Injectable()
 export class StockService {
   constructor(@Inject(DATABASE) private readonly db: Database) {}
@@ -139,22 +204,12 @@ export class StockService {
     await this.assertProductAndBranch(tx, input.organizationId, input.productId, input.branchId);
 
     // 1. Cerrojo del producto en la sucursal.
-    await tx
-      .insert(productCost)
-      .values({
-        organizationId: input.organizationId,
-        productId: input.productId,
-        branchId: input.branchId,
-      })
-      .onConflictDoNothing();
-    const [cost] = await tx
-      .select({ averageCost: productCost.averageCost })
-      .from(productCost)
-      .where(
-        and(eq(productCost.productId, input.productId), eq(productCost.branchId, input.branchId)),
-      )
-      .for('update');
-    const average = cost?.averageCost ?? null;
+    const average = await this.lockProductBranch(
+      tx,
+      input.organizationId,
+      input.productId,
+      input.branchId,
+    );
 
     // 2. Ubicación única.
     const entry = isEntry(quantity);
@@ -162,7 +217,12 @@ export class StockService {
     const place = await this.resolveLocation(tx, input, entry, magnitude);
 
     // 3. Saldo.
-    const stockBefore = await this.stockOf(tx, input.productId, input.branchId);
+    const stockBefore = await this.stockOf(
+      tx,
+      input.organizationId,
+      input.productId,
+      input.branchId,
+    );
     if (!entry && addDecimals(stockBefore, quantity).startsWith('-')) {
       throw insufficientStock(stockBefore, magnitude);
     }
@@ -252,9 +312,207 @@ export class StockService {
       unitCost: costText(unitCost)!,
       locationId: place.id,
       locationCode: place.code,
-      stockAfter: await this.stockOf(tx, input.productId, input.branchId),
+      stockAfter: await this.stockOf(tx, input.organizationId, input.productId, input.branchId),
       averageCost: costText(averageAfter),
     };
+  }
+
+  /**
+   * Toma de una vez el cerrojo de costo (el de recordMovement) de varios productos en la sucursal, en
+   * orden de id de producto. Lo llama quien va a mover varios productos en una transacción (compra,
+   * anulación, devolución) antes del primer movimiento: con el orden fijo, dos operaciones con los
+   * mismos productos en distinto orden se esperan en vez de bloquearse en cruz (H1,
+   * docs/informes/guia-revision-74.md). Crea la fila de costo que falte, como recordMovement; solo
+   * para productos y sucursal de la organización.
+   */
+  async lockProducts(
+    tx: Transaction,
+    organizationId: string,
+    branchId: string,
+    productIds: readonly string[],
+  ): Promise<void> {
+    const ids = lockOrder(productIds);
+    if (ids.length === 0) return;
+    await tx.execute(sql`
+      insert into product_cost (organization_id, product_id, branch_id)
+      select p.organization_id, p.id, b.id
+      from product p join branch b on b.organization_id = p.organization_id and b.id = ${branchId}
+      where p.organization_id = ${organizationId}
+        and p.id = any(${`{${ids.join(',')}}`}::uuid[])
+      order by p.id
+      on conflict do nothing`);
+    await tx.execute(sql`
+      select 1 from product_cost
+      where branch_id = ${branchId} and product_id = any(${`{${ids.join(',')}}`}::uuid[])
+      order by product_id
+      for update`);
+  }
+
+  /**
+   * Ubicación virtual EN_TRÁNSITO de la sucursal (ADR-016): la crea el sistema la primera vez que
+   * llega mercadería enviada. Una por sucursal (índice único parcial); nunca es una zona de venta.
+   */
+  async transitLocation(
+    tx: Transaction,
+    organizationId: string,
+    branchId: string,
+  ): Promise<{ id: string; code: string }> {
+    const find = () =>
+      tx
+        .select({ id: location.id, code: location.code })
+        .from(location)
+        .where(and(eq(location.branchId, branchId), eq(location.kind, 'IN_TRANSIT')));
+    const [existing] = await find();
+    if (existing) return existing;
+    await tx
+      .insert(location)
+      .values({ organizationId, branchId, code: TRANSIT_LOCATION_CODE, kind: 'IN_TRANSIT' })
+      .onConflictDoNothing();
+    const [created] = await find();
+    if (!created) {
+      // El código lo ocupa una zona con el mismo nombre: no se pisa.
+      throw new PublicHttpError(
+        HttpStatus.CONFLICT,
+        'TRANSIT_LOCATION_TAKEN',
+        `La sucursal tiene una zona llamada ${TRANSIT_LOCATION_CODE}: renómbrela para poder recibir transferencias.`,
+      );
+    }
+    return created;
+  }
+
+  /**
+   * Movimiento en la ubicación EN_TRÁNSITO de la sucursal destino: entra lo enviado y sale lo
+   * recibido. No toca el promedio de costo ni cuenta en el stock disponible (stockOf solo suma
+   * zonas). `quantity` es la magnitud. Quien llama ya tomó el cerrojo de la transferencia.
+   */
+  async recordTransit(
+    tx: Transaction,
+    input: {
+      readonly organizationId: string;
+      readonly branchId: string;
+      readonly productId: string;
+      readonly direction: 'IN' | 'OUT';
+      readonly quantity: string;
+      readonly unitCost: string;
+      readonly reason: string;
+      readonly referenceId: string;
+      readonly userId: string;
+    },
+  ): Promise<string> {
+    const type = input.direction === 'IN' ? 'TRANSIT_IN' : 'TRANSIT_OUT';
+    const quantity = signedQuantity(type, input.quantity);
+    const place = await this.transitLocation(tx, input.organizationId, input.branchId);
+    try {
+      const [row] = await tx
+        .insert(stockMovement)
+        .values({
+          organizationId: input.organizationId,
+          branchId: input.branchId,
+          productId: input.productId,
+          locationId: place.id,
+          type,
+          quantity,
+          unitCost: input.unitCost,
+          reason: input.reason,
+          referenceType: 'transfer',
+          referenceId: input.referenceId,
+          userId: input.userId,
+        })
+        .returning({ id: stockMovement.id });
+      return row!.id;
+    } catch (error) {
+      if (isNegativeBalance(error)) throw insufficientStock('0', input.quantity);
+      throw error;
+    }
+  }
+
+  /**
+   * Baja de lo que quedó en EN_TRÁNSITO sin llegar: un ajuste negativo en esa ubicación, valorado al
+   * costo del envío (la pérdida). `quantity` es la magnitud. No toca el promedio ni el stock
+   * disponible. Quien llama ya tomó el cerrojo de la transferencia.
+   */
+  async recordTransitLoss(
+    tx: Transaction,
+    input: {
+      readonly organizationId: string;
+      readonly branchId: string;
+      readonly productId: string;
+      readonly quantity: string;
+      readonly unitCost: string;
+      readonly reason: string;
+      readonly referenceId: string;
+      readonly userId: string;
+    },
+  ): Promise<string> {
+    const place = await this.transitLocation(tx, input.organizationId, input.branchId);
+    try {
+      const [row] = await tx
+        .insert(stockMovement)
+        .values({
+          organizationId: input.organizationId,
+          branchId: input.branchId,
+          productId: input.productId,
+          locationId: place.id,
+          type: 'ADJUSTMENT',
+          quantity: `-${input.quantity}`,
+          unitCost: input.unitCost,
+          reason: input.reason,
+          referenceType: 'transfer',
+          referenceId: input.referenceId,
+          userId: input.userId,
+        })
+        .returning({ id: stockMovement.id });
+      return row!.id;
+    } catch (error) {
+      if (isNegativeBalance(error)) throw insufficientStock('0', input.quantity);
+      throw error;
+    }
+  }
+
+  /** Lo que hay en EN_TRÁNSITO de la sucursal para el producto (enviado y aún no recibido). */
+  async transitOf(
+    tx: Transaction | Database,
+    productId: string,
+    branchId: string,
+  ): Promise<string> {
+    const [row] = await tx
+      .select({ total: sql<string>`coalesce(sum(${stockBalance.quantity}), 0)::text` })
+      .from(stockBalance)
+      .innerJoin(
+        location,
+        and(eq(location.id, stockBalance.locationId), eq(location.kind, 'IN_TRANSIT')),
+      )
+      .where(and(eq(stockBalance.productId, productId), eq(stockBalance.branchId, branchId)));
+    return decimalText(row?.total ?? '0') ?? '0';
+  }
+
+  /** Zona del producto en la sucursal, si ya tiene una (D-07). */
+  async zoneOf(
+    tx: Transaction | Database,
+    productId: string,
+    branchId: string,
+  ): Promise<string | null> {
+    const [row] = await tx
+      .select({ code: location.code })
+      .from(productBranch)
+      .innerJoin(location, eq(location.id, productBranch.locationId))
+      .where(and(eq(productBranch.productId, productId), eq(productBranch.branchId, branchId)));
+    return row?.code ?? null;
+  }
+
+  /** ¿Existe ya una zona con ese código en la sucursal? (para «Ubicación nueva…»). */
+  async zoneExists(tx: Transaction | Database, branchId: string, code: string): Promise<boolean> {
+    const [row] = await tx
+      .select({ id: location.id })
+      .from(location)
+      .where(
+        and(
+          eq(location.branchId, branchId),
+          eq(location.code, normalizeLocation(code)),
+          eq(location.kind, 'ZONE'),
+        ),
+      );
+    return row !== undefined;
   }
 
   /**
@@ -416,6 +674,10 @@ export class StockService {
         'Una anulación no se anula: registre un ajuste.',
       );
     }
+    // H3: el cerrojo antes de mirar si ya está anulado. Dos anulaciones a la vez del mismo movimiento
+    // se ordenan aquí, y la segunda ve la primera ya confirmada: 409, no el choque con
+    // stock_movement_reverses_uq (500) ni un saldo insuficiente engañoso.
+    await this.lockProductBranch(tx, organizationId, original.productId, original.branchId);
     const [already] = await tx
       .select({ id: stockMovement.id })
       .from(stockMovement)
@@ -446,12 +708,23 @@ export class StockService {
    * Saldo disponible del producto en la sucursal: sus filas de saldo en zonas. Lo que esté en una
    * ubicación IN_TRANSIT (transferencias, ADR-016) no está disponible.
    */
-  async stockOf(tx: Transaction | Database, productId: string, branchId: string): Promise<string> {
+  async stockOf(
+    tx: Transaction | Database,
+    organizationId: string,
+    productId: string,
+    branchId: string,
+  ): Promise<string> {
     const [row] = await tx
       .select({ total: sql<string>`coalesce(sum(${stockBalance.quantity}), 0)::text` })
       .from(stockBalance)
       .innerJoin(location, and(eq(location.id, stockBalance.locationId), eq(location.kind, 'ZONE')))
-      .where(and(eq(stockBalance.productId, productId), eq(stockBalance.branchId, branchId)));
+      .where(
+        and(
+          eq(stockBalance.organizationId, organizationId),
+          eq(stockBalance.productId, productId),
+          eq(stockBalance.branchId, branchId),
+        ),
+      );
     return decimalText(row?.total ?? '0') ?? '0';
   }
 
@@ -483,6 +756,10 @@ export class StockService {
       case 'CANCELLATION':
         if (given === null) throw required();
         return given;
+      case 'RELOCATION':
+        // La reubicación no pasa por aquí (relocate); si pasara, se valora al promedio.
+        if (average === null) throw required();
+        return average;
       case 'RETURN':
         if (given !== null) return given;
         if (average === null) throw required();
@@ -500,12 +777,67 @@ export class StockService {
         return given;
       case 'SALE_EXIT':
         return average ?? '0';
+      case 'TRANSFER_OUT':
+        // Lo que sale hacia otra sucursal se valora al promedio del origen; sin promedio no hay con
+        // qué valorar la entrada del destino (CLAUDE.md §3: no hay stock sin costo).
+        if (average === null) {
+          throw new PublicHttpError(
+            HttpStatus.CONFLICT,
+            'COST_MISSING',
+            'El producto tiene stock sin costo promedio en la sucursal de origen: no se puede enviar.',
+          );
+        }
+        return average;
+      case 'TRANSFER_IN':
+        if (given === null) throw required();
+        return given;
+      case 'TRANSIT_IN':
+      case 'TRANSIT_OUT':
+        // Tránsito se escribe con recordTransit, no aquí.
+        throw new Error(`${input.type} se registra con recordTransit`);
     }
   }
 
+  /**
+   * Costo promedio que quedaría en la sucursal tras estas entradas, sin escribir nada: la misma
+   * función y el mismo saldo que usa recordMovement, línea por línea y en orden. Para la vista previa
+   * de una compra.
+   */
+  async projectAverages(
+    organizationId: string,
+    branchId: string,
+    entries: readonly { productId: string; quantity: string; unitCost: string }[],
+  ): Promise<Map<string, string>> {
+    const positions = new Map<string, { stock: string; average: string | null }>();
+    const averages = new Map<string, string>();
+    for (const { productId, quantity, unitCost } of entries) {
+      let position = positions.get(productId);
+      if (!position) {
+        const [cost] = await this.db
+          .select({ average: productCost.averageCost })
+          .from(productCost)
+          .where(
+            and(
+              eq(productCost.organizationId, organizationId),
+              eq(productCost.productId, productId),
+              eq(productCost.branchId, branchId),
+            ),
+          );
+        position = {
+          stock: await this.stockOf(this.db, organizationId, productId, branchId),
+          average: decimalText(cost?.average ?? null),
+        };
+      }
+      const average = weightedAverageCost(position, quantity, unitCost);
+      positions.set(productId, { stock: addDecimals(position.stock, quantity), average });
+      averages.set(productId, average);
+    }
+    return averages;
+  }
+
   /** Saldo disponible fuera de una transacción (consultas). */
-  availableStock(productId: string, branchId: string): Promise<string> {
-    return this.stockOf(this.db, productId, branchId);
+  availableStock(organizationId: string, productId: string, branchId: string): Promise<string> {
+    return this.stockOf(this.db, organizationId, productId, branchId);
   }
 
   /**
@@ -514,66 +846,348 @@ export class StockService {
    * total (nombre e id del producto, nombre e id de la sucursal) y cursor con la última fila; se pide
    * una fila de más para saber si hay otra página.
    */
+  /**
+   * Reubicación (D-07, CLAUDE.md §3): cambia la zona única del producto en la sucursal. Con stock,
+   * deja en el kardex dos movimientos RELOCATION por la misma cantidad (salida de la zona vieja,
+   * entrada en la nueva) al costo promedio vigente: el saldo de la sucursal y el promedio no
+   * cambian. Sin stock, solo cambia la zona (no hay movimiento de cantidad 0). La auditoría la escribe quien
+   * llama, en la misma transacción.
+   */
+  async relocate(
+    tx: Transaction,
+    input: {
+      organizationId: string;
+      branchId: string;
+      productId: string;
+      location: string;
+      reason: string;
+      userId: string;
+    },
+  ): Promise<{
+    productBranchId: string;
+    from: string;
+    to: string;
+    quantity: string;
+    movementIds: string[];
+  }> {
+    await this.assertProductAndBranch(tx, input.organizationId, input.productId, input.branchId);
+    // Cerrojo del producto en la sucursal, el mismo que toma cada movimiento (recordMovement).
+    await tx
+      .insert(productCost)
+      .values({
+        organizationId: input.organizationId,
+        productId: input.productId,
+        branchId: input.branchId,
+      })
+      .onConflictDoNothing();
+    const [cost] = await tx
+      .select({ averageCost: productCost.averageCost })
+      .from(productCost)
+      .where(
+        and(eq(productCost.productId, input.productId), eq(productCost.branchId, input.branchId)),
+      )
+      .for('update');
+
+    const [current] = await tx
+      .select({ id: productBranch.id, locationId: location.id, code: location.code })
+      .from(productBranch)
+      .innerJoin(location, eq(location.id, productBranch.locationId))
+      .where(
+        and(
+          eq(productBranch.productId, input.productId),
+          eq(productBranch.branchId, input.branchId),
+        ),
+      );
+    if (!current) {
+      throw new PublicHttpError(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        'LOCATION_REQUIRED',
+        'El producto no tiene ubicación en esta sucursal: asígnela desde Productos.',
+      );
+    }
+    const wanted = normalizeLocation(input.location);
+    if (wanted === '') {
+      throw new PublicHttpError(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        'LOCATION_REQUIRED',
+        'Indique la zona nueva.',
+      );
+    }
+    if (wanted === current.code) {
+      throw new PublicHttpError(
+        HttpStatus.CONFLICT,
+        'SAME_LOCATION',
+        `El producto ya está en ${current.code} en esta sucursal.`,
+      );
+    }
+    await tx
+      .insert(location)
+      .values({ organizationId: input.organizationId, branchId: input.branchId, code: wanted })
+      .onConflictDoNothing();
+    const [target] = await tx
+      .select({ id: location.id, kind: location.kind })
+      .from(location)
+      .where(and(eq(location.branchId, input.branchId), eq(location.code, wanted)));
+    if (!target || target.kind !== 'ZONE') {
+      throw new PublicHttpError(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        'INVALID_LOCATION',
+        'Esa ubicación no es una zona de la sucursal.',
+      );
+    }
+
+    const [held] = await tx
+      .select({ quantity: sql<string>`coalesce(sum(${stockBalance.quantity}), 0)::text` })
+      .from(stockBalance)
+      .where(
+        and(
+          eq(stockBalance.productId, input.productId),
+          eq(stockBalance.branchId, input.branchId),
+          eq(stockBalance.locationId, current.locationId),
+        ),
+      );
+    const quantity = decimalText(held?.quantity ?? '0') ?? '0';
+    const movementIds: string[] = [];
+    if (!/^0+(\.0+)?$/.test(quantity)) {
+      const unitCost = cost?.averageCost;
+      if (unitCost === null || unitCost === undefined) {
+        throw new PublicHttpError(
+          HttpStatus.CONFLICT,
+          'COST_MISSING',
+          'El producto tiene stock sin costo promedio en esta sucursal: no se puede reubicar.',
+        );
+      }
+      const common = {
+        organizationId: input.organizationId,
+        branchId: input.branchId,
+        productId: input.productId,
+        type: 'RELOCATION' as const,
+        unitCost,
+        reason: input.reason,
+        referenceType: 'relocation',
+        referenceId: null,
+        reversesMovementId: null,
+        userId: input.userId,
+      };
+      const rows = await tx
+        .insert(stockMovement)
+        .values([
+          { ...common, locationId: current.locationId, quantity: `-${quantity}` },
+          { ...common, locationId: target.id, quantity },
+        ])
+        .returning({ id: stockMovement.id });
+      movementIds.push(...rows.map((r) => r.id));
+    }
+    await tx
+      .update(productBranch)
+      .set({ locationId: target.id })
+      .where(eq(productBranch.id, current.id));
+    return { productBranchId: current.id, from: current.code, to: wanted, quantity, movementIds };
+  }
+
+  /** Zonas de la sucursal con cuántos productos tienen allí su ubicación (sin EN_TRÁNSITO). */
+  async listZones(
+    organizationId: string,
+    branchId: string,
+  ): Promise<{ code: string; products: number }[]> {
+    const result = await this.db.execute<{ code: string; products: number }>(sql`
+      select l.code, count(pb.id)::int as products
+      from location l
+      left join product_branch pb on pb.location_id = l.id
+      where l.organization_id = ${organizationId} and l.branch_id = ${branchId}
+        and l.kind = 'ZONE'
+      group by l.code
+      order by l.code
+      limit 2000`);
+    return result.rows;
+  }
+
   async listStock(
     organizationId: string,
     branchIds: readonly string[],
-    options: { productId?: string | undefined; limit?: number; after?: StockCursor | null } = {},
+    options: StockListOptions = {},
   ): Promise<{ items: StockRow[]; nextCursor: string | null }> {
     if (branchIds.length === 0) return { items: [], nextCursor: null };
     const { productId, after } = options;
+    const sort = options.sort ?? 'product';
+    const dir = options.dir ?? 'asc';
+    const filter = stockFilterPrint(options);
     const limit = productId ? PRODUCT_ROWS_MAX : (options.limit ?? STOCK_PAGE_DEFAULT);
-    const rows = await this.db
-      .select({
-        productId: productBranch.productId,
-        productName: product.name,
-        sku: product.sku,
-        branchId: productBranch.branchId,
-        branchName: branch.name,
-        location: location.code,
-        quantity: sql<string>`coalesce((select sum(sb.quantity) from stock_balance sb
-          join location l on l.id = sb.location_id and l.kind = 'ZONE'
-          where sb.product_id = ${productBranch.productId} and sb.branch_id = ${productBranch.branchId}), 0)::text`,
-        averageCost: productCost.averageCost,
-      })
-      .from(productBranch)
-      .innerJoin(product, eq(product.id, productBranch.productId))
-      .innerJoin(branch, eq(branch.id, productBranch.branchId))
-      .innerJoin(location, eq(location.id, productBranch.locationId))
-      .leftJoin(
-        productCost,
-        and(
-          eq(productCost.productId, productBranch.productId),
-          eq(productCost.branchId, productBranch.branchId),
+
+    const where: SQL[] = [
+      sql`pb.organization_id = ${organizationId}`,
+      // Redundante con pb, pero deja al planificador recorrer product por (organization_id, name, id).
+      sql`p.organization_id = ${organizationId}`,
+      sql`pb.branch_id in (${sql.join(
+        branchIds.map((id) => sql`${id}::uuid`),
+        sql`, `,
+      )})`,
+    ];
+    if (productId) where.push(sql`pb.product_id = ${productId}`);
+    if (options.q) {
+      // Cada palabra en el nombre, o el texto entero dentro de algún código (SKU, OEM, proveedor…).
+      const words = options.q.split(/\s+/u).filter(Boolean);
+      const inName = sql.join(
+        words.map(
+          (w) => sql`p.name_search like '%' || lower(immutable_unaccent(${escapeLike(w)})) || '%'`,
         ),
+        sql` and `,
+      );
+      where.push(sql`((${inName}) or exists (
+        select 1 from product_code c
+        where c.organization_id = pb.organization_id and c.product_id = pb.product_id
+          and normalize_code(${options.q}) <> ''
+          and c.normalized_code like '%' || normalize_code(${options.q}) || '%'))`);
+    }
+    if (options.location) {
+      where.push(sql`l.code like ${escapeLike(normalizeLocation(options.location))} || '%'`);
+    }
+
+    const key = SORT_COLUMNS[sort];
+    // Orden total: la columna elegida y después producto y sucursal, todo en la misma dirección.
+    const tuple = key
+      ? sql`(${key}, r.product_name, r.product_id, r.branch_name, r.branch_id)`
+      : sql`(r.product_name, r.product_id, r.branch_name, r.branch_id)`;
+    let page = sql``;
+    if (!productId && after) {
+      const { row } = after;
+      const keyValue = key
+        ? sort === 'quantity'
+          ? sql`${after.key}::numeric, `
+          : sql`${after.key}, `
+        : sql``;
+      const value = sql`(${keyValue}${row.productName}, ${row.productId}::uuid, ${row.branchName}, ${row.branchId}::uuid)`;
+      page = dir === 'asc' ? sql`and ${tuple} > ${value}` : sql`and ${tuple} < ${value}`;
+    }
+    const direction = dir === 'asc' ? sql`asc` : sql`desc`;
+    const order = sql.join(
+      [
+        ...(key ? [key] : []),
+        sql`r.product_name`,
+        sql`r.product_id`,
+        sql`r.branch_name`,
+        sql`r.branch_id`,
+      ].map((column) => sql`${column} ${direction}`),
+      sql`, `,
+    );
+
+    // Saldo de la zona: se calcula solo para lo que hace falta (ver abajo).
+    const quantityOf = sql`coalesce((select sum(sb.quantity) from stock_balance sb
+                 join location zl on zl.id = sb.location_id and zl.kind = 'ZONE'
+                 where sb.product_id = pb.product_id and sb.branch_id = pb.branch_id), 0)`;
+    type Raw = {
+      product_id: string;
+      product_name: string;
+      sku: string;
+      branch_id: string;
+      branch_name: string;
+      location: string;
+      quantity: string;
+      average_cost: string | null;
+    };
+    const from = sql`from product_branch pb
+        join product p on p.id = pb.product_id
+        join branch b on b.id = pb.branch_id
+        join location l on l.id = pb.location_id`;
+    let result;
+    if (sort === 'quantity') {
+      // Ordenar por saldo exige calcularlo para todas las filas del filtro.
+      result = await this.db.execute<Raw>(sql`
+      with r as (
+        select pb.product_id, p.name as product_name, p.sku, pb.branch_id, b.name as branch_name,
+               l.code as location, pc.average_cost, ${quantityOf} as quantity
+        ${from}
+        left join product_cost pc on pc.product_id = pb.product_id and pc.branch_id = pb.branch_id
+        where ${sql.join(where, sql` and `)}
       )
-      .where(
-        and(
-          eq(productBranch.organizationId, organizationId),
-          inArray(productBranch.branchId, [...branchIds]),
-          productId ? eq(productBranch.productId, productId) : undefined,
-          !productId && after
-            ? sql`(${product.name}, ${product.id}, ${branch.name}, ${branch.id}) > (${after.productName}, ${after.productId}::uuid, ${after.branchName}, ${after.branchId}::uuid)`
-            : undefined,
+      select r.product_id, r.product_name, r.sku, r.branch_id, r.branch_name, r.location,
+             r.quantity::text as quantity, r.average_cost::text as average_cost
+      from r
+      where true ${options.inStock ? sql`and r.quantity > 0` : sql``} ${page}
+      order by ${order}
+      limit ${limit + 1}`);
+    } else {
+      // Camino rápido: primero se elige la página (filtro, cursor, orden y límite sobre las columnas
+      // baratas) y solo después se calcula el saldo y se une el costo de esas filas. Con el orden por
+      // producto, una cota redundante sobre (nombre, id) deja usar el índice (organization_id, name, id);
+      // la comparación de filas entre tablas distintas no puede usarlo por sí sola.
+      const cols = {
+        name: sql`p.name`,
+        productId: sql`p.id`,
+        branchName: sql`b.name`,
+        branchId: sql`pb.branch_id`,
+      };
+      const keyColumn = { sku: sql`p.sku`, branch: sql`b.name`, location: sql`l.code` } as Record<
+        string,
+        SQL
+      >;
+      const k = keyColumn[sort];
+      const rowTuple = k
+        ? sql`(${k}, ${cols.name}, ${cols.productId}, ${cols.branchName}, ${cols.branchId})`
+        : sql`(${cols.name}, ${cols.productId}, ${cols.branchName}, ${cols.branchId})`;
+      const cursor: SQL[] = [];
+      if (!productId && after) {
+        const { row } = after;
+        const value = sql`(${k ? sql`${after.key}, ` : sql``}${row.productName}, ${row.productId}::uuid, ${row.branchName}, ${row.branchId}::uuid)`;
+        cursor.push(dir === 'asc' ? sql`${rowTuple} > ${value}` : sql`${rowTuple} < ${value}`);
+        if (!k) {
+          const bound = sql`(${cols.name}, ${cols.productId}) ${dir === 'asc' ? sql`>=` : sql`<=`} (${row.productName}, ${row.productId}::uuid)`;
+          cursor.push(bound);
+        }
+      }
+      const fastOrder = sql.join(
+        [...(k ? [k] : []), cols.name, cols.productId, cols.branchName, cols.branchId].map(
+          (column) => sql`${column} ${direction}`,
         ),
+        sql`, `,
+      );
+      const stocked = options.inStock ? sql`and ${quantityOf} > 0` : sql``;
+      result = await this.db.execute<Raw>(sql`
+      with page as (
+        select pb.product_id, p.name as product_name, p.sku, pb.branch_id, b.name as branch_name,
+               l.code as location
+        ${from}
+        where ${sql.join([...where, ...cursor], sql` and `)} ${stocked}
+        order by ${fastOrder}
+        limit ${limit + 1}
       )
-      .orderBy(asc(product.name), asc(product.id), asc(branch.name), asc(branch.id))
-      .limit(limit + 1);
+      select r.product_id, r.product_name, r.sku, r.branch_id, r.branch_name, r.location,
+             (select coalesce(sum(sb.quantity), 0)
+                from stock_balance sb join location zl on zl.id = sb.location_id and zl.kind = 'ZONE'
+               where sb.product_id = r.product_id and sb.branch_id = r.branch_id)::text as quantity,
+             pc.average_cost::text as average_cost
+      from page r
+      left join product_cost pc on pc.product_id = r.product_id and pc.branch_id = r.branch_id
+      order by ${order}`);
+    }
+    const rows = result.rows;
     const more = rows.length > limit;
-    const page = rows.slice(0, limit);
-    const last = page.at(-1);
+    const items = rows.slice(0, limit).map((r) => ({
+      productId: r.product_id,
+      productName: r.product_name,
+      sku: r.sku,
+      branchId: r.branch_id,
+      branchName: r.branch_name,
+      location: r.location,
+      quantity: decimalText(r.quantity)!,
+      averageCost: costText(r.average_cost),
+    }));
+    const last = items.at(-1);
     return {
-      items: page.map((r) => ({
-        ...r,
-        quantity: decimalText(r.quantity)!,
-        averageCost: costText(r.averageCost),
-      })),
+      items,
       nextCursor:
         !productId && more && last
-          ? encodeStockCursor({
-              productName: last.productName,
-              productId: last.productId,
-              branchName: last.branchName,
-              branchId: last.branchId,
+          ? encodeStockPageCursor({
+              sort,
+              dir,
+              filter,
+              key: sortKeyOf(sort, last),
+              row: {
+                productName: last.productName,
+                productId: last.productId,
+                branchName: last.branchName,
+                branchId: last.branchId,
+              },
             })
           : null,
     };
@@ -669,12 +1283,36 @@ export class StockService {
     }));
   }
 
-  async activeBranches(organizationId: string): Promise<{ id: string; name: string }[]> {
+  async activeBranches(
+    organizationId: string,
+  ): Promise<{ id: string; name: string; isCentral: boolean }[]> {
     return this.db
-      .select({ id: branch.id, name: branch.name })
+      .select({ id: branch.id, name: branch.name, isCentral: branch.isCentral })
       .from(branch)
       .where(and(eq(branch.organizationId, organizationId), eq(branch.active, true)))
       .orderBy(asc(branch.name));
+  }
+
+  /**
+   * Cerrojo del producto en la sucursal: la fila de product_cost, creada si falta. Lo toman todos los
+   * movimientos; devuelve el promedio vigente (null si el producto no tiene costo en la sucursal).
+   */
+  private async lockProductBranch(
+    tx: Transaction,
+    organizationId: string,
+    productId: string,
+    branchId: string,
+  ): Promise<string | null> {
+    await tx
+      .insert(productCost)
+      .values({ organizationId, productId, branchId })
+      .onConflictDoNothing();
+    const [cost] = await tx
+      .select({ averageCost: productCost.averageCost })
+      .from(productCost)
+      .where(and(eq(productCost.productId, productId), eq(productCost.branchId, branchId)))
+      .for('update');
+    return cost?.averageCost ?? null;
   }
 
   private async assertProductAndBranch(
@@ -740,9 +1378,16 @@ export class StockService {
       .values({ organizationId: input.organizationId, branchId: input.branchId, code: wanted })
       .onConflictDoNothing();
     const [place] = await tx
-      .select({ id: location.id, code: location.code })
+      .select({ id: location.id, code: location.code, kind: location.kind })
       .from(location)
       .where(and(eq(location.branchId, input.branchId), eq(location.code, wanted)));
+    if (place!.kind !== 'ZONE') {
+      throw new PublicHttpError(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        'INVALID_LOCATION',
+        'Esa ubicación no es una zona de la sucursal.',
+      );
+    }
     await tx.insert(productBranch).values({
       organizationId: input.organizationId,
       productId: input.productId,

@@ -11,7 +11,7 @@ function problemOf(route: DeclaredRoute): string | null {
   try {
     return readRouteAccess(route.handler, route.controller)
       ? null
-      : `${route.label}: no declara @Public, @Self ni @RequirePermission`;
+      : `${route.label}: no declara @Public, @Self, @RequirePermission ni una ruta de plataforma`;
   } catch (error) {
     if (error instanceof RouteAccessError) return `${route.label}: ${error.message}`;
     throw error;

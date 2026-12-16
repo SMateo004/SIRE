@@ -3,6 +3,7 @@
 // al anterior. Pide caja.cerrar en la sucursal. Las devoluciones registran cómo se reintegró el
 // dinero, y solo las de efectivo bajan el efectivo esperado.
 import { describe, expect, it } from 'vitest';
+import { DEV_SEED } from '../../cli/seed-dev.js';
 import { SC1, SC2, useIdorFixture } from '../../testing/idor-fixture.js';
 
 interface CashCloseView {
@@ -157,6 +158,37 @@ describe('cierre de caja y reintegro de devoluciones', () => {
     }
   });
 
+  it('la vista previa de la diferencia usa la cuenta del cierre, no escribe nada y pide caja.cerrar', async () => {
+    const preview = (token: string, body: Record<string, unknown>) =>
+      f.request('POST', '/api/v1/caja/diferencia', token, body);
+    const before = await f.q<{ n: number }>('select count(*)::int n from cash_close');
+    const res = await preview(sc1Admin, { countedCash: '90' });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toEqual({
+      expectedCash: '100.00',
+      countedCash: '90.00',
+      difference: '-10.00',
+      reasonRequired: true,
+    });
+    expect((await preview(sc1Admin, { countedCash: '100' })).json()).toMatchObject({
+      difference: '0.00',
+      reasonRequired: false,
+    });
+    // Corregir un cierre siempre pide motivo, aunque no haya diferencia.
+    expect(
+      (await preview(sc1Admin, { countedCash: '100', correcting: true })).json(),
+    ).toMatchObject({
+      reasonRequired: true,
+    });
+    expect((await preview(sc1Admin, { countedCash: '10.123' })).statusCode).toBe(422);
+    for (const token of [seller, reader]) {
+      expect((await preview(token, { countedCash: '100' })).statusCode).toBe(403);
+    }
+    // No dejó cierres ni auditoría.
+    expect(await f.q<{ n: number }>('select count(*)::int n from cash_close')).toEqual(before);
+    expect(await f.q("select 1 from audit_event where entity_type = 'cash_close'")).toHaveLength(0);
+  });
+
   it('con diferencia, el motivo es obligatorio; el cierre guarda esperado, contado y diferencia, y se audita', async () => {
     const noReason = await close(sc1Admin, { countedCash: '90' });
     expect(noReason.statusCode, noReason.body).toBe(422);
@@ -274,5 +306,45 @@ describe('cierre de caja y reintegro de devoluciones', () => {
         [SC1.id],
       ),
     ).rejects.toThrow(/cash_close_original_uq/);
+  });
+
+  it('sin sucursal activa hay que elegirla; el permiso se pide en la sucursal elegida; no se cierra un día futuro', async () => {
+    // Un cajero con caja.cerrar solo en SC1 (rol de sucursal).
+    const [role] = await f.q<{ id: string }>(
+      "insert into role (organization_id, name, scope) values ($1, 'Cajero SC1', 'BRANCH') returning id",
+      [DEV_SEED.organization.id],
+    );
+    await f.q("insert into role_permission (role_id, permission_key) values ($1, 'caja.cerrar')", [
+      role!.id,
+    ]);
+    const cashier = (await f.login((await f.createUser(role!.id, SC1.id)).username)).token;
+    const preview = (token: string, body: Record<string, unknown>) =>
+      f.request('POST', '/api/v1/caja/diferencia', token, body);
+
+    // Sin sucursal en el cuerpo ni sucursal activa: 422 en la vista previa y en el cierre.
+    const noBranch = await f.adminToken();
+    for (const res of [
+      await preview(noBranch, { countedCash: '10' }),
+      await close(noBranch, { countedCash: '10' }),
+    ]) {
+      expect(res.statusCode, res.body).toBe(422);
+      expect(res.body).toContain('ACTIVE_BRANCH_REQUIRED');
+    }
+
+    // El permiso vale en SC1 y no en SC2, aunque el cuerpo lo pida explícito.
+    expect((await preview(cashier, { branchId: SC1.id, countedCash: '10' })).statusCode).toBe(200);
+    expect((await preview(cashier, { branchId: SC2.id, countedCash: '10' })).statusCode).toBe(403);
+    expect((await close(cashier, { branchId: SC2.id, countedCash: '10' })).statusCode).toBe(403);
+
+    // Un día que todavía no llegó no se cierra (mañana, en hora de Bolivia).
+    const tomorrow = new Date(Date.now() + 36 * 3600 * 1000).toISOString().slice(0, 10);
+    const future = await close(sc1Admin, {
+      branchId: SC1.id,
+      fecha: tomorrow,
+      countedCash: '0',
+      reason: 'prueba de fecha futura',
+    });
+    expect(future.statusCode, future.body).toBe(422);
+    expect(future.body).toContain('CASH_CLOSE_FUTURE_DATE');
   });
 });

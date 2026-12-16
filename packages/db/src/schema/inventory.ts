@@ -10,6 +10,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 import { product } from './catalog.js';
@@ -30,6 +31,15 @@ export const stockMovementType = pgEnum('stock_movement_type', [
   'CANCELLATION',
   // Stock inicial del importador (conceptual INVENTARIO_INICIAL, migración 0021): entrada con costo.
   'INITIAL_STOCK',
+  // Reubicación (D-07, migración 0029): sale de la zona vieja y entra en la nueva, en pares, al costo
+  // promedio vigente. No cambia el saldo de la sucursal ni el promedio.
+  'RELOCATION',
+  // Transferencias entre sucursales (migración 0030): salida del origen, entrada y salida de la
+  // ubicación EN_TRÁNSITO del destino, y entrada en la zona del destino.
+  'TRANSFER_OUT',
+  'TRANSIT_IN',
+  'TRANSIT_OUT',
+  'TRANSFER_IN',
 ]);
 
 // ADR-016: cada sucursal tendrá una ubicación virtual IN_TRANSIT cuando lleguen las transferencias.
@@ -53,7 +63,17 @@ export const location = pgTable(
     unique('location_org_id_uq').on(t.organizationId, t.id),
     unique('location_org_branch_id_uq').on(t.organizationId, t.branchId, t.id),
     unique('location_branch_code_uq').on(t.branchId, t.code),
+    // Una sola ubicación EN_TRÁNSITO por sucursal (ADR-016, migración 0030).
+    uniqueIndex('location_one_in_transit_uq')
+      .on(t.branchId)
+      .where(sql`${t.kind} = 'IN_TRANSIT'`),
     check('location_code_not_blank', sql`btrim(${t.code}) <> ''`),
+    // El nombre de la ubicación EN_TRÁNSITO va en minúsculas: ninguna zona puede llamarse así, porque
+    // el código de una zona siempre se normaliza a mayúsculas (migración 0030).
+    check(
+      'location_transit_code',
+      sql`(${t.kind}::text = 'IN_TRANSIT') = (${t.code} = 'en tránsito')`,
+    ),
     foreignKey({
       name: 'location_branch_fk',
       columns: [t.organizationId, t.branchId],
@@ -155,6 +175,10 @@ export const stockMovement = pgTable(
         when 'RETURN' then ${t.quantity} > 0
         when 'INITIAL_STOCK' then ${t.quantity} > 0
         when 'SALE_EXIT' then ${t.quantity} < 0
+        when 'TRANSFER_OUT' then ${t.quantity} < 0
+        when 'TRANSIT_OUT' then ${t.quantity} < 0
+        when 'TRANSIT_IN' then ${t.quantity} > 0
+        when 'TRANSFER_IN' then ${t.quantity} > 0
         else ${t.quantity} <> 0 end`,
     ),
     check(

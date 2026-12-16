@@ -5,7 +5,11 @@ import { ApiError } from '../api/errors';
 import { clearAccessToken, getAccessToken, setAccessToken } from './access-token';
 import { announceRenewal, canCoordinateRefresh, withRefreshLock } from './tab-sync';
 
-const tokenResponse = z.object({ accessToken: z.string(), scope: z.enum(TOKEN_SCOPES) });
+const tokenResponse = z.object({
+  accessToken: z.string(),
+  scope: z.enum(TOKEN_SCOPES),
+  kind: z.enum(['store', 'platform']).default('store'),
+});
 
 let inFlight: Promise<boolean> | null = null;
 
@@ -15,12 +19,12 @@ async function renew(staleToken: string | null): Promise<boolean> {
   if (current !== null && current !== staleToken) return true;
 
   try {
-    const { accessToken, scope } = await apiRequest('/auth/refresh', {
+    const { accessToken, scope, kind } = await apiRequest('/auth/refresh', {
       method: 'POST',
       schema: tokenResponse,
     });
-    setAccessToken(accessToken, scope);
-    announceRenewal(accessToken, scope);
+    setAccessToken(accessToken, scope, kind);
+    announceRenewal(accessToken, scope, kind);
     return true;
   } catch (error) {
     if (!(error instanceof ApiError)) throw error;

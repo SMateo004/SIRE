@@ -168,7 +168,9 @@ describe('alta y edición de productos', () => {
     };
     await issues({});
     await issues({ name: '   ' });
-    await issues({ name: 'X', price: '10' });
+    // El precio sí entra desde el alta en un paso; un campo desconocido, no.
+    await issues({ name: 'X', costo: '10' });
+    await issues({ name: 'X', price: '0' });
     await issues({ name: 'X', codes: [{ type: 'INTERNAL', code: 'Z' }] });
     for (const minMargin of ['1', '-0.1', '0.12345', 0.2]) await issues({ name: 'X', minMargin });
     expect(await issues({ name: 'X', brandId: ids.foreignBrand })).toEqual(['brandId']);
@@ -231,14 +233,20 @@ describe('alta y edición de productos', () => {
       422,
       'BRANCH_NOT_FOUND',
     ]);
-    await f.q(
-      "insert into location (organization_id, branch_id, code, kind) values ($1, $2, 'EN TRANSITO', 'IN_TRANSIT')",
-      [ORG, SC1.id],
+    // Fuerza restaurada (antes se rechazaba con LOCATION_NOT_ZONE): escribir «en tránsito» como zona
+    // no puede dejar al producto en la ubicación virtual. Las zonas se guardan en mayúsculas y la
+    // virtual en minúsculas (migración 0030), así que es otra fila y de tipo ZONE.
+    const transitRes = await post(admin, {
+      name: 'Zona con nombre de tránsito',
+      locations: [{ branchId: SC1.id, location: 'en tránsito' }],
+    });
+    expect(transitRes.statusCode).toBe(201);
+    const placed = await f.q<{ kind: string; code: string }>(
+      `select l.kind, l.code from product_branch pb join location l on l.id = pb.location_id
+        where pb.product_id = $1`,
+      [transitRes.json<{ id: string }>().id],
     );
-    expect(await code({ locations: [{ branchId: SC1.id, location: 'en transito' }] })).toEqual([
-      422,
-      'LOCATION_NOT_ZONE',
-    ]);
+    expect(placed).toEqual([{ kind: 'ZONE', code: 'EN TRÁNSITO' }]);
     // Ninguno de los rechazos dejó un producto a medias.
     const left = await f.q<{ n: string }>(
       "select count(*)::text as n from product where organization_id = $1 and name = 'Ubicación'",
@@ -419,5 +427,46 @@ describe('alta y edición de productos', () => {
     expect((await f.request('GET', `/api/v1/productos/${other!.id}`, admin)).statusCode).toBe(404);
     expect((await patch(admin, other!.id, { name: 'Mío' })).statusCode).toBe(404);
     expect((await patch(admin, other!.id, { minMargin: '0.1' })).statusCode).toBe(404);
+  });
+
+  it('el alta guarda quién y cuándo: la ficha y la búsqueda lo muestran', async () => {
+    const before = Date.now();
+    const made = await created({
+      name: 'Rótula Fecha Creador',
+      codes: [{ type: 'OEM', code: 'RFC-0027' }],
+    });
+    const sheet = (await f.request('GET', `/api/v1/productos/${made.id}`, seller)).json<{
+      createdAt: string;
+      createdBy: { id: string; username: string } | null;
+    }>();
+    // Quien dio de alta es el mismo actor que deja la auditoría product.created.
+    const [actor] = await f.q<{ username: string }>(
+      `select u.username from audit_event e join app_user u on u.id = e.actor_user_id
+       where e.entity_id = $1 and e.action = 'product.created'`,
+      [made.id],
+    );
+    expect(sheet.createdBy?.username).toBe(actor!.username);
+    expect(Date.parse(sheet.createdAt)).toBeGreaterThanOrEqual(before - 5_000);
+
+    const found = await f.request('GET', '/api/v1/catalog/search?q=RFC-0027', seller);
+    expect(found.statusCode, found.body).toBe(200);
+    const [hit] = found.json<{
+      items: { id: string; createdAt: string; createdBy: string | null }[];
+    }>().items;
+    expect(hit).toMatchObject({
+      id: made.id,
+      createdAt: sheet.createdAt,
+      createdBy: actor!.username,
+    });
+
+    // Un producto insertado sin creador (como los anteriores a la migración 0028) viaja con null.
+    const [legacy] = await f.q<{ id: string }>(
+      "insert into product (organization_id, sku, name) values ($1, 'SIN-CREADOR', 'Sin creador') returning id",
+      [ORG],
+    );
+    const old = (await f.request('GET', `/api/v1/productos/${legacy!.id}`, admin)).json<{
+      createdBy: unknown;
+    }>();
+    expect(old.createdBy).toBeNull();
   });
 });

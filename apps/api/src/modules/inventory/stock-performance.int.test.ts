@@ -2,13 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { DEV_SEED } from '../../cli/seed-dev.js';
 import { useIdorFixture } from '../../testing/idor-fixture.js';
 
-// Medición de GET /stock con 50.000 productos, cada uno con stock y costo en la central y una parte
-// también en SC1. No corre en la suite normal (tarda y su número depende de la máquina): se activa
-// con SISREP_PERF=1. Reporta el p95 de cada forma de consulta, con 4 peticiones a la vez.
+// Medición de GET /stock con 50.000 productos (o SISREP_PERF_PRODUCTS), cada uno con stock y costo en
+// la central y una parte también en SC1. No corre en la suite normal (tarda y su número depende de
+// la máquina): se activa con SISREP_PERF=1. Reporta el p95 de cada forma de consulta, con 4
+// peticiones a la vez, incluidos los filtros y órdenes de la pantalla Stock.
 
 const ORG = DEV_SEED.organization.id;
 const [CENTRAL, SC1] = DEV_SEED.branches;
-const PRODUCTS = 50_000;
+const PRODUCTS = Number(process.env.SISREP_PERF_PRODUCTS ?? 50_000);
 const SAMPLES = 200;
 const CONCURRENCY = 4;
 
@@ -20,7 +21,7 @@ const percentile = (values: number[], p: number) => {
 describe.skipIf(!process.env.SISREP_PERF)('rendimiento de GET /stock', () => {
   const f = useIdorFixture();
 
-  it('50.000 productos: p95 por forma de consulta', async () => {
+  it(`${PRODUCTS} productos: p95 por forma de consulta`, async () => {
     const admin = await f.adminToken();
     const [actor] = await f.q<{ id: string }>("select id from app_user where username = 'admin'");
     const started = performance.now();
@@ -83,7 +84,30 @@ describe.skipIf(!process.env.SISREP_PERF)('rendimiento de GET /stock', () => {
       'sin producto, una sucursal (primera página, 100 filas)': () =>
         `/api/v1/stock?branchId=${CENTRAL.id}`,
       'sin producto ni sucursal (primera página, 100 filas)': () => '/api/v1/stock',
+      // Filtros y órdenes de la pantalla Stock (en el servidor, con cursor).
+      'filtro: una palabra del nombre que está en todos («motor»)': () => '/api/v1/stock?q=motor',
+      'filtro: dos palabras con número («repuesto 4711»)': (i) =>
+        `/api/v1/stock?q=repuesto%20${1 + ((i * 97) % PRODUCTS)}`,
+      'filtro: parte de un código («perf-47»)': () => '/api/v1/stock?q=perf-47',
+      'filtro: texto sin resultados': () => '/api/v1/stock?q=inexistente-xyz',
+      'filtro: ubicación por prefijo («Z-01»), una sucursal': () =>
+        `/api/v1/stock?location=Z-01&branchId=${CENTRAL.id}`,
+      'filtro: solo con stock': () => '/api/v1/stock?inStock=true',
+      'orden: cantidad descendente': () => '/api/v1/stock?sort=quantity&dir=desc',
+      'orden: SKU': () => '/api/v1/stock?sort=sku',
+      'combinado: texto, sucursal, solo con stock, orden por cantidad': () =>
+        `/api/v1/stock?q=motor&branchId=${SC1.id}&inStock=true&sort=quantity&dir=desc`,
     };
+    // Segunda página: el cursor de cada orden, pedido una vez antes de medir.
+    for (const [label, query] of [
+      ['segunda página, orden por cantidad', 'sort=quantity&dir=desc'],
+      ['segunda página, texto «motor»', 'q=motor'],
+    ] as const) {
+      const first = await f.get(`/api/v1/stock?${query}`, admin);
+      const cursor = first.json<{ nextCursor: string | null }>().nextCursor;
+      expect(cursor).not.toBeNull();
+      shapes[label] = () => `/api/v1/stock?${query}&cursor=${cursor}`;
+    }
 
     const report: string[] = [`carga de ${PRODUCTS} productos: ${loadSeconds.toFixed(1)} s`];
     for (const [label, url] of Object.entries(shapes)) {
@@ -106,6 +130,6 @@ describe.skipIf(!process.env.SISREP_PERF)('rendimiento de GET /stock', () => {
           `p99 ${percentile(times, 99).toFixed(1)} ms (${SAMPLES} peticiones, ${CONCURRENCY} a la vez)`,
       );
     }
-    console.info(['GET /stock con 50.000 productos', ...report].join('\n'));
+    console.info([`GET /stock con ${PRODUCTS} productos`, ...report].join('\n'));
   }, 900_000);
 });

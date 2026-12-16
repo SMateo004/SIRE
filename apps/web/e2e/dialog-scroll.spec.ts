@@ -9,8 +9,16 @@ async function tryToScroll(page: Page): Promise<number> {
   await page.mouse.move(5, 5);
   await page.mouse.wheel(0, 500);
   await page.keyboard.press('PageDown');
-  // Sin evento que esperar cuando la página no se mueve: se da tiempo al desplazamiento suave.
-  await page.waitForTimeout(500);
+  // Sin evento que esperar cuando la página no se mueve: se esperan 30 cuadros de pantalla, que es lo
+  // que tardaría el desplazamiento suave si ocurriera (no un tiempo fijo: sigue al ritmo del navegador).
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        let frames = 0;
+        const tick = () => (++frames >= 30 ? resolve() : requestAnimationFrame(tick));
+        requestAnimationFrame(tick);
+      }),
+  );
   return (await scrollY(page)) - before;
 }
 

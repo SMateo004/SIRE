@@ -82,7 +82,7 @@ export function postgresInventory(tx: Transaction, stock: StockService): Invento
           .select({ locationId: productBranch.locationId })
           .from(productBranch)
           .where(and(eq(productBranch.productId, productId), eq(productBranch.branchId, branchId)));
-        const available = await stock.stockOf(tx, productId, branchId);
+        const available = await stock.stockOf(tx, organizationId, productId, branchId);
         lines.push({
           productId,
           locationId: place?.locationId ?? null,
@@ -94,15 +94,29 @@ export function postgresInventory(tx: Transaction, stock: StockService): Invento
       return lines;
     },
 
-    async locationOf(_organizationId, branchId, productId) {
+    async locationOf(organizationId, branchId, productId) {
       const [place] = await tx
         .select({ locationId: productBranch.locationId })
         .from(productBranch)
-        .where(and(eq(productBranch.productId, productId), eq(productBranch.branchId, branchId)));
+        .where(
+          and(
+            eq(productBranch.organizationId, organizationId),
+            eq(productBranch.productId, productId),
+            eq(productBranch.branchId, branchId),
+          ),
+        );
       return place?.locationId ?? null;
     },
 
     async record(organizationId, branchId, movements, reference) {
+      // Anular y devolver toman todos sus cerrojos de costo antes del primer movimiento y en orden de
+      // producto, igual que stockForSale; en una venta ya los tiene y volver a tomarlos no espera (H1).
+      await stock.lockProducts(
+        tx,
+        organizationId,
+        branchId,
+        movements.map((movement) => movement.productId),
+      );
       for (const movement of movements) {
         switch (movement.type) {
           case 'SALE':

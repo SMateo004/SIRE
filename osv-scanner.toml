@@ -9,15 +9,28 @@ de desarrollo de esbuild (serve), que este proyecto no usa. Revisar cuando drizz
 
 [[IgnoredVulns]]
 id = "GHSA-3g3m-2fjr-6pw4"
-ignoreUntil = 2026-11-30T00:00:00Z
+ignoreUntil = 2027-01-31T00:00:00Z
 reason = """glob 10.5.0 llega solo por testcontainers (archiver → archiver-utils), en tests y CI; \
 no está en producción. La corrección es glob 14.0.2 (major del 27/10/2026, menos de 14 días) \
 y archiver-utils exige glob ^10. Actualizar cuando archiver publique una versión compatible."""
 
 [[IgnoredVulns]]
 id = "GHSA-g3hv-75wg-m249"
-ignoreUntil = 2026-11-30T00:00:00Z
+ignoreUntil = 2027-01-31T00:00:00Z
 reason = """minimatch 5.1.9, 9.0.9 y 10.2.6 llegan solo por testcontainers (archiver, glob) y por \
 eslint/typescript-eslint, en desarrollo y CI; no está en producción, y los patrones son nuestros, \
 no de usuarios. La corrección es minimatch 11.0.1 (major del 27/10/2026, menos de 14 días) y eslint \
 exige minimatch ^10. Actualizar cuando eslint, typescript-eslint y archiver la adopten."""
+
+# Renovadas el 2026-12-15 (severidad media; `pnpm -r why glob|minimatch --prod` no las lista).
+[[IgnoredVulns]]
+id = "GHSA-c6wh-w8c3-cv3g"
+ignoreUntil = 2027-01-31T00:00:00Z
+reason = """glob 10.5.0 llega solo por testcontainers (archiver-utils), en tests y CI; no está en \
+producción y los patrones son nuestros. archiver-utils exige glob ^10."""
+
+[[IgnoredVulns]]
+id = "GHSA-c859-jr93-m5j4"
+ignoreUntil = 2027-01-31T00:00:00Z
+reason = """minimatch 9 y 10 llegan solo por eslint, typescript-eslint y testcontainers, en \
+desarrollo y CI; no hay parche en esas líneas (solo en 11) y los patrones son nuestros."""

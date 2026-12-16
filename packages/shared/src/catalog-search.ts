@@ -35,6 +35,14 @@ export const catalogSearchQuery = z.strictObject({
       'Atributos filtrables, como clave:valor. Se repite el parámetro; se combinan con AND.',
     ),
   cursor: z.string().min(1).max(512).optional().describe('Valor opaco de nextCursor.'),
+  facets: z
+    .enum(['include', 'none', 'only'])
+    .optional()
+    .describe(
+      'include (por defecto): resultados y facetas. none: solo resultados. only: solo facetas (items vacío). ' +
+        'Con 50.000 coincidencias las facetas pesan casi la mitad: la pantalla pide primero los resultados y ' +
+        'después las facetas.',
+    ),
   limit: digitsToNumber(/^([1-9]|[1-4]\d|50)$/)
     .optional()
     .describe('De 1 a 50. Por defecto, 20.'),
@@ -87,6 +95,11 @@ const basicItemFields = {
   stock: z.array(branchStock),
   hasEquivalents: z.boolean(),
   attributes: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])),
+  createdAt: z.iso.datetime().describe('Fecha de alta del producto.'),
+  createdBy: z
+    .string()
+    .nullable()
+    .describe('Usuario que dio de alta el producto; nulo si no hay registro.'),
 };
 
 const costFields = {
