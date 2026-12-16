@@ -77,7 +77,7 @@ export async function bootstrapRoles(
     if (superuser || createdb) await client.query(`alter database ${db} owner to ${OWNER}`);
     else await client.query(`grant create on database ${db} to ${OWNER}`);
     await client.query(`revoke all on database ${db} from public`);
-    await client.query(`grant connect on database ${db} to ${APP}, ${me}`);
+    await client.query(`grant connect on database ${db} to ${APP}, ${OWNER}, ${me}`);
     await client.query(`alter schema public owner to ${OWNER}`);
     await client.query('revoke create on schema public from public');
     await client.query(`grant usage on schema public to ${APP}`);
